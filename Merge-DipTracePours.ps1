@@ -102,29 +102,29 @@ function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Do
 }
 # Experimental evidence: routed pad endpoints only; no inferred footprint transforms.
 function Get-PadEvidence($doc) {
-  $pads=@{}
-  foreach ($c in $doc.SelectNodes('/Source/Board/Components/Component')) {
-    foreach ($p in $c.SelectNodes('./Pads/Pad')) {
-      $pads[($c.GetAttribute('Id')+':'+$p.GetAttribute('Id'))]=$p.GetAttribute('NetId')
-    }
-  }
+  $patterns=@{}
+  foreach ($p in $doc.SelectNodes('/Source/Library//Pattern[@PatternStyle]')) {$patterns[$p.GetAttribute('PatternStyle')]=$p}
+  $nets=@{}
+  foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {$nets[$n.GetAttribute('Id')]=$n.SelectSingleNode('./Name').InnerText}
   $result=@{}
-  foreach ($net in $doc.SelectNodes('/Source/Board/Nets/Net')) {
-    $id=$net.GetAttribute('Id')
-    $name=$net.SelectSingleNode('./Name')
-    foreach ($trace in $net.SelectNodes('./Traces/Trace')) {
-      $pts=@($trace.SelectNodes('./Points/Point'))
-      if ($pts.Count -lt 2) {continue}
-      foreach ($end in @(1,2)) {
-        if ($trace.GetAttribute("Connected$end") -notin @('Pad','0')) {continue}
-        $key=$trace.GetAttribute("Object$end")+':'+$trace.GetAttribute("SubObject$end")
-        if (-not $pads.ContainsKey($key) -or $pads[$key] -ne $id) {continue}
-        $point=if ($end -eq 1) {$pts[0]} else {$pts[-1]}
-        $segment=if ($end -eq 1) {$pts[1]} else {$pts[-1]}
-        $lay=$segment.GetAttribute('Lay')
-        if (!$lay -or !$point.HasAttribute('X') -or !$point.HasAttribute('Y')) {continue}
-        $result["$lay/${key}"]=[pscustomobject]@{Key=$key;Net=$id;Name=if($name){$name.InnerText}else{$id};Lay=$lay;X=[double]::Parse($point.GetAttribute('X'),$culture);Y=[double]::Parse($point.GetAttribute('Y'),$culture)}
-      }
+  foreach ($c in $doc.SelectNodes('/Source/Board/Components/Component')) {
+    if ($c.GetAttribute('Side') -ne 'Top') {continue}
+    $style=$c.GetAttribute('PatternStyle')
+    if (!$patterns.ContainsKey($style)) {throw "Missing pattern $style"}
+    $pattern=$patterns[$style]
+    $a=0.0
+    if ($c.HasAttribute('Angle')) {$a=[double]::Parse($c.GetAttribute('Angle'),$culture)}
+    $x=[double]::Parse($c.GetAttribute('X'),$culture);$y=[double]::Parse($c.GetAttribute('Y'),$culture)
+    foreach ($p in $c.SelectNodes('./Pads/Pad')) {
+      $id=$p.GetAttribute('NetId')
+      if (!$nets.ContainsKey($id)) {continue}
+      $pid=$p.GetAttribute('Id')
+      $f=$pattern.SelectSingleNode("./Pads/Pad[@Id='$pid']")
+      if (!$f) {throw "Missing footprint pad $style/$pid"}
+      if ($f.GetAttribute('Side') -ne 'Top') {continue}
+      $u=[double]::Parse($f.GetAttribute('X'),$culture);$v=[double]::Parse($f.GetAttribute('Y'),$culture)
+      $key=$c.GetAttribute('Id')+':'+$pid
+      $result[$key]=[pscustomobject]@{Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*[Math]::Cos($a)-$v*[Math]::Sin($a);Y=$y+$u*[Math]::Sin($a)+$v*[Math]::Cos($a)}
     }
   }
   return $result
@@ -152,7 +152,7 @@ function Find-PourNet($pour,$evidence) {
   $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
   $details=($groups | ForEach-Object {"$($_.Group[0].Name)=$($_.Count)"}) -join ', '
   # Require at least two distinct pad endpoints and no conflicting pad net.
-  if ($groups.Count -eq 1 -and $groups[0].Count -ge 2) {
+  if ($groups.Count -gt 0 -and $groups[0].Count -ge 2 -and ($groups.Count -eq 1 -or $groups[0].Count -ge 2*$groups[1].Count)) {
     return [pscustomobject]@{Id=$groups[0].Name;Details=$details}
   }
   return [pscustomobject]@{Id='-1';Details=$details}
@@ -186,7 +186,7 @@ $Clearance*=$settingFactor;$LineWidth*=$settingFactor;$LineSpacing*=$settingFact
 foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 -or [double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid pour dimension'}}
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
 $evidence=@{}
-if ($AutoAssignNet) {$evidence=Get-PadEvidence $target;Report "Routed pad evidence count: $($evidence.Count)"}
+if ($AutoAssignNet) {$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)"}
 $assigned=0;$unassigned=0
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
 $targetPours=$target.SelectSingleNode('/Source/Board/CopperPours')
@@ -234,11 +234,13 @@ foreach ($item in $items) {
   $converted++
   if ($VerbosePreference -eq 'Continue') { Report "Item $processed prepared: $($pts.Count) vertices" }
   if ($DuplicateMode -eq 'Skip' -and $existing.Contains($signature)) { $skipped++;Report "Item $processed skipped: duplicate outline";continue }
+  if ($new.GetAttribute('Lay') -eq '0') {
   foreach ($pair in @{Clearance=$Clearance;LineWidth=$LineWidth;LineSpacing=$LineSpacing;SpokeWidth=$SpokeWidth;SMD_SpokeWidth=$SpokeWidth}.GetEnumerator()) {
     $new.SetAttribute($pair.Key,(Num $pair.Value))
   }
   $new.SetAttribute('UseNetClearance','N')
-  if ($AutoAssignNet) {
+  }
+  if ($AutoAssignNet -and $new.GetAttribute('Lay') -eq '0') {
     $choice=Find-PourNet $new $evidence
     $new.SetAttribute('NetId',$choice.Id)
     if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }

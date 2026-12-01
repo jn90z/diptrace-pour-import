@@ -42,7 +42,7 @@ foreach ($entry in @(@('Clearance','0.020'),@('LineWidth','0.013'),@('LineSpacin
   $t=New-Object Windows.Forms.TextBox;$t.Text=$entry[1];$t.Location=New-Object Drawing.Point($x,411);$t.Width=100;$form.Controls.Add($t);$dimensions[$entry[0]]=$t
   $i++
 }
-$note=New-Object Windows.Forms.Label;$note.Text='Experimental net assignment uses routed pad endpoints; uncertain pours remain unassigned. Verify in DipTrace.';$note.Location=New-Object Drawing.Point(18,435);$note.Size=New-Object Drawing.Size(735,43);$form.Controls.Add($note)
+$note=New-Object Windows.Forms.Label;$note.Text='Experimental net assignment uses top footprint pad centers; uncertain pours remain unassigned. Verify in DipTrace.';$note.Location=New-Object Drawing.Point(18,435);$note.Size=New-Object Drawing.Size(735,43);$form.Controls.Add($note)
 $run=New-Object Windows.Forms.Button;$run.Text='Merge copper pours';$run.Location=New-Object Drawing.Point(18,492);$run.Size=New-Object Drawing.Size(180,36);$run.BackColor=[Drawing.Color]::FromArgb(35,106,177);$run.ForeColor=[Drawing.Color]::White;$form.Controls.Add($run)
 $preview=New-Object Windows.Forms.CheckBox;$preview.Text='Analyze only (no PCB output)';$preview.Location=New-Object Drawing.Point(215,494);$preview.AutoSize=$true;$form.Controls.Add($preview)
 $verboseBox=New-Object Windows.Forms.CheckBox;$verboseBox.Text='Verbose logging';$verboseBox.Location=New-Object Drawing.Point(480,494);$verboseBox.AutoSize=$true;$form.Controls.Add($verboseBox)
