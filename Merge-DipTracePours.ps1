@@ -192,9 +192,10 @@ function Get-RouteEvidence($doc,$pads) {
   }
   return $routes
 }
-function Get-RouteMetrics($vertices,$routes) {
+function Get-RouteMetrics($vertices,$routes,$xs,$ys) {
   $metrics=@{}
   foreach ($route in $routes) {
+    if ([Math]::Max($route.A.X,$route.B.X) -lt $xs.Minimum -or [Math]::Min($route.A.X,$route.B.X) -gt $xs.Maximum -or [Math]::Max($route.A.Y,$route.B.Y) -lt $ys.Minimum -or [Math]::Min($route.A.Y,$route.B.Y) -gt $ys.Maximum) {continue}
     $len=Get-InsideLength $vertices $route.A $route.B
     if ($len -le 0) {continue}
     if (!$metrics.ContainsKey($route.Net)) {$metrics[$route.Net]=[pscustomobject]@{Name=$route.Name;Net=$route.Net;TraceLength=0.0;Area=0.0;RatLength=0.0;InternalRat=0;InternalTrace=0;Ids=@()}}
@@ -221,11 +222,14 @@ function Get-PadEdgeDepth($vertices,$pad) {
 }
 function Find-PourNet($pour,$evidence,$routes) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
-  $hits=@($evidence.Values | Where-Object { $_.Lay -eq $pour.GetAttribute('Lay') -and (Test-Inside $vertices $_.X $_.Y) })
-  $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
-  $details=($groups | ForEach-Object {"$($_.Group[0].Name)=$($_.Count)"}) -join ', '
   $xs=$vertices | Measure-Object X -Minimum -Maximum
   $ys=$vertices | Measure-Object Y -Minimum -Maximum
+  $lay=$pour.GetAttribute('Lay')
+  $hits=@(foreach ($pad in $evidence.Values) {
+    if ($pad.Lay -eq $lay -and $pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$pad}
+  })
+  $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
+  $details=($groups | ForEach-Object {"$($_.Group[0].Name)=$($_.Count)"}) -join ', '
   $location="center=($(Num (($xs.Minimum+$xs.Maximum)/2)), $(Num (($ys.Minimum+$ys.Maximum)/2))); bounds X=$(Num $xs.Minimum)..$(Num $xs.Maximum), Y=$(Num $ys.Minimum)..$(Num $ys.Maximum)"
   $padDetails=@(foreach ($group in $groups) {
     $refs=($group.Group | Sort-Object RefDes,PadId | ForEach-Object {"$($_.RefDes) padId=$($_.PadId) at ($(Num $_.X),$(Num $_.Y))"}) -join '; '
@@ -237,7 +241,7 @@ function Find-PourNet($pour,$evidence,$routes) {
   })
   $depths=@($depths | Sort-Object Depth -Descending)
   $padDetails+=@(foreach ($candidate in $depths) {"Boundary depth: $($candidate.Group.Group[0].Name); mean nearest-edge distance=$(Num $candidate.Depth)"})
-  $metrics=Get-RouteMetrics $vertices $routes
+  $metrics=Get-RouteMetrics $vertices $routes $xs $ys
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
     "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
   })
@@ -268,10 +272,20 @@ function Find-PourNet($pour,$evidence,$routes) {
 }
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $logPath=$null
+$logWriter=$null
+$logFlush=[Diagnostics.Stopwatch]::StartNew()
+$phase=[Diagnostics.Stopwatch]::StartNew()
+$netMilliseconds=0.0
+$reportMilliseconds=0.0
 function Report([string]$Message) {
   $line=('{0:HH:mm:ss} {1}' -f (Get-Date),$Message)
-  if ($logPath) { Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8 }
+  $reportTimer=[Diagnostics.Stopwatch]::StartNew()
+  if ($logWriter) {
+    $logWriter.WriteLine($line)
+    if ($logFlush.ElapsedMilliseconds -ge 500 -or $Message -match 'FAILED|WARNING|SUCCESS|ANALYSIS COMPLETE') {$logWriter.Flush();$logFlush.Restart()}
+  }
   Write-Host $line
+  $script:reportMilliseconds+=$reportTimer.Elapsed.TotalMilliseconds
 }
 try {
 $targetFull=[System.IO.Path]::GetFullPath($TargetPath)
@@ -280,6 +294,7 @@ $outputFull=[System.IO.Path]::GetFullPath($OutputPath)
 if ($outputFull -ieq $targetFull -or $outputFull -ieq $sourceFull) { throw 'Output must be a new file and cannot overwrite either input.' }
 if (Test-Path -LiteralPath $outputFull) { throw 'Output already exists. Choose a new filename to avoid overwriting prior work.' }
 $logPath=Join-Path ([IO.Path]::GetDirectoryName($outputFull)) (([IO.Path]::GetFileName($outputFull))+'.'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.'+[guid]::NewGuid().ToString('N')+'.log')
+ $logWriter=New-Object System.IO.StreamWriter($logPath,$false,(New-Object System.Text.UTF8Encoding($true)),65536)
 Report "Target: $targetFull"
 Report "Source: $sourceFull"
 Report "Output: $outputFull"
@@ -314,6 +329,8 @@ $initialCount=$nextId
 if ($items.Count -eq 0) { throw "No $SourceMode found in source XML." }
 $added=0;$skipped=0;$invalid=0;$processed=0;$converted=0
 $priorityCandidates=New-Object 'System.Collections.Generic.List[object]'
+Report ('PERF initialization ms={0:F1}' -f $phase.Elapsed.TotalMilliseconds)
+$phase.Restart()
 foreach ($item in $items) {
   $processed++
   if ($processed -eq 1 -or $processed % 25 -eq 0 -or $processed -eq $items.Count) { Report "PROGRESS $processed/$($items.Count)" }
@@ -351,7 +368,9 @@ foreach ($item in $items) {
   $new.SetAttribute('UseNetClearance','N')
   }
   if ($AutoAssignNet -and $new.GetAttribute('Lay') -eq '0') {
+    $netTimer=[Diagnostics.Stopwatch]::StartNew()
     $choice=Find-PourNet $new $evidence $routes
+    $netMilliseconds+=$netTimer.Elapsed.TotalMilliseconds
     $new.SetAttribute('NetId',$choice.Id)
     if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }
     else {$assigned++;Report "Pour $nextId assigned $($choice.Name) NetId=$($choice.Id); pad evidence: $($choice.Details)"}
@@ -381,6 +400,8 @@ foreach ($item in $items) {
   $nextId++;$added++
   } catch { $invalid++;Report "WARNING item ${processed}: $($_.Exception.Message)" }
 }
+Report ('PERF conversion ms={0:F1}; net detection ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$netMilliseconds)
+$phase.Restart()
 if ($SequentialPriority) {
   if ([long]$PriorityStart+$priorityCandidates.Count-1 -gt [int]::MaxValue) {throw 'Sequential priority exceeds integer range.'}
   $descending=($PriorityDirection -eq 'RightToLeft')
@@ -396,10 +417,14 @@ if ($SequentialPriority) {
     $sequence++
   }
 }
+Report ('PERF priority ms={0:F1}' -f $phase.Elapsed.TotalMilliseconds)
+$phase.Restart()
 Report "SUMMARY detected=$($items.Count); prepared=$converted; shapesConverted=$(if ($SourceMode -eq 'Shapes') {$converted} else {0}); duplicates=$skipped; invalid=$invalid; plannedMerge=$added; existing=$initialCount; plannedTotal=$nextId"
 Report "Net assignment: assigned=$assigned; unresolved=$unassigned; enabled=$AutoAssignNet"
 Report "DRC REVIEW SUMMARY: $reviewCount top pours require targeted inspection"
 foreach ($entry in $reviewList) {Report "  $entry"}
+Report ('PERF summary ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
+$phase.Restart()
 if ($AnalyzeOnly) { Report "ANALYSIS COMPLETE: no PCB exported; elapsed=$($timer.Elapsed.TotalSeconds) seconds"; return }
 if ($invalid -gt 0) { throw "Merge aborted: $invalid source items failed. No output created; review log." }
 if ($added -eq 0) { throw "Nothing to merge (duplicates=$skipped; unsupported=$invalid). No output created." }
@@ -433,10 +458,13 @@ try {
   }
   if ((Canonical $baseline.DocumentElement) -cne (Canonical $check.DocumentElement)) { throw 'Non-pour XML changed' }
 } catch { Remove-Item -LiteralPath $outputFull -Force;throw }
+Report ('PERF export and verification ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
 Report "Verification passed: XML readable, existing pours and non-pour XML retained"
 $status=if ($invalid -gt 0 -or $skipped -gt 0 -or $unassigned -gt 0 -or $reviewCount -gt 0) {'SUCCESS WITH WARNINGS'} else {'SUCCESS'}
 Report "$status : Merged=$added; ExportedTotal=$finalCount; Elapsed=$($timer.Elapsed.TotalSeconds) seconds; Output=$outputFull"
 } catch {
   Report "FAILED: $($_.Exception.Message); elapsed=$($timer.Elapsed.TotalSeconds) seconds"
   throw
+} finally {
+  if ($logWriter) {$logWriter.Dispose()}
 }

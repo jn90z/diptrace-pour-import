@@ -66,7 +66,11 @@ function Add-LogLine([string]$line) {
   $log.SelectionColor=$color
   $log.AppendText($line+[Environment]::NewLine)
   $log.SelectionColor=$log.ForeColor
+}
+function Refresh-LogView {
+  $log.SelectionStart=$log.TextLength
   $log.ScrollToCaret()
+  [Windows.Forms.Application]::DoEvents()
 }
 $run.Add_Click({
   $run.Enabled=$false
@@ -89,20 +93,24 @@ $run.Add_Click({
     if ($verboseBox.Checked) {$argsList+='-Verbose'}
     $progress.Value=0
     $script:hasWarnings=$false
+    $script:refreshTimer=[Diagnostics.Stopwatch]::StartNew()
     & powershell.exe @argsList 2>&1 | ForEach-Object {
       $line=$_.ToString()
       Add-LogLine $line
       if ($line -match 'PROGRESS (\d+)/(\d+)') { $progress.Value=[int][Math]::Min(100,100*[double]$Matches[1]/[double]$Matches[2]) }
       if ($line -match 'WARNING|duplicates=[1-9]|invalid=[1-9]') {$script:hasWarnings=$true}
-      [Windows.Forms.Application]::DoEvents()
+      if ($script:refreshTimer.ElapsedMilliseconds -ge 100) {Refresh-LogView;$script:refreshTimer.Restart()}
     }
-    if ($LASTEXITCODE -ne 0) { throw 'Merge failed. Review the log for details.' }
+    $mergeExitCode=$LASTEXITCODE
+    Refresh-LogView
+    if ($mergeExitCode -ne 0) { throw 'Merge failed. Review the log for details.' }
     $progress.Value=100
     $message=if ($preview.Checked) {'Analysis complete. No PCB exported.'} else {'Merge complete. Verify the new board in DipTrace and run DRC.'}
     $status=if ($script:hasWarnings) {'Completed with warnings'} else {'Success'}
     Add-LogLine "$status - $message"
+    Refresh-LogView
     [Windows.Forms.MessageBox]::Show($message,$status) | Out-Null
-  } catch { Add-LogLine "ERROR: $($_.Exception.Message)";[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Merge error') | Out-Null }
+  } catch { Add-LogLine "ERROR: $($_.Exception.Message)";Refresh-LogView;[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Merge error') | Out-Null }
   finally { $run.Enabled=$true }
 })
 [void]$form.ShowDialog()
