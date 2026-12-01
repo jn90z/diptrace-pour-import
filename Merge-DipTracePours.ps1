@@ -118,14 +118,14 @@ function Get-PadEvidence($doc) {
     foreach ($p in $c.SelectNodes('./Pads/Pad')) {
       $id=$p.GetAttribute('NetId')
       if (!$nets.ContainsKey($id)) {continue}
-      $pid=$p.GetAttribute('Id')
-      $f=$pattern.SelectSingleNode("./Pads/Pad[@Id='$pid']")
-      if (!$f) {throw "Missing footprint pad $style/$pid"}
+      $padId=$p.GetAttribute('Id')
+      $f=$pattern.SelectSingleNode("./Pads/Pad[@Id='$padId']")
+      if (!$f) {throw "Missing footprint pad $style/$padId"}
       if ($f.GetAttribute('Side') -ne 'Top') {continue}
       $u=[double]::Parse($f.GetAttribute('X'),$culture);$v=[double]::Parse($f.GetAttribute('Y'),$culture)
-      $key=$c.GetAttribute('Id')+':'+$pid
+      $key=$c.GetAttribute('Id')+':'+$padId
       $ref=$c.SelectSingleNode('./RefDes');$refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
-      $result[$key]=[pscustomobject]@{RefDes=$refName;PadId=$pid;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*[Math]::Cos($a)-$v*[Math]::Sin($a);Y=$y+$u*[Math]::Sin($a)+$v*[Math]::Cos($a)}
+      $result[$key]=[pscustomobject]@{RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*[Math]::Cos($a)-$v*[Math]::Sin($a);Y=$y+$u*[Math]::Sin($a)+$v*[Math]::Cos($a)}
     }
   }
   return $result
