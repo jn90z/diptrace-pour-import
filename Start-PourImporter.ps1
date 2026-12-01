@@ -6,9 +6,9 @@ $base = Split-Path -Parent $MyInvocation.MyCommand.Path
 $merge = Join-Path $base 'Merge-DipTracePours.ps1'
 $form=New-Object Windows.Forms.Form
 $form.Text='DipTrace Copper Pour Importer'
-$form.Size=New-Object Drawing.Size(790,800)
+$form.Size=New-Object Drawing.Size(790,850)
 $form.StartPosition='CenterScreen'
-$form.MinimumSize=New-Object Drawing.Size(790,650)
+$form.MinimumSize=New-Object Drawing.Size(790,720)
 $form.Font=New-Object Drawing.Font('Segoe UI',9)
 $fields=@{}
 function Add-FileRow([string]$caption,[int]$y,[string]$key,[string]$filter) {
@@ -42,12 +42,17 @@ foreach ($entry in @(@('Clearance','0.020'),@('LineWidth','0.013'),@('LineSpacin
   $t=New-Object Windows.Forms.TextBox;$t.Text=$entry[1];$t.Location=New-Object Drawing.Point($x,411);$t.Width=100;$form.Controls.Add($t);$dimensions[$entry[0]]=$t
   $i++
 }
-$note=New-Object Windows.Forms.Label;$note.Text='Experimental net assignment uses top footprint pad centers; uncertain pours remain unassigned. Verify in DipTrace.';$note.Location=New-Object Drawing.Point(18,435);$note.Size=New-Object Drawing.Size(735,43);$form.Controls.Add($note)
-$run=New-Object Windows.Forms.Button;$run.Text='Merge copper pours';$run.Location=New-Object Drawing.Point(18,492);$run.Size=New-Object Drawing.Size(180,36);$run.BackColor=[Drawing.Color]::FromArgb(35,106,177);$run.ForeColor=[Drawing.Color]::White;$form.Controls.Add($run)
-$preview=New-Object Windows.Forms.CheckBox;$preview.Text='Analyze only (no PCB output)';$preview.Location=New-Object Drawing.Point(215,494);$preview.AutoSize=$true;$form.Controls.Add($preview)
-$verboseBox=New-Object Windows.Forms.CheckBox;$verboseBox.Text='Verbose logging';$verboseBox.Location=New-Object Drawing.Point(480,494);$verboseBox.AutoSize=$true;$form.Controls.Add($verboseBox)
-$progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(18,534);$progress.Size=New-Object Drawing.Size(737,18);$form.Controls.Add($progress)
-$log=New-Object Windows.Forms.RichTextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Both';$log.WordWrap=$false;$log.DetectUrls=$false;$log.BackColor=[Drawing.Color]::Black;$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Location=New-Object Drawing.Point(18,560);$log.Size=New-Object Drawing.Size(737,185);$log.Anchor='Top,Left,Right,Bottom';$form.Controls.Add($log)
+$note=New-Object Windows.Forms.Label;$note.Text='Experimental net assignment uses pad centers, ratlines, traces and boundary depth. Verify in DipTrace.';$note.Location=New-Object Drawing.Point(18,435);$note.Size=New-Object Drawing.Size(735,43);$form.Controls.Add($note)
+$seq=New-Object Windows.Forms.CheckBox;$seq.Text='Assign sequential pour priorities';$seq.Location=New-Object Drawing.Point(18,480);$seq.AutoSize=$true;$form.Controls.Add($seq)
+$startLabel=New-Object Windows.Forms.Label;$startLabel.Text='Start';$startLabel.Location=New-Object Drawing.Point(290,482);$startLabel.AutoSize=$true;$form.Controls.Add($startLabel)
+$startPriority=New-Object Windows.Forms.NumericUpDown;$startPriority.Location=New-Object Drawing.Point(335,478);$startPriority.Width=90;$startPriority.Maximum=2147483647;$startPriority.Value=100;$startPriority.Enabled=$false;$form.Controls.Add($startPriority)
+$direction=New-Object Windows.Forms.ComboBox;$direction.DropDownStyle='DropDownList';[void]$direction.Items.AddRange(@('Left to right','Right to left'));$direction.SelectedIndex=0;$direction.Location=New-Object Drawing.Point(455,478);$direction.Width=180;$direction.Enabled=$false;$form.Controls.Add($direction)
+$seq.Add_CheckedChanged({$startPriority.Enabled=$seq.Checked;$direction.Enabled=$seq.Checked})
+$run=New-Object Windows.Forms.Button;$run.Text='Merge copper pours';$run.Location=New-Object Drawing.Point(18,532);$run.Size=New-Object Drawing.Size(180,36);$run.BackColor=[Drawing.Color]::FromArgb(35,106,177);$run.ForeColor=[Drawing.Color]::White;$form.Controls.Add($run)
+$preview=New-Object Windows.Forms.CheckBox;$preview.Text='Analyze only (no PCB output)';$preview.Location=New-Object Drawing.Point(215,534);$preview.AutoSize=$true;$form.Controls.Add($preview)
+$verboseBox=New-Object Windows.Forms.CheckBox;$verboseBox.Text='Verbose logging';$verboseBox.Location=New-Object Drawing.Point(480,534);$verboseBox.AutoSize=$true;$form.Controls.Add($verboseBox)
+$progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(18,574);$progress.Size=New-Object Drawing.Size(737,18);$form.Controls.Add($progress)
+$log=New-Object Windows.Forms.RichTextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Both';$log.WordWrap=$false;$log.DetectUrls=$false;$log.BackColor=[Drawing.Color]::Black;$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Location=New-Object Drawing.Point(18,600);$log.Size=New-Object Drawing.Size(737,185);$log.Anchor='Top,Left,Right,Bottom';$form.Controls.Add($log)
 function Add-LogLine([string]$line) {
   $color=[Drawing.Color]::Gainsboro
   switch -Regex ($line) {
@@ -72,6 +77,10 @@ $run.Add_Click({
     foreach ($key in $dimensions.Keys) {
       $value=[double]::Parse($dimensions[$key].Text,[Globalization.CultureInfo]::InvariantCulture)
       $argsList+=@("-$key",$value.ToString([Globalization.CultureInfo]::InvariantCulture))
+    }
+    if ($seq.Checked) {
+      $dir=if ($direction.SelectedIndex -eq 0) {'LeftToRight'} else {'RightToLeft'}
+      $argsList+=@('-SequentialPriority','-PriorityStart',$startPriority.Value.ToString([Globalization.CultureInfo]::InvariantCulture),'-PriorityDirection',$dir)
     }
     if ($auto.Checked) {$argsList+='-AutoAssignNet'}
     if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}

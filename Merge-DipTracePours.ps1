@@ -14,6 +14,9 @@ param(
   [double]$MinimumArea = 0,
   [double]$SpokeWidth = 0.013,
   [int]$Priority = 0,
+  [switch]$SequentialPriority,
+  [ValidateRange(0,2147483647)][int]$PriorityStart = 100,
+  [ValidateSet('LeftToRight','RightToLeft')][string]$PriorityDirection = 'LeftToRight',
   [switch]$AllowUnitConversion,
   [switch]$AnalyzeOnly,
   [ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
@@ -310,6 +313,7 @@ foreach ($group in @($sourceShapes | Group-Object -Property { $_.GetAttribute('T
 $initialCount=$nextId
 if ($items.Count -eq 0) { throw "No $SourceMode found in source XML." }
 $added=0;$skipped=0;$invalid=0;$processed=0;$converted=0
+$priorityCandidates=New-Object 'System.Collections.Generic.List[object]'
 foreach ($item in $items) {
   $processed++
   if ($processed -eq 1 -or $processed % 25 -eq 0 -or $processed -eq $items.Count) { Report "PROGRESS $processed/$($items.Count)" }
@@ -369,8 +373,28 @@ foreach ($item in $items) {
   }
   [void]$existing.Add($signature)
   [void]$targetPours.AppendChild($new)
+  if ($SequentialPriority) {
+    $px=@($pts | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)}) | Measure-Object -Minimum -Maximum
+    $py=@($pts | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)}) | Measure-Object -Minimum -Maximum
+    $priorityCandidates.Add([pscustomobject]@{Node=$new;X=($px.Minimum+$px.Maximum)/2;Y=($py.Minimum+$py.Maximum)/2;PourId=$nextId})
+  }
   $nextId++;$added++
   } catch { $invalid++;Report "WARNING item ${processed}: $($_.Exception.Message)" }
+}
+if ($SequentialPriority) {
+  if ([long]$PriorityStart+$priorityCandidates.Count-1 -gt [int]::MaxValue) {throw 'Sequential priority exceeds integer range.'}
+  $descending=($PriorityDirection -eq 'RightToLeft')
+  $ordered=@($priorityCandidates | Sort-Object @{Expression='X';Descending=$descending},@{Expression='Y';Descending=$false},@{Expression='PourId';Descending=$false})
+  $existingPriorities=@{}
+  foreach ($old in $baseline.SelectNodes('/Source/Board/CopperPours/CopperPour')) {$existingPriorities[$old.GetAttribute('Priority')]=$true}
+  Report "Sequential priorities: start=$PriorityStart; direction=$PriorityDirection; new pours=$($ordered.Count)"
+  $sequence=[long]$PriorityStart
+  foreach ($candidate in $ordered) {
+    $candidate.Node.SetAttribute('Priority',[string]$sequence)
+    Report "Priority assignment: pour $($candidate.PourId); priority=$sequence; center X=$(Num $candidate.X), Y=$(Num $candidate.Y)"
+    if ($existingPriorities.ContainsKey([string]$sequence)) {Report "WARNING priority $sequence also used by an existing pour; verify fill order in DipTrace."}
+    $sequence++
+  }
 }
 Report "SUMMARY detected=$($items.Count); prepared=$converted; shapesConverted=$(if ($SourceMode -eq 'Shapes') {$converted} else {0}); duplicates=$skipped; invalid=$invalid; plannedMerge=$added; existing=$initialCount; plannedTotal=$nextId"
 Report "Net assignment: assigned=$assigned; unresolved=$unassigned; enabled=$AutoAssignNet"
