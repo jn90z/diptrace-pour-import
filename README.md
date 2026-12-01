@@ -67,3 +67,6 @@ New pours use inch defaults 0.020 clearance, 0.013 line width, 0.030 spacing, 0.
 
 ### Footprint-based revision
 Uses top-side component placement and embedded footprint pad centers, including radians rotation. Only top-layer imported pours receive settings and automatic net assignment. Existing destination pours are untouched. A net needs two enclosed pads and at least twice the next candidate count. Ties and single-pad cases remain unresolved. This is a heuristic, not full pad overlap or DRC; bottom-side and through-hole footprint handling is not validated. The supplied board was analyzed separately without committing customer data. Windows runtime validation remains pending.
+
+### DRC inspection log
+With automatic assignment enabled, unresolved and competing-net top pours always emit inspection warnings, including destination pour ID, source item, bounding-box center and bounds in destination units, net names/IDs, reference designators, internal pad IDs and pad-center coordinates. Verbose mode includes the same details for every analyzed top pour. The final review summary lists flagged pours. Pad IDs are XML identifiers, not necessarily displayed pin numbers. This is pad-center evidence only, not a full copper overlap scan or DRC. Existing and bottom pours are not analyzed by this feature. Repour and run full DipTrace DRC.

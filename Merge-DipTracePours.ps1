@@ -124,7 +124,8 @@ function Get-PadEvidence($doc) {
       if ($f.GetAttribute('Side') -ne 'Top') {continue}
       $u=[double]::Parse($f.GetAttribute('X'),$culture);$v=[double]::Parse($f.GetAttribute('Y'),$culture)
       $key=$c.GetAttribute('Id')+':'+$pid
-      $result[$key]=[pscustomobject]@{Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*[Math]::Cos($a)-$v*[Math]::Sin($a);Y=$y+$u*[Math]::Sin($a)+$v*[Math]::Cos($a)}
+      $ref=$c.SelectSingleNode('./RefDes');$refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
+      $result[$key]=[pscustomobject]@{RefDes=$refName;PadId=$pid;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*[Math]::Cos($a)-$v*[Math]::Sin($a);Y=$y+$u*[Math]::Sin($a)+$v*[Math]::Cos($a)}
     }
   }
   return $result
@@ -151,11 +152,18 @@ function Find-PourNet($pour,$evidence) {
   $hits=@($evidence.Values | Where-Object { $_.Lay -eq $pour.GetAttribute('Lay') -and (Test-Inside $vertices $_.X $_.Y) })
   $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
   $details=($groups | ForEach-Object {"$($_.Group[0].Name)=$($_.Count)"}) -join ', '
-  # Require at least two distinct pad endpoints and no conflicting pad net.
+  $xs=$vertices | Measure-Object X -Minimum -Maximum
+  $ys=$vertices | Measure-Object Y -Minimum -Maximum
+  $location="center=($(Num (($xs.Minimum+$xs.Maximum)/2)), $(Num (($ys.Minimum+$ys.Maximum)/2))); bounds X=$(Num $xs.Minimum)..$(Num $xs.Maximum), Y=$(Num $ys.Minimum)..$(Num $ys.Maximum)"
+  $padDetails=@(foreach ($group in $groups) {
+    $refs=($group.Group | Sort-Object RefDes,PadId | ForEach-Object {"$($_.RefDes) padId=$($_.PadId) at ($(Num $_.X),$(Num $_.Y))"}) -join '; '
+    "$($group.Group[0].Name) (NetId=$($group.Name), centers=$($group.Count)): $refs"
+  })
+  # Require two distinct pad centers and a 2:1 lead over the next candidate.
   if ($groups.Count -gt 0 -and $groups[0].Count -ge 2 -and ($groups.Count -eq 1 -or $groups[0].Count -ge 2*$groups[1].Count)) {
-    return [pscustomobject]@{Id=$groups[0].Name;Details=$details}
+    return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;Competing=($groups.Count -gt 1);Reason='At least two centers and 2:1 lead'}
   }
-  return [pscustomobject]@{Id='-1';Details=$details}
+  return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;Competing=($groups.Count -gt 1);Reason='No unique candidate meeting two-center and 2:1 thresholds'}
 }
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $logPath=$null
@@ -187,7 +195,7 @@ foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
 $evidence=@{}
 if ($AutoAssignNet) {$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)"}
-$assigned=0;$unassigned=0
+$assigned=0;$unassigned=0;$reviewCount=0;$reviewList=New-Object 'System.Collections.Generic.List[string]'
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
 $targetPours=$target.SelectSingleNode('/Source/Board/CopperPours')
 if ($null -eq $targetPours) { $targetPours=$target.CreateElement('CopperPours'); [void]$target.SelectSingleNode('/Source/Board').AppendChild($targetPours) }
@@ -244,7 +252,21 @@ foreach ($item in $items) {
     $choice=Find-PourNet $new $evidence
     $new.SetAttribute('NetId',$choice.Id)
     if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }
-    else {$assigned++;Report "Pour $nextId assigned NetId=$($choice.Id); pad evidence: $($choice.Details)"}
+    else {$assigned++;Report "Pour $nextId assigned $($choice.Name) NetId=$($choice.Id); pad evidence: $($choice.Details)"}
+    $review=($choice.Id -eq '-1' -or $choice.Competing)
+    if ($review) {
+      $reviewCount++
+      $priority=if ($choice.Id -eq '-1') {'HIGH'} else {'REVIEW'}
+      $reviewList.Add("Pour $nextId [$priority] $($choice.Name); $($choice.Location) $targetUnit; $($choice.Details)")
+      Report "WARNING DRC REVIEW [$priority] pour $nextId: verify intended net, pad connections, clearance to other nets and repour before DRC."
+    }
+    if ($review -or $VerbosePreference -eq 'Continue') {
+      Report "INSPECTION pour $nextId; source item $processed; layer Top; units=$targetUnit; $($choice.Location)"
+      Report "  Decision: $($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
+      foreach ($line in $choice.PadDetails) {Report "  Enclosed pad centers: $line"}
+      if ($choice.PadDetails.Count -eq 0) {Report '  No eligible pad centers found; inspect nearby pads and rails manually.'}
+      Report '  Scope: pad centers only; edge overlaps and crossing copper rails are not enumerated.'
+    }
   }
   [void]$existing.Add($signature)
   [void]$targetPours.AppendChild($new)
@@ -253,6 +275,8 @@ foreach ($item in $items) {
 }
 Report "SUMMARY detected=$($items.Count); prepared=$converted; shapesConverted=$(if ($SourceMode -eq 'Shapes') {$converted} else {0}); duplicates=$skipped; invalid=$invalid; plannedMerge=$added; existing=$initialCount; plannedTotal=$nextId"
 Report "Net assignment: assigned=$assigned; unresolved=$unassigned; enabled=$AutoAssignNet"
+Report "DRC REVIEW SUMMARY: $reviewCount top pours require targeted inspection"
+foreach ($entry in $reviewList) {Report "  $entry"}
 if ($AnalyzeOnly) { Report "ANALYSIS COMPLETE: no PCB exported; elapsed=$($timer.Elapsed.TotalSeconds) seconds"; return }
 if ($added -eq 0) { throw "Nothing to merge (duplicates=$skipped; unsupported=$invalid). No output created." }
 $folder=[System.IO.Path]::GetDirectoryName($outputFull)
@@ -286,7 +310,7 @@ try {
   if ((Canonical $baseline.DocumentElement) -cne (Canonical $check.DocumentElement)) { throw 'Non-pour XML changed' }
 } catch { Remove-Item -LiteralPath $outputFull -Force;throw }
 Report "Verification passed: XML readable, existing pours and non-pour XML retained"
-$status=if ($invalid -gt 0 -or $skipped -gt 0 -or $unassigned -gt 0) {'SUCCESS WITH WARNINGS'} else {'SUCCESS'}
+$status=if ($invalid -gt 0 -or $skipped -gt 0 -or $unassigned -gt 0 -or $reviewCount -gt 0) {'SUCCESS WITH WARNINGS'} else {'SUCCESS'}
 Report "$status : Merged=$added; ExportedTotal=$finalCount; Elapsed=$($timer.Elapsed.TotalSeconds) seconds; Output=$outputFull"
 } catch {
   Report "FAILED: $($_.Exception.Message); elapsed=$($timer.Elapsed.TotalSeconds) seconds"
