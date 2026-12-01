@@ -47,12 +47,27 @@ $run=New-Object Windows.Forms.Button;$run.Text='Merge copper pours';$run.Locatio
 $preview=New-Object Windows.Forms.CheckBox;$preview.Text='Analyze only (no PCB output)';$preview.Location=New-Object Drawing.Point(215,494);$preview.AutoSize=$true;$form.Controls.Add($preview)
 $verboseBox=New-Object Windows.Forms.CheckBox;$verboseBox.Text='Verbose logging';$verboseBox.Location=New-Object Drawing.Point(480,494);$verboseBox.AutoSize=$true;$form.Controls.Add($verboseBox)
 $progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(18,534);$progress.Size=New-Object Drawing.Size(737,18);$form.Controls.Add($progress)
-$log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical';$log.Location=New-Object Drawing.Point(18,560);$log.Size=New-Object Drawing.Size(737,185);$log.Anchor='Top,Left,Right,Bottom';$form.Controls.Add($log)
+$log=New-Object Windows.Forms.RichTextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Both';$log.WordWrap=$false;$log.DetectUrls=$false;$log.BackColor=[Drawing.Color]::Black;$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Location=New-Object Drawing.Point(18,560);$log.Size=New-Object Drawing.Size(737,185);$log.Anchor='Top,Left,Right,Bottom';$form.Controls.Add($log)
+function Add-LogLine([string]$line) {
+  $color=[Drawing.Color]::Gainsboro
+  switch -Regex ($line) {
+    'ERROR|\[HIGH\]|remains unassigned|\bDecision:\s*Unassigned|\bFAILED\b|\binvalid=[1-9]\d*|ParserError|Exception|Cannot overwrite|Cannot convert' {$color=[Drawing.Color]::FromArgb(255,85,85);break}
+    'WARNING|\[REVIEW\]|duplicates=[1-9]\d*|unresolved=[1-9]\d*|DRC REVIEW SUMMARY:\s*[1-9]\d*|Completed with warnings|review required' {$color=[Drawing.Color]::FromArgb(255,218,85);break}
+    'verification.*pass|\bPASS(?:ED)?\b|\bPour\s+\d+\s+assigned\b|\bDecision:\s*(?!Unassigned)\S|ANALYSIS COMPLETE|Merge complete|\bSUCCESS\b|DRC REVIEW SUMMARY:\s*0\b' {$color=[Drawing.Color]::FromArgb(80,232,120);break}
+    'PROGRESS|Starting merge|SUMMARY|Net assignment:' {$color=[Drawing.Color]::FromArgb(100,181,246);break}
+  }
+  $log.SelectionStart=$log.TextLength
+  $log.SelectionLength=0
+  $log.SelectionColor=$color
+  $log.AppendText($line+[Environment]::NewLine)
+  $log.SelectionColor=$log.ForeColor
+  $log.ScrollToCaret()
+}
 $run.Add_Click({
   $run.Enabled=$false
   try {
     foreach ($key in @('Target','Source','Output')) { if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) { throw "Select $key file first." } }
-    $log.AppendText("Starting merge...`r`n")
+    Add-LogLine "Starting merge..."
     $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$fields['Target'].Text,'-SourcePath',$fields['Source'].Text,'-OutputPath',$fields['Output'].Text,'-SourceMode',$mode.SelectedItem.ToString(),'-TargetLayer',$layer.Value.ToString())
     foreach ($key in $dimensions.Keys) {
       $value=[double]::Parse($dimensions[$key].Text,[Globalization.CultureInfo]::InvariantCulture)
@@ -67,7 +82,7 @@ $run.Add_Click({
     $script:hasWarnings=$false
     & powershell.exe @argsList 2>&1 | ForEach-Object {
       $line=$_.ToString()
-      $log.AppendText($line+"`r`n")
+      Add-LogLine $line
       if ($line -match 'PROGRESS (\d+)/(\d+)') { $progress.Value=[int][Math]::Min(100,100*[double]$Matches[1]/[double]$Matches[2]) }
       if ($line -match 'WARNING|duplicates=[1-9]|invalid=[1-9]') {$script:hasWarnings=$true}
       [Windows.Forms.Application]::DoEvents()
@@ -76,8 +91,9 @@ $run.Add_Click({
     $progress.Value=100
     $message=if ($preview.Checked) {'Analysis complete. No PCB exported.'} else {'Merge complete. Verify the new board in DipTrace and run DRC.'}
     $status=if ($script:hasWarnings) {'Completed with warnings'} else {'Success'}
+    Add-LogLine "$status - $message"
     [Windows.Forms.MessageBox]::Show($message,$status) | Out-Null
-  } catch { $log.AppendText("ERROR: $($_.Exception.Message)`r`n");[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Merge error') | Out-Null }
+  } catch { Add-LogLine "ERROR: $($_.Exception.Message)";[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Merge error') | Out-Null }
   finally { $run.Enabled=$true }
 })
 [void]$form.ShowDialog()
