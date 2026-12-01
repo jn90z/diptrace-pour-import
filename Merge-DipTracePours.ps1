@@ -258,7 +258,7 @@ foreach ($item in $items) {
       $reviewCount++
       $priority=if ($choice.Id -eq '-1') {'HIGH'} else {'REVIEW'}
       $reviewList.Add("Pour $nextId [$priority] $($choice.Name); $($choice.Location) $targetUnit; $($choice.Details)")
-      Report "WARNING DRC REVIEW [$priority] pour $nextId: verify intended net, pad connections, clearance to other nets and repour before DRC."
+      Report "WARNING DRC REVIEW [$priority] pour ${nextId}: verify intended net, pad connections, clearance to other nets and repour before DRC."
     }
     if ($review -or $VerbosePreference -eq 'Continue') {
       Report "INSPECTION pour $nextId; source item $processed; layer Top; units=$targetUnit; $($choice.Location)"
