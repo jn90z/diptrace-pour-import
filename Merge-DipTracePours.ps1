@@ -147,7 +147,64 @@ function Test-Inside($vertices,[double]$x,[double]$y) {
   }
   return $inside
 }
-function Find-PourNet($pour,$evidence) {
+
+# Measure exact centerline containment by splitting at polygon edge intersections.
+function Get-InsideLength($vertices,$a,$b) {
+  $dx=$b.X-$a.X;$dy=$b.Y-$a.Y
+  $length=[Math]::Sqrt($dx*$dx+$dy*$dy)
+  if ($length -eq 0) {return 0.0}
+  $cuts=@(0.0,1.0)
+  for ($i=0;$i -lt $vertices.Count;$i++) {
+    $p=$vertices[$i];$q=$vertices[($i+1)%$vertices.Count]
+    $ex=$q.X-$p.X;$ey=$q.Y-$p.Y;$den=$dx*$ey-$dy*$ex
+    if ([Math]::Abs($den) -lt 1e-15) {continue}
+    $ux=$p.X-$a.X;$uy=$p.Y-$a.Y
+    $t=($ux*$ey-$uy*$ex)/$den;$s=($ux*$dy-$uy*$dx)/$den
+    if ($t -gt 0 -and $t -lt 1 -and $s -ge 0 -and $s -le 1) {$cuts+=$t}
+  }
+  $cuts=@($cuts | Sort-Object -Unique);$insideLength=0.0
+  for ($i=1;$i -lt $cuts.Count;$i++) {
+    $mid=($cuts[$i]+$cuts[$i-1])/2
+    if (Test-Inside $vertices ($a.X+$mid*$dx) ($a.Y+$mid*$dy)) {$insideLength+=($cuts[$i]-$cuts[$i-1])*$length}
+  }
+  return $insideLength
+}
+function Get-RouteEvidence($doc,$pads) {
+  $routes=@(foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {
+    foreach ($tr in $n.SelectNodes('./Traces/Trace')) {
+      $points=@($tr.SelectNodes('./Points/Point'))
+      for ($i=1;$i -lt $points.Count;$i++) {
+        $p=$points[$i-1];$q=$points[$i]
+        if ($p.GetAttribute('Lay') -ne '0' -or $q.GetAttribute('Lay') -ne '0') {continue}
+        [pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($p.GetAttribute('Width'),$culture)}
+      }
+    }
+  })
+  foreach ($rl in $doc.SelectNodes('/Source/Board/Ratlines/Ratline')) {
+    $k1=$rl.GetAttribute('Comp1')+':'+$rl.GetAttribute('Pad1');$k2=$rl.GetAttribute('Comp2')+':'+$rl.GetAttribute('Pad2')
+    if (!$pads.ContainsKey($k1) -or !$pads.ContainsKey($k2)) {continue}
+    $a=$pads[$k1];$b=$pads[$k2]
+    if ($a.Net -ne $b.Net) {continue}
+    $routes+=[pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');A=$a;B=$b;Width=0.0}
+  }
+  return $routes
+}
+function Get-RouteMetrics($vertices,$routes) {
+  $metrics=@{}
+  foreach ($route in $routes) {
+    $len=Get-InsideLength $vertices $route.A $route.B
+    if ($len -le 0) {continue}
+    if (!$metrics.ContainsKey($route.Net)) {$metrics[$route.Net]=[pscustomobject]@{Name=$route.Name;Net=$route.Net;TraceLength=0.0;Area=0.0;RatLength=0.0;InternalRat=0;InternalTrace=0;Ids=@()}}
+    $entry=$metrics[$route.Net]
+    $both=(Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)
+    if ($route.Kind -eq 'Trace') {$entry.TraceLength+=$len;$entry.Area+=$len*$route.Width;if ($both) {$entry.InternalTrace++}}
+    else {$entry.RatLength+=$len;if ($both) {$entry.InternalRat++}}
+    $entry.Ids+=($route.Kind+':'+$route.Id)
+  }
+  return $metrics
+}
+
+function Find-PourNet($pour,$evidence,$routes) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $hits=@($evidence.Values | Where-Object { $_.Lay -eq $pour.GetAttribute('Lay') -and (Test-Inside $vertices $_.X $_.Y) })
   $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
@@ -159,11 +216,25 @@ function Find-PourNet($pour,$evidence) {
     $refs=($group.Group | Sort-Object RefDes,PadId | ForEach-Object {"$($_.RefDes) padId=$($_.PadId) at ($(Num $_.X),$(Num $_.Y))"}) -join '; '
     "$($group.Group[0].Name) (NetId=$($group.Name), centers=$($group.Count)): $refs"
   })
+  $metrics=Get-RouteMetrics $vertices $routes
+  $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
+    "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
+  })
   # Require two distinct pad centers and a 2:1 lead over the next candidate.
   if ($groups.Count -gt 0 -and $groups[0].Count -ge 2 -and ($groups.Count -eq 1 -or $groups[0].Count -ge 2*$groups[1].Count)) {
-    return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;Competing=($groups.Count -gt 1);Reason='At least two centers and 2:1 lead'}
+    return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='At least two centers and 2:1 lead'}
   }
-  return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;Competing=($groups.Count -gt 1);Reason='No unique candidate meeting two-center and 2:1 thresholds'}
+  # Only resolve weak pad evidence when a unique internal ratline supports an enclosed pad.
+  $supported=@($groups | Where-Object {$metrics.ContainsKey($_.Name) -and $metrics[$_.Name].InternalRat -gt 0})
+  if ($supported.Count -eq 1) {
+    $winner=$supported[0]
+    return [pscustomobject]@{Id=$winner.Name;Name=$winner.Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason='Unique internal ratline supports candidate; review required'}
+  }
+  # A single enclosed pad with routed copper and no competing pad or route is a conservative fallback.
+  if ($groups.Count -eq 1 -and $metrics.Count -eq 1 -and $metrics.ContainsKey($groups[0].Name) -and $metrics[$groups[0].Name].TraceLength -gt 0) {
+    return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason='Single pad with unique overlapping routed net; review required'}
+  }
+  return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='No unique candidate meeting two-center and 2:1 thresholds'}
 }
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $logPath=$null
@@ -193,8 +264,8 @@ $settingFactor=if ($SettingsUnits -eq 'target') {1.0} else {Get-Factor $Settings
 $Clearance*=$settingFactor;$LineWidth*=$settingFactor;$LineSpacing*=$settingFactor;$SpokeWidth*=$settingFactor
 foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 -or [double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid pour dimension'}}
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
-$evidence=@{}
-if ($AutoAssignNet) {$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)"}
+$evidence=@{};$routes=@()
+if ($AutoAssignNet) {$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
 $assigned=0;$unassigned=0;$reviewCount=0;$reviewList=New-Object 'System.Collections.Generic.List[string]'
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
 $targetPours=$target.SelectSingleNode('/Source/Board/CopperPours')
@@ -249,7 +320,7 @@ foreach ($item in $items) {
   $new.SetAttribute('UseNetClearance','N')
   }
   if ($AutoAssignNet -and $new.GetAttribute('Lay') -eq '0') {
-    $choice=Find-PourNet $new $evidence
+    $choice=Find-PourNet $new $evidence $routes
     $new.SetAttribute('NetId',$choice.Id)
     if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }
     else {$assigned++;Report "Pour $nextId assigned $($choice.Name) NetId=$($choice.Id); pad evidence: $($choice.Details)"}
@@ -265,7 +336,8 @@ foreach ($item in $items) {
       Report "  Decision: $($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
       foreach ($line in $choice.PadDetails) {Report "  Enclosed pad centers: $line"}
       if ($choice.PadDetails.Count -eq 0) {Report '  No eligible pad centers found; inspect nearby pads and rails manually.'}
-      Report '  Scope: pad centers only; edge overlaps and crossing copper rails are not enumerated.'
+      foreach ($line in $choice.RouteDetails) {Report "  Route evidence: $line"}
+      Report '  Scope: pad centers and route centerlines; strip area is approximate and excludes edge-only overlap, end caps and union correction.'
     }
   }
   [void]$existing.Add($signature)
