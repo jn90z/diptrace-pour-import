@@ -204,6 +204,18 @@ function Get-RouteMetrics($vertices,$routes) {
   return $metrics
 }
 
+function Get-PadEdgeDepth($vertices,$pad) {
+  $nearest=[double]::PositiveInfinity
+  for ($i=0;$i -lt $vertices.Count;$i++) {
+    $a=$vertices[$i];$b=$vertices[($i+1)%$vertices.Count]
+    $dx=$b.X-$a.X;$dy=$b.Y-$a.Y;$den=$dx*$dx+$dy*$dy
+    $t=0.0
+    if ($den -gt 0) {$t=[Math]::Max(0.0,[Math]::Min(1.0,(($pad.X-$a.X)*$dx+($pad.Y-$a.Y)*$dy)/$den))}
+    $ex=$pad.X-($a.X+$t*$dx);$ey=$pad.Y-($a.Y+$t*$dy)
+    $nearest=[Math]::Min($nearest,[Math]::Sqrt($ex*$ex+$ey*$ey))
+  }
+  return $nearest
+}
 function Find-PourNet($pour,$evidence,$routes) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $hits=@($evidence.Values | Where-Object { $_.Lay -eq $pour.GetAttribute('Lay') -and (Test-Inside $vertices $_.X $_.Y) })
@@ -216,6 +228,12 @@ function Find-PourNet($pour,$evidence,$routes) {
     $refs=($group.Group | Sort-Object RefDes,PadId | ForEach-Object {"$($_.RefDes) padId=$($_.PadId) at ($(Num $_.X),$(Num $_.Y))"}) -join '; '
     "$($group.Group[0].Name) (NetId=$($group.Name), centers=$($group.Count)): $refs"
   })
+  $depths=@(foreach ($group in $groups) {
+    $depth=($group.Group | ForEach-Object {Get-PadEdgeDepth $vertices $_} | Measure-Object -Average).Average
+    [pscustomobject]@{Group=$group;Depth=$depth}
+  })
+  $depths=@($depths | Sort-Object Depth -Descending)
+  $padDetails+=@(foreach ($candidate in $depths) {"Boundary depth: $($candidate.Group.Group[0].Name); mean nearest-edge distance=$(Num $candidate.Depth)"})
   $metrics=Get-RouteMetrics $vertices $routes
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
     "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
@@ -233,6 +251,15 @@ function Find-PourNet($pour,$evidence,$routes) {
   # A single enclosed pad with routed copper and no competing pad or route is a conservative fallback.
   if ($groups.Count -eq 1 -and $metrics.Count -eq 1 -and $metrics.ContainsKey($groups[0].Name) -and $metrics[$groups[0].Name].TraceLength -gt 0) {
     return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason='Single pad with unique overlapping routed net; review required'}
+  }
+  # Experimental tie breaker: equal single-pad candidates, substantial normalized edge-depth advantage.
+  # Never override strong pad or unique ratline evidence; always require DRC review.
+  if ($groups.Count -eq 2 -and $groups[0].Count -eq 1 -and $groups[1].Count -eq 1) {
+    $span=[Math]::Min($xs.Maximum-$xs.Minimum,$ys.Maximum-$ys.Minimum)
+    if ($span -gt 0 -and $depths[0].Depth -ge 1.8*$depths[1].Depth -and ($depths[0].Depth-$depths[1].Depth) -ge 0.05*$span) {
+      $winner=$depths[0].Group
+      return [pscustomobject]@{Id=$winner.Name;Name=$winner.Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason='Experimental boundary-depth tie breaker: at least 1.8x depth and 5% of minimum polygon span advantage; review required'}
+    }
   }
   return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='No unique candidate meeting two-center and 2:1 thresholds'}
 }
