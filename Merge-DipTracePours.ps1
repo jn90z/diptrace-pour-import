@@ -256,9 +256,9 @@ foreach ($item in $items) {
     $review=($choice.Id -eq '-1' -or $choice.Competing)
     if ($review) {
       $reviewCount++
-      $priority=if ($choice.Id -eq '-1') {'HIGH'} else {'REVIEW'}
-      $reviewList.Add("Pour $nextId [$priority] $($choice.Name); $($choice.Location) $targetUnit; $($choice.Details)")
-      Report "WARNING DRC REVIEW [$priority] pour ${nextId}: verify intended net, pad connections, clearance to other nets and repour before DRC."
+      $reviewSeverity=if ($choice.Id -eq '-1') {'HIGH'} else {'REVIEW'}
+      $reviewList.Add("Pour $nextId [$reviewSeverity] $($choice.Name); $($choice.Location) $targetUnit; $($choice.Details)")
+      Report "WARNING DRC REVIEW [$reviewSeverity] pour ${nextId}: verify intended net, pad connections, clearance to other nets and repour before DRC."
     }
     if ($review -or $VerbosePreference -eq 'Continue') {
       Report "INSPECTION pour $nextId; source item $processed; layer Top; units=$targetUnit; $($choice.Location)"
@@ -278,6 +278,7 @@ Report "Net assignment: assigned=$assigned; unresolved=$unassigned; enabled=$Aut
 Report "DRC REVIEW SUMMARY: $reviewCount top pours require targeted inspection"
 foreach ($entry in $reviewList) {Report "  $entry"}
 if ($AnalyzeOnly) { Report "ANALYSIS COMPLETE: no PCB exported; elapsed=$($timer.Elapsed.TotalSeconds) seconds"; return }
+if ($invalid -gt 0) { throw "Merge aborted: $invalid source items failed. No output created; review log." }
 if ($added -eq 0) { throw "Nothing to merge (duplicates=$skipped; unsupported=$invalid). No output created." }
 $folder=[System.IO.Path]::GetDirectoryName($outputFull)
 if (-not (Test-Path -LiteralPath $folder)) { throw "Output folder does not exist: $folder" }
