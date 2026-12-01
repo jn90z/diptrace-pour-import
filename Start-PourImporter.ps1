@@ -33,18 +33,32 @@ $dup=New-Object Windows.Forms.CheckBox;$dup.Text='Skip existing matching pour ou
 $convert=New-Object Windows.Forms.CheckBox;$convert.Text='Convert source units to target units when different';$convert.Checked=$false;$convert.Location=New-Object Drawing.Point(18,330);$convert.AutoSize=$true;$form.Controls.Add($convert)
 $layerLabel=New-Object Windows.Forms.Label;$layerLabel.Text='Layer ID for source shapes';$layerLabel.Location=New-Object Drawing.Point(18,366);$layerLabel.AutoSize=$true;$form.Controls.Add($layerLabel)
 $layer=New-Object Windows.Forms.NumericUpDown;$layer.Location=New-Object Drawing.Point(190,363);$layer.Maximum=100;$layer.Width=75;$form.Controls.Add($layer)
-$note=New-Object Windows.Forms.Label;$note.Text='Source shapes: only closed Polygon and FillRect shapes are converted. New pours are unassigned (NetId=-1) and unpoured; confirm layer, net and fill rules inside DipTrace.';$note.Location=New-Object Drawing.Point(18,401);$note.Size=New-Object Drawing.Size(735,43);$form.Controls.Add($note)
-$run=New-Object Windows.Forms.Button;$run.Text='Merge copper pours';$run.Location=New-Object Drawing.Point(18,458);$run.Size=New-Object Drawing.Size(180,36);$run.BackColor=[Drawing.Color]::FromArgb(35,106,177);$run.ForeColor=[Drawing.Color]::White;$form.Controls.Add($run)
-$preview=New-Object Windows.Forms.CheckBox;$preview.Text='Analyze only (no PCB output)';$preview.Location=New-Object Drawing.Point(215,460);$preview.AutoSize=$true;$form.Controls.Add($preview)
-$verboseBox=New-Object Windows.Forms.CheckBox;$verboseBox.Text='Verbose logging';$verboseBox.Location=New-Object Drawing.Point(480,460);$verboseBox.AutoSize=$true;$form.Controls.Add($verboseBox)
-$progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(18,500);$progress.Size=New-Object Drawing.Size(737,18);$form.Controls.Add($progress)
-$log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical';$log.Location=New-Object Drawing.Point(18,530);$log.Size=New-Object Drawing.Size(737,215);$log.Anchor='Top,Left,Right,Bottom';$form.Controls.Add($log)
+$auto=New-Object Windows.Forms.CheckBox;$auto.Text='Experimental auto net assignment';$auto.Location=New-Object Drawing.Point(325,365);$auto.AutoSize=$true;$form.Controls.Add($auto)
+$dimensions=@{}
+$i=0
+foreach ($entry in @(@('Clearance','0.020'),@('LineWidth','0.013'),@('LineSpacing','0.030'),@('SpokeWidth','0.013'))) {
+  $x=18+185*$i
+  $l=New-Object Windows.Forms.Label;$l.Text=$entry[0]+' (in)';$l.Location=New-Object Drawing.Point($x,394);$l.AutoSize=$true;$form.Controls.Add($l)
+  $t=New-Object Windows.Forms.TextBox;$t.Text=$entry[1];$t.Location=New-Object Drawing.Point($x,411);$t.Width=100;$form.Controls.Add($t);$dimensions[$entry[0]]=$t
+  $i++
+}
+$note=New-Object Windows.Forms.Label;$note.Text='Experimental net assignment uses routed pad endpoints; uncertain pours remain unassigned. Verify in DipTrace.';$note.Location=New-Object Drawing.Point(18,435);$note.Size=New-Object Drawing.Size(735,43);$form.Controls.Add($note)
+$run=New-Object Windows.Forms.Button;$run.Text='Merge copper pours';$run.Location=New-Object Drawing.Point(18,492);$run.Size=New-Object Drawing.Size(180,36);$run.BackColor=[Drawing.Color]::FromArgb(35,106,177);$run.ForeColor=[Drawing.Color]::White;$form.Controls.Add($run)
+$preview=New-Object Windows.Forms.CheckBox;$preview.Text='Analyze only (no PCB output)';$preview.Location=New-Object Drawing.Point(215,494);$preview.AutoSize=$true;$form.Controls.Add($preview)
+$verboseBox=New-Object Windows.Forms.CheckBox;$verboseBox.Text='Verbose logging';$verboseBox.Location=New-Object Drawing.Point(480,494);$verboseBox.AutoSize=$true;$form.Controls.Add($verboseBox)
+$progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(18,534);$progress.Size=New-Object Drawing.Size(737,18);$form.Controls.Add($progress)
+$log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical';$log.Location=New-Object Drawing.Point(18,560);$log.Size=New-Object Drawing.Size(737,185);$log.Anchor='Top,Left,Right,Bottom';$form.Controls.Add($log)
 $run.Add_Click({
   $run.Enabled=$false
   try {
     foreach ($key in @('Target','Source','Output')) { if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) { throw "Select $key file first." } }
     $log.AppendText("Starting merge...`r`n")
     $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$fields['Target'].Text,'-SourcePath',$fields['Source'].Text,'-OutputPath',$fields['Output'].Text,'-SourceMode',$mode.SelectedItem.ToString(),'-TargetLayer',$layer.Value.ToString())
+    foreach ($key in $dimensions.Keys) {
+      $value=[double]::Parse($dimensions[$key].Text,[Globalization.CultureInfo]::InvariantCulture)
+      $argsList+=@("-$key",$value.ToString([Globalization.CultureInfo]::InvariantCulture))
+    }
+    if ($auto.Checked) {$argsList+='-AutoAssignNet'}
     if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}
     if ($convert.Checked) {$argsList+='-AllowUnitConversion'}
     if ($preview.Checked) {$argsList+='-AnalyzeOnly'}

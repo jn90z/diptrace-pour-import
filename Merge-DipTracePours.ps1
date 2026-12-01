@@ -7,15 +7,17 @@ param(
   [ValidateSet('Auto','Pours','Shapes')][string]$SourceMode = 'Auto',
   [ValidateSet('Skip','Allow')][string]$DuplicateMode = 'Skip',
   [int]$TargetLayer = 0,
-  [double]$Clearance = 0.33,
+  [double]$Clearance = 0.020,
   [double]$BoardClearance = 0.33,
-  [double]$LineWidth = 0.1,
-  [double]$LineSpacing = 0.1,
+  [double]$LineWidth = 0.013,
+  [double]$LineSpacing = 0.030,
   [double]$MinimumArea = 0,
-  [double]$SpokeWidth = 0.33,
+  [double]$SpokeWidth = 0.013,
   [int]$Priority = 0,
   [switch]$AllowUnitConversion,
-  [switch]$AnalyzeOnly
+  [switch]$AnalyzeOnly,
+  [ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
+  [switch]$AutoAssignNet
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -98,6 +100,63 @@ function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Do
   [void]$p.AppendChild($list)
   return $p
 }
+# Experimental evidence: routed pad endpoints only; no inferred footprint transforms.
+function Get-PadEvidence($doc) {
+  $pads=@{}
+  foreach ($c in $doc.SelectNodes('/Source/Board/Components/Component')) {
+    foreach ($p in $c.SelectNodes('./Pads/Pad')) {
+      $pads[($c.GetAttribute('Id')+':'+$p.GetAttribute('Id'))]=$p.GetAttribute('NetId')
+    }
+  }
+  $result=@{}
+  foreach ($net in $doc.SelectNodes('/Source/Board/Nets/Net')) {
+    $id=$net.GetAttribute('Id')
+    $name=$net.SelectSingleNode('./Name')
+    foreach ($trace in $net.SelectNodes('./Traces/Trace')) {
+      $pts=@($trace.SelectNodes('./Points/Point'))
+      if ($pts.Count -lt 2) {continue}
+      foreach ($end in @(1,2)) {
+        if ($trace.GetAttribute("Connected$end") -notin @('Pad','0')) {continue}
+        $key=$trace.GetAttribute("Object$end")+':'+$trace.GetAttribute("SubObject$end")
+        if (-not $pads.ContainsKey($key) -or $pads[$key] -ne $id) {continue}
+        $point=if ($end -eq 1) {$pts[0]} else {$pts[-1]}
+        $segment=if ($end -eq 1) {$pts[1]} else {$pts[-1]}
+        $lay=$segment.GetAttribute('Lay')
+        if (!$lay -or !$point.HasAttribute('X') -or !$point.HasAttribute('Y')) {continue}
+        $result["$lay/${key}"]=[pscustomobject]@{Key=$key;Net=$id;Name=if($name){$name.InnerText}else{$id};Lay=$lay;X=[double]::Parse($point.GetAttribute('X'),$culture);Y=[double]::Parse($point.GetAttribute('Y'),$culture)}
+      }
+    }
+  }
+  return $result
+}
+function Test-Inside($vertices,[double]$x,[double]$y) {
+  $inside=$false
+  for ($i=0;$i -lt $vertices.Count;$i++) {
+    $j=($i+1)%$vertices.Count
+    $a=$vertices[$i];$b=$vertices[$j]
+    $dx=$b.X-$a.X;$dy=$b.Y-$a.Y
+    $len2=$dx*$dx+$dy*$dy
+    if ($len2 -gt 0) {
+      $t=[Math]::Max(0,[Math]::Min(1,(($x-$a.X)*$dx+($y-$a.Y)*$dy)/$len2))
+      if ([Math]::Pow($x-$a.X-$t*$dx,2)+[Math]::Pow($y-$a.Y-$t*$dy,2) -lt 1e-14) {return $false}
+    }
+    if (($a.Y -gt $y) -ne ($b.Y -gt $y)) {
+      if ($x -lt ($b.X-$a.X)*($y-$a.Y)/($b.Y-$a.Y)+$a.X) {$inside=-not $inside}
+    }
+  }
+  return $inside
+}
+function Find-PourNet($pour,$evidence) {
+  $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
+  $hits=@($evidence.Values | Where-Object { $_.Lay -eq $pour.GetAttribute('Lay') -and (Test-Inside $vertices $_.X $_.Y) })
+  $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
+  $details=($groups | ForEach-Object {"$($_.Group[0].Name)=$($_.Count)"}) -join ', '
+  # Require at least two distinct pad endpoints and no conflicting pad net.
+  if ($groups.Count -eq 1 -and $groups[0].Count -ge 2) {
+    return [pscustomobject]@{Id=$groups[0].Name;Details=$details}
+  }
+  return [pscustomobject]@{Id='-1';Details=$details}
+}
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $logPath=$null
 function Report([string]$Message) {
@@ -122,6 +181,13 @@ $source=Read-DipXml $sourceFull
 $targetUnit=Get-Units $target
 $sourceUnit=Get-Units $source
 $factor=Get-Factor $sourceUnit $targetUnit
+$settingFactor=if ($SettingsUnits -eq 'target') {1.0} else {Get-Factor $SettingsUnits $targetUnit}
+$Clearance*=$settingFactor;$LineWidth*=$settingFactor;$LineSpacing*=$settingFactor;$SpokeWidth*=$settingFactor
+foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 -or [double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid pour dimension'}}
+Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
+$evidence=@{}
+if ($AutoAssignNet) {$evidence=Get-PadEvidence $target;Report "Routed pad evidence count: $($evidence.Count)"}
+$assigned=0;$unassigned=0
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
 $targetPours=$target.SelectSingleNode('/Source/Board/CopperPours')
 if ($null -eq $targetPours) { $targetPours=$target.CreateElement('CopperPours'); [void]$target.SelectSingleNode('/Source/Board').AppendChild($targetPours) }
@@ -168,12 +234,23 @@ foreach ($item in $items) {
   $converted++
   if ($VerbosePreference -eq 'Continue') { Report "Item $processed prepared: $($pts.Count) vertices" }
   if ($DuplicateMode -eq 'Skip' -and $existing.Contains($signature)) { $skipped++;Report "Item $processed skipped: duplicate outline";continue }
+  foreach ($pair in @{Clearance=$Clearance;LineWidth=$LineWidth;LineSpacing=$LineSpacing;SpokeWidth=$SpokeWidth;SMD_SpokeWidth=$SpokeWidth}.GetEnumerator()) {
+    $new.SetAttribute($pair.Key,(Num $pair.Value))
+  }
+  $new.SetAttribute('UseNetClearance','N')
+  if ($AutoAssignNet) {
+    $choice=Find-PourNet $new $evidence
+    $new.SetAttribute('NetId',$choice.Id)
+    if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }
+    else {$assigned++;Report "Pour $nextId assigned NetId=$($choice.Id); pad evidence: $($choice.Details)"}
+  }
   [void]$existing.Add($signature)
   [void]$targetPours.AppendChild($new)
   $nextId++;$added++
   } catch { $invalid++;Report "WARNING item ${processed}: $($_.Exception.Message)" }
 }
 Report "SUMMARY detected=$($items.Count); prepared=$converted; shapesConverted=$(if ($SourceMode -eq 'Shapes') {$converted} else {0}); duplicates=$skipped; invalid=$invalid; plannedMerge=$added; existing=$initialCount; plannedTotal=$nextId"
+Report "Net assignment: assigned=$assigned; unresolved=$unassigned; enabled=$AutoAssignNet"
 if ($AnalyzeOnly) { Report "ANALYSIS COMPLETE: no PCB exported; elapsed=$($timer.Elapsed.TotalSeconds) seconds"; return }
 if ($added -eq 0) { throw "Nothing to merge (duplicates=$skipped; unsupported=$invalid). No output created." }
 $folder=[System.IO.Path]::GetDirectoryName($outputFull)
@@ -207,7 +284,7 @@ try {
   if ((Canonical $baseline.DocumentElement) -cne (Canonical $check.DocumentElement)) { throw 'Non-pour XML changed' }
 } catch { Remove-Item -LiteralPath $outputFull -Force;throw }
 Report "Verification passed: XML readable, existing pours and non-pour XML retained"
-$status=if ($invalid -gt 0 -or $skipped -gt 0) {'SUCCESS WITH WARNINGS'} else {'SUCCESS'}
+$status=if ($invalid -gt 0 -or $skipped -gt 0 -or $unassigned -gt 0) {'SUCCESS WITH WARNINGS'} else {'SUCCESS'}
 Report "$status : Merged=$added; ExportedTotal=$finalCount; Elapsed=$($timer.Elapsed.TotalSeconds) seconds; Output=$outputFull"
 } catch {
   Report "FAILED: $($_.Exception.Message); elapsed=$($timer.Elapsed.TotalSeconds) seconds"
