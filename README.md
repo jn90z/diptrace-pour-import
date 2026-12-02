@@ -2,7 +2,7 @@
 
 A Windows PowerShell 5.1 GUI and command-line tool for converting DXF-derived shapes into copper pours and merging them into an existing DipTrace PCB Layout XML (.dipxml) design. It replaces the manual ASCII copy-and-paste step of the [original forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968).
 
-**Stable version: v1.0.0** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
+**Stable version: v1.1.0** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
 
 [Download the stable version (ZIP)](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip)
 
@@ -11,7 +11,7 @@ A Windows PowerShell 5.1 GUI and command-line tool for converting DXF-derived sh
 - Convert closed polygon and filled rectangle shapes into copper pours, or import existing pour outlines.
 - Automatically suggest destination nets using pad locations, ratlines, routed traces and polygon boundary depth.
 - Configure copper clearance, line width, spacing and spoke width.
-- Assign sequential priorities from left to right or right to left.
+- Assign sequential priorities horizontally, clockwise, counterclockwise or in radial sweeps.
 - Skip duplicate outlines, optionally convert units, and preview changes without exporting.
 - View color-coded progress, detailed net decisions, targeted DRC review flags and performance logs.
 - Verify that existing pours and all non-pour XML remain unchanged, apart from formatting.
@@ -29,7 +29,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\Start-PourImporte
 ```
 
 6. Select the destination board, source XML and a new output filename. Leave Source Type on Auto unless you need to override it. Layer ID 0 normally represents top copper; verify it for your board.
-7. Enable Auto Net Assignment and sequential priorities if desired. Configure settings, then click **Merge copper pours**. Analyze Only previews the merge without writing a PCB.
+7. Auto Net Assignment and sequential priorities are enabled by default in the GUI; disable either if desired. Configure settings, then click **Merge copper pours**. Analyze Only previews the merge without writing a PCB.
 8. Open the merged XML in DipTrace. Check alignment, nets, priorities and thermal settings, repour the copper, run DRC and connectivity checks, then save as a native .dip file.
 
 Source and destination geometry must share a coordinate system. Unit conversion does not correct translation, rotation or mirroring.
@@ -49,7 +49,7 @@ These dimensions are converted to destination units. Local clearance is used ins
 
 ## How automatic net assignment works
 
-Auto Net Assignment is optional in the stable version and analyzes newly imported top-layer pours only. Existing pours are not reassigned.
+Auto Net Assignment is enabled by default in the GUI, optional in the CLI, and analyzes newly imported top-layer pours only. Existing pours are not reassigned.
 
 ### Evidence collection
 
@@ -83,7 +83,7 @@ Internal pad IDs may differ from displayed pin numbers. Trace strip area is an e
 
 Enable **Assign sequential pour priorities** to number newly imported pours starting at 100 (configurable).
 
-The stable version supports left-to-right and right-to-left ordering by polygon bounding-box center X, with ascending Y and pour ID as deterministic tie breakers. Existing pours are unchanged, skipped duplicates do not consume numbers, and collisions with existing priorities are reported. Verify actual fill precedence in DipTrace.
+Horizontal ordering uses polygon bounding-box center X, with ascending Y and pour ID as deterministic tie breakers. Circular ordering supports clockwise and counterclockwise sweeps, and outside-to-center or center-to-outside radial bands (default five). Select automatic center from destination outline points or the displayed DipTrace origin, and start at 12, 3, 6 or 9 o'clock. Radial modes sweep each band in the selected rotation direction. Coordinates are never translated; outline points may not capture non-cardinal arc extrema. Existing pours are unchanged, skipped duplicates do not consume numbers, and collisions with existing priorities are reported. Verify actual fill precedence in DipTrace.
 
 ## Command-line usage
 
@@ -116,7 +116,7 @@ Buffered logging and geometry bounding-box rejection reduce processing overhead 
 
 The stable release has been exercised on production-style PCB XML, including a 60-pour top-layer import with an existing bottom pour preserved. The optimized run completed in approximately 7 seconds versus approximately 50 seconds in an earlier run on the same design. These are observed timings, not controlled benchmarks or guarantees.
 
-Circular priority ordering (clockwise, counterclockwise and radial sweeps), configurable circular center and starting angle, and additional stability testing are in development branches, not part of the stable main version.
+v1.1.0 adds circular ordering, bounded GUI log history, resource cleanup and priority range guards. All six ordering modes were exercised; a 50-run stress test reported output creation on every run, but exit-code collection was incomplete and persistent GUI memory was not measured. Run `Test-PourImporterStress.ps1` with `-TargetPath`, `-SourcePath` and `-Iterations 50` to collect sampled process memory, handles and timing. Review the exported XML and logs separately.
 
 Always verify the imported design in DipTrace before manufacturing.
 
