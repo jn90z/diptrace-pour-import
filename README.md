@@ -124,3 +124,7 @@ Measured December 2, 2026 on the PCL555A test design, with 128 pad evidence reco
 | Export and verification | 1.678 s |
 
 The release is validated on this test design, not every possible PCB. Review flagged pours, repour and run DipTrace DRC and connectivity checks before manufacturing. The final GUI label change does not alter the algorithms.
+
+## v1.1 development: circular priority ordering
+
+The sequential priority dropdown additionally supports Clockwise, Counterclockwise, Outside to center, and Center to outside (CLI: `Clockwise`, `Counterclockwise`, `OutsideIn`, `InsideOut`). Circular ordering estimates the center from the bounding extent of newly imported polygon vertices and uses each pour's bounding-box center. Angular ordering starts at 12 o'clock (positive Y); radial ordering sorts by distance, with angle and pour ID as tie breakers. Angular ordering uses radius and pour ID as tie breakers. Partial or asymmetric imports may produce an off-center estimate. Existing pours and net assignment rules are unchanged. CL583A baseline: 81 imported, 80 accepted automatic assignments, one flagged assignment manually corrected for cathode thermal intent; 12.27 seconds with verbose logging. Customer design files are not included.

@@ -16,7 +16,7 @@ param(
   [int]$Priority = 0,
   [switch]$SequentialPriority,
   [ValidateRange(0,2147483647)][int]$PriorityStart = 100,
-  [ValidateSet('LeftToRight','RightToLeft')][string]$PriorityDirection = 'LeftToRight',
+  [ValidateSet('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')][string]$PriorityDirection = 'LeftToRight',
   [switch]$AllowUnitConversion,
   [switch]$AnalyzeOnly,
   [ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
@@ -405,7 +405,30 @@ $phase.Restart()
 if ($SequentialPriority) {
   if ([long]$PriorityStart+$priorityCandidates.Count-1 -gt [int]::MaxValue) {throw 'Sequential priority exceeds integer range.'}
   $descending=($PriorityDirection -eq 'RightToLeft')
+  if ($PriorityDirection -in @('LeftToRight','RightToLeft') -or $priorityCandidates.Count -eq 0) {
   $ordered=@($priorityCandidates | Sort-Object @{Expression='X';Descending=$descending},@{Expression='Y';Descending=$false},@{Expression='PourId';Descending=$false})
+  } else {
+    # Use the full imported polygon extent, not the average of pour centers.
+    $allPoints=@(foreach ($candidate in $priorityCandidates) {$candidate.Node.SelectNodes('Points/Point')})
+    $bx=$allPoints | ForEach-Object {[double]::Parse($_.GetAttribute('X'),[Globalization.CultureInfo]::InvariantCulture)} | Measure-Object -Minimum -Maximum
+    $by=$allPoints | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),[Globalization.CultureInfo]::InvariantCulture)} | Measure-Object -Minimum -Maximum
+    $cx=($bx.Minimum+$bx.Maximum)/2
+    $cy=($by.Minimum+$by.Maximum)/2
+    Report "Circular priority center: X=$(Num $cx), Y=$(Num $cy); method=imported polygon bounds; angular start=12 o'clock"
+    $polar=@(foreach ($candidate in $priorityCandidates) {
+      $dx=$candidate.X-$cx; $dy=$candidate.Y-$cy
+      $angle=([Math]::Atan2($dx,$dy)*180/[Math]::PI+360)%360
+      if ($PriorityDirection -eq 'Counterclockwise') {$angle=(360-$angle)%360}
+      $candidate | Add-Member -NotePropertyName Angle -NotePropertyValue $angle -Force
+      $candidate | Add-Member -NotePropertyName Radius -NotePropertyValue ([Math]::Sqrt($dx*$dx+$dy*$dy)) -Force
+      $candidate
+    })
+    if ($PriorityDirection -in @('Clockwise','Counterclockwise')) {
+      $ordered=@($polar | Sort-Object Angle,Radius,PourId)
+    } else {
+      $ordered=@($polar | Sort-Object @{Expression='Radius';Descending=($PriorityDirection -eq 'OutsideIn')},Angle,PourId)
+    }
+  }
   $existingPriorities=@{}
   foreach ($old in $baseline.SelectNodes('/Source/Board/CopperPours/CopperPour')) {$existingPriorities[$old.GetAttribute('Priority')]=$true}
   Report "Sequential priorities: start=$PriorityStart; direction=$PriorityDirection; new pours=$($ordered.Count)"

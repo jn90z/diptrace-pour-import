@@ -46,7 +46,7 @@ $note=New-Object Windows.Forms.Label;$note.Text='Auto Net Assignment uses pad ce
 $seq=New-Object Windows.Forms.CheckBox;$seq.Text='Assign sequential pour priorities';$seq.Location=New-Object Drawing.Point(18,480);$seq.AutoSize=$true;$form.Controls.Add($seq)
 $startLabel=New-Object Windows.Forms.Label;$startLabel.Text='Start';$startLabel.Location=New-Object Drawing.Point(290,482);$startLabel.AutoSize=$true;$form.Controls.Add($startLabel)
 $startPriority=New-Object Windows.Forms.NumericUpDown;$startPriority.Location=New-Object Drawing.Point(335,478);$startPriority.Width=90;$startPriority.Maximum=2147483647;$startPriority.Value=100;$startPriority.Enabled=$false;$form.Controls.Add($startPriority)
-$direction=New-Object Windows.Forms.ComboBox;$direction.DropDownStyle='DropDownList';[void]$direction.Items.AddRange(@('Left to right','Right to left'));$direction.SelectedIndex=0;$direction.Location=New-Object Drawing.Point(455,478);$direction.Width=180;$direction.Enabled=$false;$form.Controls.Add($direction)
+$direction=New-Object Windows.Forms.ComboBox;$direction.DropDownStyle='DropDownList';[void]$direction.Items.AddRange(@('Left to right','Right to left','Clockwise','Counterclockwise','Outside to center','Center to outside'));$direction.SelectedIndex=0;$direction.Location=New-Object Drawing.Point(455,478);$direction.Width=180;$direction.Enabled=$false;$form.Controls.Add($direction)
 $seq.Add_CheckedChanged({$startPriority.Enabled=$seq.Checked;$direction.Enabled=$seq.Checked})
 $run=New-Object Windows.Forms.Button;$run.Text='Merge copper pours';$run.Location=New-Object Drawing.Point(18,532);$run.Size=New-Object Drawing.Size(180,36);$run.BackColor=[Drawing.Color]::FromArgb(35,106,177);$run.ForeColor=[Drawing.Color]::White;$form.Controls.Add($run)
 $preview=New-Object Windows.Forms.CheckBox;$preview.Text='Analyze only (no PCB output)';$preview.Location=New-Object Drawing.Point(215,534);$preview.AutoSize=$true;$form.Controls.Add($preview)
@@ -83,7 +83,7 @@ $run.Add_Click({
       $argsList+=@("-$key",$value.ToString([Globalization.CultureInfo]::InvariantCulture))
     }
     if ($seq.Checked) {
-      $dir=if ($direction.SelectedIndex -eq 0) {'LeftToRight'} else {'RightToLeft'}
+      $dir=@('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')[$direction.SelectedIndex]
       $argsList+=@('-SequentialPriority','-PriorityStart',$startPriority.Value.ToString([Globalization.CultureInfo]::InvariantCulture),'-PriorityDirection',$dir)
     }
     if ($auto.Checked) {$argsList+='-AutoAssignNet'}
