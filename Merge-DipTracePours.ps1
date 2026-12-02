@@ -456,7 +456,7 @@ if ($SequentialPriority) {
   Report "Sequential priorities: start=$PriorityStart; direction=$PriorityDirection; new pours=$($ordered.Count)"
   $sequence=[long]$PriorityStart
   foreach ($candidate in $ordered) {
-    if ($candidate.PSObject.Properties['Angle']) {Report "Circular detail: pour $($candidate.PourId); radius=$(Num $candidate.Radius); sweep angle=$(Num $candidate.Angle); band=$($candidate.Band)"}
+    if ($candidate.PSObject.Properties['Angle']) { $bandDetail=if ($candidate.PSObject.Properties['Band']) {"; band=$($candidate.Band)"} else {''}; Report "Circular detail: pour $($candidate.PourId); radius=$(Num $candidate.Radius); sweep angle=$(Num $candidate.Angle)$bandDetail"}
     $candidate.Node.SetAttribute('Priority',[string]$sequence)
     Report "Priority assignment: pour $($candidate.PourId); priority=$sequence; center X=$(Num $candidate.X), Y=$(Num $candidate.Y)"
     if ($existingPriorities.ContainsKey([string]$sequence)) {Report "WARNING priority $sequence also used by an existing pour; verify fill order in DipTrace."}
