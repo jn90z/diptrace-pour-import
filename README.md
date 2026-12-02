@@ -4,8 +4,6 @@ A Windows PowerShell 5.1 GUI and command-line tool for converting DXF-derived sh
 
 **Stable version: v1.1.2** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
 
-[Download the stable version (ZIP)](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip)
-
 ## Disclaimer and Trademark Notice
 
 DipTrace Copper Pour Importer is an independently developed, third-party open-source utility. It is not affiliated with, endorsed by, sponsored by, or officially supported by DipTrace or its developers.
@@ -32,7 +30,7 @@ See [NOTICE.md](NOTICE.md) for attribution and licensing information.
 2. In a **new blank DipTrace PCB Layout**, choose **File > Import > DXF**. Select the correct units, **Import Mode: Add**, **Convert to: Top**, **Fill closed areas** and **Embedded Polygons**.
 3. Inspect the imported shapes and export the temporary layout as DipTrace XML (for example, `source_shapes.dipxml`).
 4. Separately export your complete destination PCB as DipTrace XML (for example, `original_board.dipxml`).
-5. Extract the downloaded ZIP and launch the GUI from Windows PowerShell:
+5. Extract the ZIP from a tagged GitHub release and launch the GUI from Windows PowerShell:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\Start-PourImporter.ps1
