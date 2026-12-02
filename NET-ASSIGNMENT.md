@@ -4,6 +4,8 @@ Algorithm version 1.0.0 — named December 2, 2026.
 
 Project maintainer: jn90z. Copyright notice and licensing: see [LICENSE](LICENSE) (MIT). This descriptive technical name is not a claim of trademark registration, patent protection, exclusive ownership of the method, or proven novelty. Development involved human direction, practical PCB testing and AI-assisted implementation. The repository history records implementation changes; the date above is the naming date, not a claimed first invention date.
 
+The Geometric Evidence Net Assignment algorithm is an independently developed component of this project. It is not an official DipTrace algorithm, feature or technology. References to DipTrace describe interoperability with DipTrace PCB Layout XML.
+
 ## Interface
 
 `Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes)` in `Merge-DipTracePours.ps1` returns Id, Name, Details, Location, PadDetails, RouteDetails, Competing and Reason. It uses precomputed destination pad/route evidence. No additional script dependency is required.

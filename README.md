@@ -6,6 +6,16 @@ A Windows PowerShell 5.1 GUI and command-line tool for converting DXF-derived sh
 
 [Download the stable version (ZIP)](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip)
 
+## Disclaimer and Trademark Notice
+
+DipTrace Copper Pour Importer is an independently developed, third-party open-source utility. It is not affiliated with, endorsed by, sponsored by, or officially supported by DipTrace or its developers.
+
+The DipTrace name and associated trademarks are the property of their respective owners. References to DipTrace are used solely to identify software compatibility and interoperability.
+
+Users are responsible for verifying generated PCB designs, copper pour assignments, electrical connectivity and design rule compliance before manufacturing.
+
+See [NOTICE.md](NOTICE.md) for attribution and licensing information.
+
 ## Features
 
 - Convert closed polygon and filled rectangle shapes into copper pours, or import existing pour outlines.
