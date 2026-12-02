@@ -1,126 +1,127 @@
 # DipTrace Copper Pour Importer
 
-A Windows PowerShell 5.1 GUI for merging DXF-derived copper shapes or already-created copper pours into an existing DipTrace PCB Layout **XML** (`.dipxml`) design. It replaces the former copy-and-paste step of the [DipTrace forum DXF-to-pour workaround](https://diptrace.com/forum/viewtopic.php?t=13968).
+A Windows PowerShell 5.1 GUI and command-line tool for converting DXF-derived shapes into copper pours and merging them into an existing DipTrace PCB Layout XML (.dipxml) design. It replaces the manual ASCII copy-and-paste step of the [original forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968).
 
-**Status: v1.0.0 — first production release (December 2, 2026).** Tested on Windows PowerShell 5.1 with a DipTrace 5.3 board containing 60 imported top pours and one existing isolated bottom pour. Always verify electrical correctness in DipTrace before manufacturing.
+**Stable version: v1.0.0** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
 
-[Download the current release source (ZIP)](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip)
+[Download the stable version (ZIP)](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip)
 
 ## Features
 
-- Windows GUI and command-line interface; no additional software dependencies beyond Windows PowerShell and DipTrace for PCB preparation and verification.
-- Automatic net assignment using pad centers, ratlines, routed traces and boundary depth.
-- Configurable copper settings, sequential priorities in either horizontal direction, duplicate detection and Analyze Only mode.
-- Color-coded live diagnostics, targeted DRC review, buffered logging, performance profiling and XML integrity verification.
+- Convert closed polygon and filled rectangle shapes into copper pours, or import existing pour outlines.
+- Automatically suggest destination nets using pad locations, ratlines, routed traces and polygon boundary depth.
+- Configure copper clearance, line width, spacing and spoke width.
+- Assign sequential priorities from left to right or right to left.
+- Skip duplicate outlines, optionally convert units, and preview changes without exporting.
+- View color-coded progress, detailed net decisions, targeted DRC review flags and performance logs.
+- Verify that existing pours and all non-pour XML remain unchanged, apart from formatting.
 
-## Manual DipTrace steps (still required)
+## Quick start
 
-1. Prepare **closed outlines** in AutoCAD/DXF. Check drawing units and clean overlapping segments before exporting DXF.
-2. Launch a **new blank PCB Layout window** in DipTrace 5.3. Do not import into your production board.
-3. Choose **File > Import > DXF**, select correct DXF units, **Import Mode: Add**, **Convert to: Top**, and enable **Fill closed areas** and **Embedded Polygons**. Inspect the Top copper results. This recreates the workflow in the forum discussion.
-4. Choose **File > Export > DipTrace XML** (or File > Save As > DipTrace XML depending on your version) and save the temporary shapes-only project as `source_shapes.dipxml`. The GUI can convert supported XML `Polygon` and `FillRect` shapes directly into pours, so the intermediate ASCII export is not needed.
-5. Export or save your **actual production board** separately as `original_board.dipxml`. Do not export only selected objects; use a complete board file.
-6. Launch `Start-PourImporter.ps1`, select the production board, source shapes XML, and a **new** output path. Keep Source Type `Auto` (pours preferred if present, otherwise shapes). Use target layer ID **0** for typical top copper; verify the numeric layer in your board.
-7. Enable **Auto Net Assignment** if desired, configure copper dimensions and optional sequential priorities, and select **Analyze Only** for a dry run if needed. Disable Analyze Only to export. Click **Merge copper pours**. Open the resulting `.dipxml` in DipTrace, verify the count and alignment of new pours, verify assigned **nets and thermal/fill parameters**, **pour/re-pour** the copper, and run DRC. Save as a native `.dip` when satisfied.
-
-### If your source already contains copper pours
-
-You can also select a separate `.dipxml` with existing pours. Set Source Type `Pours` or `Auto`. The tool appends source pour outlines, resets them to *unpoured and unconnected*, and preserves most of their fill settings. It does not copy source net IDs because those IDs may refer to unrelated destination nets.
-
-## Launch
-
-Use Windows PowerShell 5.1 on a Windows desktop:
+1. Prepare closed, aligned copper outlines in your CAD drawing and export DXF.
+2. In a **new blank DipTrace PCB Layout**, choose **File > Import > DXF**. Select the correct units, **Import Mode: Add**, **Convert to: Top**, **Fill closed areas** and **Embedded Polygons**.
+3. Inspect the imported shapes and export the temporary layout as DipTrace XML (for example, `source_shapes.dipxml`).
+4. Separately export your complete destination PCB as DipTrace XML (for example, `original_board.dipxml`).
+5. Extract the downloaded ZIP and launch the GUI from Windows PowerShell:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\Start-PourImporter.ps1
 ```
 
-Optional command-line use:
+6. Select the destination board, source XML and a new output filename. Leave Source Type on Auto unless you need to override it. Layer ID 0 normally represents top copper; verify it for your board.
+7. Enable Auto Net Assignment and sequential priorities if desired. Configure settings, then click **Merge copper pours**. Analyze Only previews the merge without writing a PCB.
+8. Open the merged XML in DipTrace. Check alignment, nets, priorities and thermal settings, repour the copper, run DRC and connectivity checks, then save as a native .dip file.
+
+Source and destination geometry must share a coordinate system. Unit conversion does not correct translation, rotation or mirroring.
+
+## Copper settings
+
+Default dimensions for converted shapes:
+
+| Setting | Inches |
+|---|---:|
+| Clearance | 0.020 |
+| Line width | 0.013 |
+| Line spacing | 0.030 |
+| Spoke width | 0.013 |
+
+These dimensions are converted to destination units. Local clearance is used instead of net clearance. Source files containing existing copper pours can also be imported using Auto or Pours mode; their outlines and most fill settings are retained, but source net IDs and generated fill regions are not reused.
+
+## How automatic net assignment works
+
+Auto Net Assignment is optional in the stable version and analyzes newly imported top-layer pours only. Existing pours are not reassigned.
+
+### Evidence collection
+
+The importer reconstructs destination footprint pad centers from component positions, rotations and pad offsets. It groups centers strictly inside each polygon by destination net, excluding points on the boundary. It also measures routed trace and same-net ratline centerline containment, counts internal endpoints and estimates trace strip area from contained length multiplied by width.
+
+### Decision order
+
+The first applicable rule wins:
+
+| Step | Decision |
+|---|---|
+| 1 | Assign a net with at least two enclosed pad centers and a 2:1 lead over the next candidate, or no competitor. |
+| 2 | Otherwise, assign the unique enclosed-pad candidate supported by a ratline with both endpoints inside the polygon. |
+| 3 | Otherwise, assign a single enclosed-pad candidate if it is the only overlapping route net and has positive contained trace length. |
+| 4 | Otherwise, for exactly two candidates with one enclosed pad each, assign the deeper pad only if its nearest-edge distance is at least 1.8 times the other and its advantage is at least 5% of the smaller polygon bounding-box dimension. |
+| 5 | Otherwise, leave the pour unassigned. |
+
+Step 1 requires review if another net has an enclosed pad. Steps 2–4 always require review. Crossing traces or larger estimated copper area alone do not determine the winner. No net names or component designators are hardcoded.
+
+These are conservative heuristics, not proof of electrical or thermal intent. The designer must review ambiguous assignments and may override them in DipTrace.
+
+### Review and diagnostics
+
+- **HIGH:** unresolved net assignment.
+- **REVIEW:** competing pad evidence or a fallback assignment.
+- Verbose logging includes all analyzed pours, pad references and internal IDs, coordinates, bounds, boundary depths, trace and ratline measurements, and decision reasons.
+
+Internal pad IDs may differ from displayed pin numbers. Trace strip area is an estimate, not exact copper surface intersection.
+
+## Sequential priorities
+
+Enable **Assign sequential pour priorities** to number newly imported pours starting at 100 (configurable).
+
+The stable version supports left-to-right and right-to-left ordering by polygon bounding-box center X, with ascending Y and pour ID as deterministic tie breakers. Existing pours are unchanged, skipped duplicates do not consume numbers, and collisions with existing priorities are reported. Verify actual fill precedence in DipTrace.
+
+## Command-line usage
 
 ```powershell
 .\Merge-DipTracePours.ps1 -TargetPath .\original_board.dipxml `
   -SourcePath .\source_shapes.dipxml -OutputPath .\merged_board.dipxml `
-  -SourceMode Shapes -TargetLayer 0
+  -AutoAssignNet -SequentialPriority -PriorityStart 100 `
+  -PriorityDirection LeftToRight -Verbose
 ```
 
-The command-line script also provides `-Clearance`, `-BoardClearance`, `-LineWidth`, `-LineSpacing`, `-MinimumArea`, `-SpokeWidth`, `-Priority`, `-DuplicateMode Allow` and `-AllowUnitConversion` switches. Default top-pour clearance, line width, spacing and spoke width are in inches; use -SettingsUnits to override.
+Use `-AnalyzeOnly` for a preview, `-AllowUnitConversion` to explicitly permit differing units, and `-DuplicateMode Allow` to permit matching outlines. Run `Get-Help .\Merge-DipTracePours.ps1 -Full` for parameter syntax. Copper dimensions default to inches; use `-SettingsUnits` to override.
 
-## Safety and scope
+## Safety and limitations
 
-- Only `/Source/Board/CopperPours` is modified. All other PCB design contents are retained by XML DOM processing (whitespace formatting can change).
-- New pours receive sequential IDs. Existing pours are **not** renumbered. An existing nonsequential pour ID list causes an error.
-- Matching outlines are skipped by default using normalized vertex sequences (rotation/reversal invariant, 6-decimal coordinate rounding). This is not a complete geometric-equivalence test: overlapping or geometrically equivalent polygons with different vertices may still both be added.
-- XML input must be a full `Source Type="DipTrace-PCB"` board; DTDs are prohibited. Source and target units must match unless explicit conversion is allowed.
-- Source shapes are limited to `Polygon` and `FillRect` with signal-plane layer designation. Lines, arcs, polylines and complex compound shapes are not automatically converted, because open or self-intersecting geometry may generate invalid pours.
-- The source and target must be **aligned in their coordinate systems**. This tool can scale units but does not estimate or correct translation, rotation or mirroring.
-- New pours default to `NetId=-1` unless automatic net assignment identifies a candidate. Do not assume they are electrically connected until nets and repouring are checked inside DipTrace.
-- Existing output files are never overwritten, and neither input is modified.
+- Neither input is modified, and existing output files are never overwritten.
+- Only the destination CopperPours section is changed. Existing pours and IDs are preserved; nonsequential existing IDs are rejected.
+- Duplicate detection normalizes vertex order and direction with six-decimal coordinate rounding; it is not a full geometric-equivalence or overlap test.
+- Inputs must be complete DipTrace PCB XML documents. DTDs are prohibited.
+- Shape conversion supports Polygon and FillRect shapes on signal/plane layers, not open lines, arcs or arbitrary compound geometry.
+- Automatic assignment currently uses eligible top-side pad centers and route centerlines, not exact pad or trace surfaces. Bottom-side and through-hole evidence and curved geometry have limited support.
+- XML verification is not schema validation, electrical validation or DipTrace DRC.
 
-## Related work and documentation
+## Logging and performance
 
-- [Original forum method and bulk ASCII script](https://diptrace.com/forum/viewtopic.php?t=13968)
-- [DipTrace PCB XML format specification](https://www.diptrace.com/support/tutorials/xml_specs_PCB_html/), especially `<CopperPours>` and `<Shapes>`.
-- `legacy/Export-CopperPours.ps1` is retained as a reference, not used by the XML GUI.
+Each run writes a unique timestamped log alongside the selected output path, including Analyze Only runs. Logs report conversion counts, duplicates, invalid items, net decisions, review flags, priorities, elapsed time and XML verification. The GUI streams color-coded diagnostics; disk logs are plain text.
 
-## Future improvements
+Buffered logging and geometry bounding-box rejection reduce processing overhead without changing the net decision rules. PERF entries report initialization, conversion, net detection, priority assignment and export verification. Reporting and net detection timings overlap other phases and should not be added together.
 
-Broader regression testing on fully unrouted, partially routed, multilayer and larger boards; exact pad and trace surface intersection; support for additional geometry and pad types; further profiling if larger designs warrant it. Current heuristics are not a substitute for DRC.
+## Validation and development
 
-## Conversion reporting
+The stable release has been exercised on production-style PCB XML, including a 60-pour top-layer import with an existing bottom pour preserved. The optimized run completed in approximately 7 seconds versus approximately 50 seconds in an earlier run on the same design. These are observed timings, not controlled benchmarks or guarantees.
 
-Both interfaces report detected shapes by type, source pours, original destination pours, prepared/converted items, duplicates, invalid items with reasons, planned merges, actual merged/exported counts, elapsed time and verification results. A unique timestamped log is written alongside the selected output path once input/output path checks pass. The GUI streams progress and offers Analyze only and Verbose logging checkboxes. CLI equivalents: `-AnalyzeOnly` (no PCB output) and `-Verbose`. Analysis still requires a new output path for the log. Verification compares existing pour nodes and non-pour XML after whitespace normalization; it is not DipTrace DRC or schema validation. Windows conversion has been exercised; DipTrace DRC is still required.
+Circular priority ordering (clockwise, counterclockwise and radial sweeps), configurable circular center and starting angle, and additional stability testing are in development branches, not part of the stable main version.
 
-## Auto Net Assignment
+Always verify the imported design in DipTrace before manufacturing.
 
-Enable the **Auto Net Assignment** GUI checkbox or `-AutoAssignNet` (optional; disabled by default). Only newly imported top-layer pours are analyzed. Existing pours, including isolated bottom copper, are preserved. Top-pour defaults are 0.020 inch clearance, 0.013 line width, 0.030 spacing and 0.013 spoke width, converted to destination units. Local clearance replaces net clearance.
+## References
 
-### Evidence and decision order
-
-1. Reconstruct top-side footprint pad centers using component position and rotation in radians, footprint offsets and destination pad NetId. Strict point-in-polygon testing excludes boundary centers. Group enclosed pads by net.
-2. Collect top-layer routed trace segments from each net and ratlines whose endpoints resolve to same-net eligible pads. Split centerlines at polygon boundaries to measure contained length. Count segments with both endpoints inside. Estimated trace strip area is contained length times width, not exact copper area.
-3. Assign a net with at least two enclosed pad centers and at least a 2:1 lead over the next candidate (or no competitor).
-4. Otherwise assign a unique enclosed-pad candidate supported by an internal ratline.
-5. Otherwise assign a single candidate net when it is the only overlapping route net and has positive routed trace length.
-6. For exactly two candidates with one enclosed pad each, compute shortest Euclidean distance from each pad center to any polygon edge. Assign the deeper candidate only if its depth is at least 1.8 times the other and its advantage is at least 5% of the smaller polygon bounding-box dimension.
-7. Otherwise leave the pour unassigned (NetId=-1).
-
-Rules 4–6 always trigger review. Rule 3 triggers review if another net has an enclosed pad. Crossing rails and larger estimated trace area alone do not override pad evidence. No net names or reference designators are hardcoded. Routing is optional; missing evidence may leave a pour unresolved. These are heuristics, not proof of intent. Exact pad and trace surface intersection, bottom-side and through-hole handling, arcs and broader regression testing remain limitations.
-
-### DRC inspection and logging
-
-HIGH means unresolved; REVIEW means competing pad evidence or fallback assignment. Inspection lists pour ID, source item, layer, bounds, net names/IDs, reference designators, internal pad IDs, pad coordinates, boundary depths, trace and ratline lengths, estimated strip area and route IDs. Verbose includes all analyzed pours. Internal pad IDs may differ from displayed pin numbers. GUI log uses black background, red errors/high priority, yellow warnings, green successful assignments, blue progress and gray details; disk log is plain text. Repour and run DRC and connectivity checks.
-
-### Sequential copper pour priorities
-
-Optional GUI checkbox **Assign sequential pour priorities** or CLI:
-
-```powershell
-.\Merge-DipTracePours.ps1 -TargetPath .\original_board.dipxml -SourcePath .\source_shapes.dipxml -OutputPath .\merged_board.dipxml -AutoAssignNet -SequentialPriority -PriorityStart 100 -PriorityDirection LeftToRight -Verbose
-```
-
-Default start is 100; choose LeftToRight (ascending X) or RightToLeft (descending X). Sorting uses each successfully imported outline's bounding-box center in destination coordinates, with ascending Y then pour ID as deterministic ties. All newly imported layers participate; skipped duplicates do not consume numbers. Existing pours and IDs are unchanged. Disabled mode retains previous priority behavior. Existing priority collisions are logged as warnings, not silently renumbered. Analyze Only reports the planned assignments without exporting. Numeric order is not a guarantee of DipTrace fill precedence; verify the resulting priority values and repour in DipTrace.
-
-## Performance and profiling
-
-The importer keeps one buffered UTF-8 log stream open, flushes periodically and on warnings/completion, and disposes it even on failure. GUI scrolling and event pumping are throttled to approximately 100 ms while preserving every colored line. Pad and route bounding-box rejection skips only candidates that cannot intersect the pour; exact existing geometry tests and decision thresholds remain unchanged. PERF lines report initialization, conversion, net detection, priority, summary, export/verification and cumulative reporting milliseconds. Reporting time overlaps phase times; it is not additive. Benchmark with identical input files, options, output location and logging verbosity. Compare all new pour NetId and Priority values and DRC review decisions against the release baseline.
-
-## v1.0.0 release validation
-
-Measured December 2, 2026 on the PCL555A test design, with 128 pad evidence records and 134 route records. The optimized run used normal logging (not full verbose logging) and a network-drive path. Earlier production run: 49.66 s; optimized run: 6.936 s (86.0% lower elapsed time, approximately 7.16x speedup). These are observed runs, not controlled repeated benchmarks; timings vary with hardware, inputs, verbosity and storage.
-
-| Check | Observed result |
-|---|---|
-| Imported top pours | 60/60 |
-| Net assignments | 60 assigned, 0 unresolved; five previously ambiguous Net 10 assignments retained |
-| DRC review flags | 12, expected |
-| Invalid / duplicate items | 0 / 0 |
-| Sequential priorities | 100–159, left to right |
-| Exported pours | 61, including unchanged existing bottom pour |
-| XML integrity verification | Passed |
-| Initialization | 1.357 s |
-| Conversion (including net detection) | 3.577 s |
-| Net detection (subset of conversion) | 0.984 s |
-| Priority assignment | 0.238 s |
-| Export and verification | 1.678 s |
-
-The release is validated on this test design, not every possible PCB. Review flagged pours, repour and run DipTrace DRC and connectivity checks before manufacturing. The final GUI label change does not alter the algorithms.
+- [Original DXF-to-pour forum method](https://diptrace.com/forum/viewtopic.php?t=13968)
+- [DipTrace PCB XML specification](https://www.diptrace.com/support/tutorials/xml_specs_PCB_html/)
+- `legacy/Export-CopperPours.ps1` — original ASCII workflow reference.
