@@ -1,4 +1,30 @@
 #requires -Version 5.1
+<#
+.SYNOPSIS
+    Merge DXF-derived copper shapes or existing pour outlines into a PCB XML.
+.DESCRIPTION
+    Validate inputs, collect destination evidence, append new pours, assign
+    optional nets and priorities, and verify exported XML integrity.
+.PARAMETER TargetPath
+    Complete destination PCB XML.
+.PARAMETER SourcePath
+    Source PCB XML containing shapes or pours.
+.PARAMETER OutputPath
+    New output filename; existing files are rejected.
+.PARAMETER AutoAssignNet
+    Enable conservative top-layer net inference.
+.PARAMETER SequentialPriority
+    Assign priorities to newly imported pours only.
+.PARAMETER CircularCenter
+    Use destination outline point bounds or the displayed DipTrace origin.
+.PARAMETER AnalyzeOnly
+    Report planned changes without exporting PCB XML.
+.EXAMPLE
+    .\Merge-DipTracePours.ps1 -TargetPath board.dipxml -SourcePath shapes.dipxml -OutputPath merged.dipxml -AutoAssignNet
+.NOTES
+    Windows PowerShell 5.1. Verify nets, thermal settings and DRC in DipTrace.
+#>
+
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string]$TargetPath,
@@ -29,6 +55,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $culture = [System.Globalization.CultureInfo]::InvariantCulture
+<#
+.SYNOPSIS
+    Load a complete PCB XML document with DTD processing disabled. Dispose the reader even when parsing fails.
+#>
 function Read-DipXml([string]$Path) {
   if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "File not found: $Path" }
   $settings = New-Object System.Xml.XmlReaderSettings
@@ -45,17 +75,33 @@ function Read-DipXml([string]$Path) {
   if ($null -eq $doc.SelectSingleNode('/Source/Board')) { throw "Missing /Source/Board: $Path" }
   return $doc
 }
+<#
+.SYNOPSIS
+    Normalize the document unit identifier; reject unsupported units.
+#>
 function Get-Units([System.Xml.XmlDocument]$Doc) {
   $u = $Doc.DocumentElement.GetAttribute('Units').ToLowerInvariant()
   if ($u -eq 'in') { $u = 'inch' }
   if ($u -notin @('mm','inch','mil')) { throw "Unsupported or missing Units='$u'" }
   return $u
 }
+<#
+.SYNOPSIS
+    Return the multiplier for converting coordinates from source units to destination units.
+#>
 function Get-Factor([string]$From,[string]$To) {
   $mm = @{mm=1.0; inch=25.4; mil=0.0254}
   return $mm[$From] / $mm[$To]
 }
+<#
+.SYNOPSIS
+    Serialize a double using invariant culture and round-trip precision.
+#>
 function Num([double]$n) { return $n.ToString('G17',$culture) }
+<#
+.SYNOPSIS
+    Build a layer-specific signature invariant to cyclic vertex order and reversal. Round coordinates to six decimals; retain only the ordinal minimum candidate. This is not geometric equivalence.
+#>
 function Get-PolygonSignature([System.Xml.XmlElement]$Pour) {
   $points = @($Pour.SelectNodes('./Points/Point'))
   if ($points.Count -lt 3) { throw 'A pour has fewer than three vertices.' }
@@ -77,6 +123,10 @@ function Get-PolygonSignature([System.Xml.XmlElement]$Pour) {
   }
   return ($Pour.GetAttribute('Lay') + '|' + $best)
 }
+<#
+.SYNOPSIS
+    Validate dense existing pour IDs before appending; never renumber existing pours.
+#>
 function Check-Ids([System.Xml.XmlElement]$Pours) {
   $i=0
   foreach ($p in @($Pours.SelectNodes('./CopperPour'))) {
@@ -86,14 +136,20 @@ function Check-Ids([System.Xml.XmlElement]$Pours) {
   }
   return $i
 }
+<#
+.SYNOPSIS
+    Create an unfilled CopperPour XML element from a polygon or two-corner filled rectangle. Coordinates remain in source units until the caller scales them.
+#>
 function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Doc,[int]$Lay) {
   $type = $Shape.GetAttribute('Type')
   if ($type -notin @('Polygon','FillRect','9','3')) { throw "Unsupported shape type '$type'. Only Polygon and FillRect are accepted." }
   $pts = @($Shape.SelectNodes('./Points/Point'))
   if ($type -in @('FillRect','3')) {
     if ($pts.Count -ne 2) { throw 'FillRect requires exactly 2 points.' }
-    $x1=[double]::Parse($pts[0].GetAttribute('X'),$culture);$x2=[double]::Parse($pts[1].GetAttribute('X'),$culture)
-    $y1=[double]::Parse($pts[0].GetAttribute('Y'),$culture);$y2=[double]::Parse($pts[1].GetAttribute('Y'),$culture)
+    $x1=[double]::Parse($pts[0].GetAttribute('X'),$culture);
+    $x2=[double]::Parse($pts[1].GetAttribute('X'),$culture)
+    $y1=[double]::Parse($pts[0].GetAttribute('Y'),$culture);
+    $y2=[double]::Parse($pts[1].GetAttribute('Y'),$culture)
     $coords = @(@($x1,$y1),@($x2,$y1),@($x2,$y2),@($x1,$y2))
   } else {
     if ($pts.Count -lt 3) { throw 'Polygon requires at least three points.' }
@@ -107,7 +163,10 @@ function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Do
   [void]$p.AppendChild($list)
   return $p
 }
-# Experimental evidence: routed pad endpoints only; no inferred footprint transforms.
+<#
+.SYNOPSIS
+    Index eligible top-side pad centers by component ID and pad ID. Apply the component rotation in radians to local footprint offsets, then translate by component position. Use destination net IDs only.
+#>
 function Get-PadEvidence($doc) {
   $patterns=@{}
   foreach ($p in $doc.SelectNodes('/Source/Library//Pattern[@PatternStyle]')) {$patterns[$p.GetAttribute('PatternStyle')]=$p}
@@ -121,7 +180,11 @@ function Get-PadEvidence($doc) {
     $pattern=$patterns[$style]
     $a=0.0
     if ($c.HasAttribute('Angle')) {$a=[double]::Parse($c.GetAttribute('Angle'),$culture)}
-    $x=[double]::Parse($c.GetAttribute('X'),$culture);$y=[double]::Parse($c.GetAttribute('Y'),$culture)
+    # Rotation is constant for all pads on this component.
+    $cosAngle = [Math]::Cos($a)
+    $sinAngle = [Math]::Sin($a)
+    $x=[double]::Parse($c.GetAttribute('X'),$culture);
+    $y=[double]::Parse($c.GetAttribute('Y'),$culture)
     foreach ($p in $c.SelectNodes('./Pads/Pad')) {
       $id=$p.GetAttribute('NetId')
       if (!$nets.ContainsKey($id)) {continue}
@@ -129,20 +192,28 @@ function Get-PadEvidence($doc) {
       $f=$pattern.SelectSingleNode("./Pads/Pad[@Id='$padId']")
       if (!$f) {throw "Missing footprint pad $style/$padId"}
       if ($f.GetAttribute('Side') -ne 'Top') {continue}
-      $u=[double]::Parse($f.GetAttribute('X'),$culture);$v=[double]::Parse($f.GetAttribute('Y'),$culture)
+      $u=[double]::Parse($f.GetAttribute('X'),$culture);
+      $v=[double]::Parse($f.GetAttribute('Y'),$culture)
       $key=$c.GetAttribute('Id')+':'+$padId
-      $ref=$c.SelectSingleNode('./RefDes');$refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
-      $result[$key]=[pscustomobject]@{RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*[Math]::Cos($a)-$v*[Math]::Sin($a);Y=$y+$u*[Math]::Sin($a)+$v*[Math]::Cos($a)}
+      $ref=$c.SelectSingleNode('./RefDes');
+      $refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
+      $result[$key]=[pscustomobject]@{RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
     }
   }
   return $result
 }
+<#
+.SYNOPSIS
+    Use ray crossing to test strict polygon containment. Exclude boundary points using a squared distance tolerance of 1e-14 in coordinate units.
+#>
 function Test-Inside($vertices,[double]$x,[double]$y) {
   $inside=$false
   for ($i=0;$i -lt $vertices.Count;$i++) {
     $j=($i+1)%$vertices.Count
-    $a=$vertices[$i];$b=$vertices[$j]
-    $dx=$b.X-$a.X;$dy=$b.Y-$a.Y
+    $a=$vertices[$i];
+    $b=$vertices[$j]
+    $dx=$b.X-$a.X;
+    $dy=$b.Y-$a.Y
     $len2=$dx*$dx+$dy*$dy
     if ($len2 -gt 0) {
       $t=[Math]::Max(0,[Math]::Min(1,(($x-$a.X)*$dx+($y-$a.Y)*$dy)/$len2))
@@ -156,46 +227,68 @@ function Test-Inside($vertices,[double]$x,[double]$y) {
 }
 
 # Measure exact centerline containment by splitting at polygon edge intersections.
+<#
+.SYNOPSIS
+    Split a segment at polygon-edge intersections and sum intervals whose midpoint is inside. Return centerline length, not copper surface area.
+#>
 function Get-InsideLength($vertices,$a,$b) {
-  $dx=$b.X-$a.X;$dy=$b.Y-$a.Y
+  $dx=$b.X-$a.X;
+  $dy=$b.Y-$a.Y
   $length=[Math]::Sqrt($dx*$dx+$dy*$dy)
   if ($length -eq 0) {return 0.0}
   $cuts=@(0.0,1.0)
   for ($i=0;$i -lt $vertices.Count;$i++) {
-    $p=$vertices[$i];$q=$vertices[($i+1)%$vertices.Count]
-    $ex=$q.X-$p.X;$ey=$q.Y-$p.Y;$den=$dx*$ey-$dy*$ex
+    $p=$vertices[$i];
+    $q=$vertices[($i+1)%$vertices.Count]
+    $ex=$q.X-$p.X;
+    $ey=$q.Y-$p.Y;
+    $den=$dx*$ey-$dy*$ex
     if ([Math]::Abs($den) -lt 1e-15) {continue}
-    $ux=$p.X-$a.X;$uy=$p.Y-$a.Y
-    $t=($ux*$ey-$uy*$ex)/$den;$s=($ux*$dy-$uy*$dx)/$den
+    $ux=$p.X-$a.X;
+    $uy=$p.Y-$a.Y
+    $t=($ux*$ey-$uy*$ex)/$den;
+    $s=($ux*$dy-$uy*$dx)/$den
     if ($t -gt 0 -and $t -lt 1 -and $s -ge 0 -and $s -le 1) {$cuts+=$t}
   }
-  $cuts=@($cuts | Sort-Object -Unique);$insideLength=0.0
+  $cuts=@($cuts | Sort-Object -Unique);
+  $insideLength=0.0
   for ($i=1;$i -lt $cuts.Count;$i++) {
     $mid=($cuts[$i]+$cuts[$i-1])/2
     if (Test-Inside $vertices ($a.X+$mid*$dx) ($a.Y+$mid*$dy)) {$insideLength+=($cuts[$i]-$cuts[$i-1])*$length}
   }
   return $insideLength
 }
+<#
+.SYNOPSIS
+    Collect top-layer trace segments and same-net ratlines with resolvable pad endpoints. Return evidence records with endpoints, width, net and route identity.
+#>
 function Get-RouteEvidence($doc,$pads) {
   $routes=@(foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {
     foreach ($tr in $n.SelectNodes('./Traces/Trace')) {
       $points=@($tr.SelectNodes('./Points/Point'))
       for ($i=1;$i -lt $points.Count;$i++) {
-        $p=$points[$i-1];$q=$points[$i]
+        $p=$points[$i-1];
+        $q=$points[$i]
         if ($p.GetAttribute('Lay') -ne '0' -or $q.GetAttribute('Lay') -ne '0') {continue}
         [pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($p.GetAttribute('Width'),$culture)}
       }
     }
   })
   foreach ($rl in $doc.SelectNodes('/Source/Board/Ratlines/Ratline')) {
-    $k1=$rl.GetAttribute('Comp1')+':'+$rl.GetAttribute('Pad1');$k2=$rl.GetAttribute('Comp2')+':'+$rl.GetAttribute('Pad2')
+    $k1=$rl.GetAttribute('Comp1')+':'+$rl.GetAttribute('Pad1');
+    $k2=$rl.GetAttribute('Comp2')+':'+$rl.GetAttribute('Pad2')
     if (!$pads.ContainsKey($k1) -or !$pads.ContainsKey($k2)) {continue}
-    $a=$pads[$k1];$b=$pads[$k2]
+    $a=$pads[$k1];
+    $b=$pads[$k2]
     if ($a.Net -ne $b.Net) {continue}
     $routes+=[pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');A=$a;B=$b;Width=0.0}
   }
   return $routes
 }
+<#
+.SYNOPSIS
+    Reject disjoint bounding boxes before clipping centerlines. Aggregate contained length, estimated strip area and internal endpoint counts by net.
+#>
 function Get-RouteMetrics($vertices,$routes,$xs,$ys) {
   $metrics=@{}
   foreach ($route in $routes) {
@@ -212,18 +305,30 @@ function Get-RouteMetrics($vertices,$routes,$xs,$ys) {
   return $metrics
 }
 
+<#
+.SYNOPSIS
+    Return the minimum Euclidean distance from a pad center to any polygon edge using a clamped segment projection.
+#>
 function Get-PadEdgeDepth($vertices,$pad) {
   $nearest=[double]::PositiveInfinity
   for ($i=0;$i -lt $vertices.Count;$i++) {
-    $a=$vertices[$i];$b=$vertices[($i+1)%$vertices.Count]
-    $dx=$b.X-$a.X;$dy=$b.Y-$a.Y;$den=$dx*$dx+$dy*$dy
+    $a=$vertices[$i];
+    $b=$vertices[($i+1)%$vertices.Count]
+    $dx=$b.X-$a.X;
+    $dy=$b.Y-$a.Y;
+    $den=$dx*$dx+$dy*$dy
     $t=0.0
     if ($den -gt 0) {$t=[Math]::Max(0.0,[Math]::Min(1.0,(($pad.X-$a.X)*$dx+($pad.Y-$a.Y)*$dy)/$den))}
-    $ex=$pad.X-($a.X+$t*$dx);$ey=$pad.Y-($a.Y+$t*$dy)
+    $ex=$pad.X-($a.X+$t*$dx);
+    $ey=$pad.Y-($a.Y+$t*$dy)
     $nearest=[Math]::Min($nearest,[Math]::Sqrt($ex*$ex+$ey*$ey))
   }
   return $nearest
 }
+<#
+.SYNOPSIS
+    Evaluate enclosed pads and route evidence in conservative precedence order. Return a decision object containing net ID, name, evidence, location and review rationale. Never infer thermal intent from geometry alone.
+#>
 function Find-PourNet($pour,$evidence,$routes) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
@@ -263,7 +368,30 @@ function Find-PourNet($pour,$evidence,$routes) {
   if ($groups.Count -eq 1 -and $metrics.Count -eq 1 -and $metrics.ContainsKey($groups[0].Name) -and $metrics[$groups[0].Name].TraceLength -gt 0) {
     return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason='Single pad with unique overlapping routed net; review required'}
   }
-  # Experimental tie breaker: equal single-pad candidates, substantial normalized edge-depth advantage.
+  # A terminal pad can share its pour outline with crossing power rails.
+  # Only consider this fallback when exactly one pad center is enclosed.
+  # Require its own routed copper to exceed every competing route in both
+  # centerline length and estimated strip area. Neither metric proves contact.
+  if ($hits.Count -eq 1 -and $groups.Count -eq 1 -and $metrics.Count -gt 1 -and $metrics.ContainsKey($groups[0].Name)) {
+    $candidate = $metrics[$groups[0].Name]
+    $competitors = @($metrics.Values | Where-Object { [string]$_.Net -ne [string]$groups[0].Name })
+    $blocking = @($competitors | Where-Object {
+      $_.TraceLength -ge $candidate.TraceLength -or $_.Area -ge $candidate.Area
+    })
+    if ($candidate.TraceLength -gt 0 -and $candidate.Area -gt 0 -and $competitors.Count -gt 0 -and $blocking.Count -eq 0) {
+      return [pscustomobject]@{
+        Id = $groups[0].Name
+        Name = $groups[0].Group[0].Name
+        Details = $details
+        Location = $location
+        PadDetails = $padDetails
+        RouteDetails = $routeDetails
+        Competing = $true
+        Reason = 'Single enclosed pad with dominant routed length and estimated strip area; review required'
+      }
+    }
+  }
+  # Conservative tie breaker: equal single-pad candidates, substantial normalized edge-depth advantage.
   # Never override strong pad or unique ratline evidence; always require DRC review.
   if ($groups.Count -eq 2 -and $groups[0].Count -eq 1 -and $groups[1].Count -eq 1) {
     $span=[Math]::Min($xs.Maximum-$xs.Minimum,$ys.Maximum-$ys.Minimum)
@@ -274,6 +402,7 @@ function Find-PourNet($pour,$evidence,$routes) {
   }
   return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='No unique candidate meeting two-center and 2:1 thresholds'}
 }
+# --- Import orchestration and diagnostic lifetime ---
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $logPath=$null
 $logWriter=$null
@@ -281,6 +410,10 @@ $logFlush=[Diagnostics.Stopwatch]::StartNew()
 $phase=[Diagnostics.Stopwatch]::StartNew()
 $netMilliseconds=0.0
 $reportMilliseconds=0.0
+<#
+.SYNOPSIS
+    Write timestamped diagnostics to the buffered disk stream and host. Flush periodically and on important status messages; reporting time overlaps processing phases.
+#>
 function Report([string]$Message) {
   $line=('{0:HH:mm:ss} {1}' -f (Get-Date),$Message)
   $reportTimer=[Diagnostics.Stopwatch]::StartNew()
@@ -303,6 +436,7 @@ Report "Target: $targetFull"
 Report "Source: $sourceFull"
 Report "Output: $outputFull"
 Report "Log: $logPath"
+# Load independent source and destination documents; preserve a verification baseline.
 $target=Read-DipXml $targetFull
 $baseline=$target.CloneNode($true)
 $source=Read-DipXml $sourceFull
@@ -310,13 +444,21 @@ $targetUnit=Get-Units $target
 $sourceUnit=Get-Units $source
 $factor=Get-Factor $sourceUnit $targetUnit
 $settingFactor=if ($SettingsUnits -eq 'target') {1.0} else {Get-Factor $SettingsUnits $targetUnit}
-$Clearance*=$settingFactor;$LineWidth*=$settingFactor;$LineSpacing*=$settingFactor;$SpokeWidth*=$settingFactor
+$Clearance*=$settingFactor;
+$LineWidth*=$settingFactor;
+$LineSpacing*=$settingFactor;
+$SpokeWidth*=$settingFactor
 foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 -or [double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid pour dimension'}}
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
-$evidence=@{};$routes=@()
+$evidence=@{};
+$routes=@()
 if ($AutoAssignNet) {$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
-$assigned=0;$unassigned=0;$reviewCount=0;$reviewList=New-Object 'System.Collections.Generic.List[string]'
+$assigned=0;
+$unassigned=0;
+$reviewCount=0;
+$reviewList=New-Object 'System.Collections.Generic.List[string]'
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
+# Prepare destination pour container and duplicate index.
 $targetPours=$target.SelectSingleNode('/Source/Board/CopperPours')
 if ($null -eq $targetPours) { $targetPours=$target.CreateElement('CopperPours'); [void]$target.SelectSingleNode('/Source/Board').AppendChild($targetPours) }
 $nextId=Check-Ids $targetPours
@@ -331,7 +473,11 @@ Report "Shapes detected: $($sourceShapes.Count); source pours detected: $($sourc
 foreach ($group in @($sourceShapes | Group-Object -Property { $_.GetAttribute('Type') })) { Report "Shape type $($group.Name): $($group.Count)" }
 $initialCount=$nextId
 if ($items.Count -eq 0) { throw "No $SourceMode found in source XML." }
-$added=0;$skipped=0;$invalid=0;$processed=0;$converted=0
+$added=0;
+$skipped=0;
+$invalid=0;
+$processed=0;
+$converted=0
 $priorityCandidates=New-Object 'System.Collections.Generic.List[object]'
 Report ('PERF initialization ms={0:F1}' -f $phase.Elapsed.TotalMilliseconds)
 $phase.Restart()
@@ -341,8 +487,13 @@ foreach ($item in $items) {
   try {
   if ($SourceMode -eq 'Pours') {
     $new=[System.Xml.XmlElement]$target.ImportNode($item,$true)
-    $new.RemoveAttribute('Poured');$new.RemoveAttribute('Selected');$new.RemoveAttribute('Group');$new.RemoveAttribute('ShieldGroup');$new.RemoveAttribute('TraceShieldGroup')
-    $new.SetAttribute('NetId','-1');$new.SetAttribute('RegionsDone','N')
+    $new.RemoveAttribute('Poured');
+    $new.RemoveAttribute('Selected');
+    $new.RemoveAttribute('Group');
+    $new.RemoveAttribute('ShieldGroup');
+    $new.RemoveAttribute('TraceShieldGroup')
+    $new.SetAttribute('NetId','-1');
+    $new.SetAttribute('RegionsDone','N')
     foreach ($n in @($new.SelectNodes('./Lines|./Polygons|./SpokeLine|./Regions'))) { [void]$new.RemoveChild($n) }
   } else {
     try {
@@ -401,7 +552,8 @@ foreach ($item in $items) {
     $py=@($pts | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)}) | Measure-Object -Minimum -Maximum
     $priorityCandidates.Add([pscustomobject]@{Node=$new;X=($px.Minimum+$px.Maximum)/2;Y=($py.Minimum+$py.Maximum)/2;PourId=$nextId})
   }
-  $nextId++;$added++
+  $nextId++;
+  $added++
   } catch { $invalid++;Report "WARNING item ${processed}: $($_.Exception.Message)" }
 }
 Report ('PERF conversion ms={0:F1}; net detection ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$netMilliseconds)
@@ -423,17 +575,21 @@ if ($SequentialPriority) {
     if ($outline.Count -gt 2) {
       $bx=$outline | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)} | Measure-Object -Minimum -Maximum
       $by=$outline | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)} | Measure-Object -Minimum -Maximum
-      $cx=($bx.Minimum+$bx.Maximum)/2; $cy=($by.Minimum+$by.Maximum)/2
+      $cx=($bx.Minimum+$bx.Maximum)/2;
+      $cy=($by.Minimum+$by.Maximum)/2
       $boardRadius=[Math]::Max($bx.Maximum-$bx.Minimum,$by.Maximum-$by.Minimum)/2
       if ($outline | Where-Object {$_.GetAttribute('Arc') -eq 'Y'}) {Report 'Outline center uses stored outline points; verify extrema for non-cardinal arcs.'}
     } elseif ($CircularCenter -eq 'Outline') {throw 'Automatic circular center requires a destination board outline. Select DipTrace origin instead.'}
     if ($CircularCenter -eq 'Origin') {
       if (-not $origin -or -not $origin.SelectSingleNode('X') -or -not $origin.SelectSingleNode('Y')) {throw 'Destination DipTrace origin settings missing.'}
-      $cx=[double]::Parse([string]$origin.X,$culture);$cy=[double]::Parse([string]$origin.Y,$culture)
+      $cx=[double]::Parse([string]$origin.X,$culture);
+      $cy=[double]::Parse([string]$origin.Y,$culture)
     }
     Report "Circular priority center: X=$(Num $cx), Y=$(Num $cy); method=$CircularCenter; angular start=$StartAngle; radial rotation=$RadialRotation; bands=$RadialBands"
+    # Angle is clockwise from positive Y (12 o'clock); offset then reverse for CCW.
     $polar=@(foreach ($candidate in $priorityCandidates) {
-      $dx=$candidate.X-$cx; $dy=$candidate.Y-$cy
+      $dx=$candidate.X-$cx;
+      $dy=$candidate.Y-$cy
       $angle=([Math]::Atan2($dx,$dy)*180/[Math]::PI+360)%360
       $angle=($angle-$StartAngle+360)%360
       if ($PriorityDirection -eq 'Counterclockwise' -or ($PriorityDirection -in @('OutsideIn','InsideOut') -and $RadialRotation -eq 'Counterclockwise')) {$angle=(360-$angle)%360}
@@ -445,6 +601,7 @@ if ($SequentialPriority) {
       $ordered=@($polar | Sort-Object Angle,Radius,PourId)
     } else {
       if ($boardRadius -le 0) {$boardRadius=($polar | Measure-Object Radius -Maximum).Maximum}
+      # Equal-width radial bands; sweep by angle within each band.
       $bandWidth=if ($boardRadius -gt 0) {$boardRadius/$RadialBands} else {1.0}
       foreach ($candidate in $polar) {$candidate | Add-Member -NotePropertyName Band -NotePropertyValue ([int][Math]::Min($RadialBands-1,[Math]::Floor($candidate.Radius/$bandWidth))) -Force}
       Report "Radial band width=$(Num $bandWidth)"
@@ -477,6 +634,7 @@ if ($invalid -gt 0) { throw "Merge aborted: $invalid source items failed. No out
 if ($added -eq 0) { throw "Nothing to merge (duplicates=$skipped; unsupported=$invalid). No output created." }
 $folder=[System.IO.Path]::GetDirectoryName($outputFull)
 if (-not (Test-Path -LiteralPath $folder)) { throw "Output folder does not exist: $folder" }
+# Export and verify that existing pours and non-pour content are retained.
 $writeSettings=New-Object System.Xml.XmlWriterSettings
 $writeSettings.Indent=$true
 $writeSettings.Encoding=New-Object System.Text.UTF8Encoding($false)
@@ -487,6 +645,10 @@ $check=Read-DipXml $outputFull
 $finalCount=@($check.SelectNodes('/Source/Board/CopperPours/CopperPour')).Count
 if ($finalCount -ne $nextId) { Remove-Item -LiteralPath $outputFull -Force;throw 'Verification failed: output pour count mismatch.' }
 # Compare non-pour XML and existing pour nodes after normalizing formatting.
+<#
+.SYNOPSIS
+    Reparse a node without insignificant whitespace for integrity comparison. This is formatting normalization, not full XML canonicalization.
+#>
 function Canonical([System.Xml.XmlNode]$Node) {
   $copy=New-Object System.Xml.XmlDocument
   $copy.PreserveWhitespace=$false
