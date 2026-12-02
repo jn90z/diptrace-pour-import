@@ -1,0 +1,68 @@
+# Geometric Evidence Net Assignment
+
+Algorithm version 1.0.0 — named December 2, 2026.
+
+Project maintainer: jn90z. Copyright notice and licensing: see [LICENSE](LICENSE) (MIT). This descriptive technical name is not a claim of trademark registration, patent protection, exclusive ownership of the method, or proven novelty. Development involved human direction, practical PCB testing and AI-assisted implementation. The repository history records implementation changes; the date above is the naming date, not a claimed first invention date.
+
+## Interface
+
+`Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes)` in `Merge-DipTracePours.ps1` returns Id, Name, Details, Location, PadDetails, RouteDetails, Competing and Reason. It uses precomputed destination pad/route evidence. No additional script dependency is required.
+
+## Geometry and decision methodology
+
+For component position (x,y), local pad position (u,v), and rotation a in radians, the transformed pad center is (x + u cos(a) - v sin(a), y + u sin(a) + v cos(a)). Bounding boxes reject irrelevant candidates before strict polygon containment tests. Trace centerline segments are clipped to the polygon; contained length times width estimates strip area. Pad depth is the minimum Euclidean distance to a polygon edge.
+
+## How automatic net assignment works
+
+Auto Net Assignment is enabled by default in the GUI, optional in the CLI, and analyzes newly imported top-layer pours only. Existing pours are not reassigned.
+
+### Evidence collection
+
+The importer reconstructs destination footprint pad centers from component positions, rotations and pad offsets. It groups centers strictly inside each polygon by destination net, excluding points on the boundary. It also measures routed trace and same-net ratline centerline containment, counts internal endpoints and estimates trace strip area from contained length multiplied by width.
+
+### Decision order
+
+The first applicable rule wins:
+
+| Step | Decision |
+|---|---|
+| 1 | Assign a net with at least two enclosed pad centers and a 2:1 lead over the next candidate, or no competitor. |
+| 2 | Otherwise, assign the unique enclosed-pad candidate supported by a ratline with both endpoints inside the polygon. |
+| 3 | Otherwise, assign a single enclosed-pad candidate if it is the only overlapping route net and has positive contained trace length. |
+| 4 | Otherwise, when exactly one pad center is enclosed, assign its net if its positive contained trace length and estimated strip area both strictly exceed every competing route net. |
+| 5 | Otherwise, for exactly two candidates with one enclosed pad each, assign the deeper pad only if its nearest-edge distance is at least 1.8 times the other and its advantage is at least 5% of the smaller polygon bounding-box dimension. |
+| 6 | Otherwise, leave the pour unassigned. |
+
+Step 1 requires review if another net has an enclosed pad. Steps 2–5 always require review. Crossing traces or larger estimated copper area alone do not determine the winner. No net names or component designators are hardcoded.
+
+These are conservative heuristics, not proof of electrical or thermal intent. The designer must review ambiguous assignments and may override them in DipTrace.
+
+### Review and diagnostics
+
+- **HIGH:** unresolved net assignment.
+- **REVIEW:** competing pad evidence or a fallback assignment.
+- Verbose logging includes all analyzed pours, pad references and internal IDs, coordinates, bounds, boundary depths, trace and ratline measurements, and decision reasons.
+
+Internal pad IDs may differ from displayed pin numbers. Trace strip area is an estimate, not exact copper surface intersection.
+
+
+## Pseudocode
+
+```text
+collect enclosed pad centers grouped by destination net
+measure overlapping route evidence and pad boundary depths
+if strong pad dominance: assign
+else if unique internal ratline supports enclosed candidate: assign and review
+else if single pad candidate has unique routed net: assign and review
+else if exactly one enclosed pad dominates competing routes in length and area: assign and review
+else if two single-pad candidates satisfy depth thresholds: assign deeper and review
+else: leave unassigned and require review
+```
+
+## Validation history
+
+Reported production-style tests: 60, 81 and 240 imported pours assigned on three designs after successive algorithm improvements; the 81-pour case included a designer override for thermal intent. The final two terminal assignments in the 240-pour case were confirmed by the project maintainer. These observations are not a statistical accuracy guarantee. See the README for limitations and performance context. No customer design files are included.
+
+## Attribution and rights
+
+The earlier DXF-to-pour conversion technique is credited to the [DipTrace forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968). The net inference implementation is documented separately here. The MIT license remains unchanged; preserve its required notices when redistributing substantial portions. No legal clearance or patentability opinion is implied.

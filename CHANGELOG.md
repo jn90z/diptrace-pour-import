@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Document and independently version the Geometric Evidence Net Assignment algorithm (1.0.0); rename its internal entry point and log the algorithm version. Decision rules unchanged.
+
 ## v1.1.1
 - Add review-required single-pad fallback when its routed length and estimated strip area both exceed every competing route.
 - Developer documentation, script help, algorithm comments and expanded statements.

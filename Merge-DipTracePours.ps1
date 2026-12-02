@@ -327,9 +327,10 @@ function Get-PadEdgeDepth($vertices,$pad) {
 }
 <#
 .SYNOPSIS
+    Geometric Evidence Net Assignment (algorithm version 1.0.0).
     Evaluate enclosed pads and route evidence in conservative precedence order. Return a decision object containing net ID, name, evidence, location and review rationale. Never infer thermal intent from geometry alone.
 #>
-function Find-PourNet($pour,$evidence,$routes) {
+function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
   $ys=$vertices | Measure-Object Y -Minimum -Maximum
@@ -452,7 +453,7 @@ foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
 $evidence=@{};
 $routes=@()
-if ($AutoAssignNet) {$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
+if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v1.0.0";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
 $assigned=0;
 $unassigned=0;
 $reviewCount=0;
@@ -524,7 +525,7 @@ foreach ($item in $items) {
   }
   if ($AutoAssignNet -and $new.GetAttribute('Lay') -eq '0') {
     $netTimer=[Diagnostics.Stopwatch]::StartNew()
-    $choice=Find-PourNet $new $evidence $routes
+    $choice=Invoke-GeometricEvidenceNetAssignment $new $evidence $routes
     $netMilliseconds+=$netTimer.Elapsed.TotalMilliseconds
     $new.SetAttribute('NetId',$choice.Id)
     if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }

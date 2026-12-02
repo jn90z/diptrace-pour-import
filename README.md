@@ -49,6 +49,8 @@ These dimensions are converted to destination units. Local clearance is used ins
 
 ## How automatic net assignment works
 
+The **Geometric Evidence Net Assignment** algorithm (v1.0.0) implements the decision hierarchy below. See [the algorithm specification](NET-ASSIGNMENT.md) for its interface, methodology and attribution.
+
 Auto Net Assignment is enabled by default in the GUI, optional in the CLI, and analyzes newly imported top-layer pours only. Existing pours are not reassigned.
 
 ### Evidence collection
