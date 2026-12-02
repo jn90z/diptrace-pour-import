@@ -116,7 +116,7 @@ Buffered logging and geometry bounding-box rejection reduce processing overhead 
 
 The stable release has been exercised on production-style PCB XML, including a 60-pour top-layer import with an existing bottom pour preserved. The optimized run completed in approximately 7 seconds versus approximately 50 seconds in an earlier run on the same design. These are observed timings, not controlled benchmarks or guarantees.
 
-v1.1.0 adds circular ordering, bounded GUI log history, resource cleanup and priority range guards. All six ordering modes were exercised; a 50-run stress test reported output creation on every run, but exit-code collection was incomplete and persistent GUI memory was not measured. Run `Test-PourImporterStress.ps1` with `-TargetPath`, `-SourcePath` and `-Iterations 50` to collect sampled process memory, handles and timing. Review the exported XML and logs separately.
+v1.1.0 adds circular ordering, bounded GUI log history, resource cleanup and priority range guards. All six ordering modes were exercised.
 
 Always verify the imported design in DipTrace before manufacturing.
 
