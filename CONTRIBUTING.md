@@ -1,6 +1,6 @@
 # Contributing
 
-Use Windows PowerShell 5.1 and DipTrace 5.3 for regression testing. Keep GUI, engine and stress harness responsibilities separate. Prefer descriptive names, readable statements and comment-based help. Document coordinate conventions, numerical tolerances and decision rationale. Do not commit production PCB files or identifying logs.
+Use Windows PowerShell 5.1 and DipTrace 5.3 for regression testing. Keep GUI and processing engine responsibilities separate. Prefer descriptive names, readable statements and comment-based help. Document coordinate conventions, numerical tolerances and decision rationale. Do not commit production PCB files or identifying logs.
 
 ## Validation
 
