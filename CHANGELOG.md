@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — v1.1.1 candidate
+- Add review-required single-pad fallback when its routed length and estimated strip area both exceed every competing route.
 - Developer documentation, script help and algorithm comments.
 
 ## v1.1.0

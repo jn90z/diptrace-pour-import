@@ -368,6 +368,29 @@ function Find-PourNet($pour,$evidence,$routes) {
   if ($groups.Count -eq 1 -and $metrics.Count -eq 1 -and $metrics.ContainsKey($groups[0].Name) -and $metrics[$groups[0].Name].TraceLength -gt 0) {
     return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason='Single pad with unique overlapping routed net; review required'}
   }
+  # A terminal pad can share its pour outline with crossing power rails.
+  # Only consider this fallback when exactly one pad center is enclosed.
+  # Require its own routed copper to exceed every competing route in both
+  # centerline length and estimated strip area. Neither metric proves contact.
+  if ($hits.Count -eq 1 -and $groups.Count -eq 1 -and $metrics.Count -gt 1 -and $metrics.ContainsKey($groups[0].Name)) {
+    $candidate = $metrics[$groups[0].Name]
+    $competitors = @($metrics.Values | Where-Object { [string]$_.Net -ne [string]$groups[0].Name })
+    $blocking = @($competitors | Where-Object {
+      $_.TraceLength -ge $candidate.TraceLength -or $_.Area -ge $candidate.Area
+    })
+    if ($candidate.TraceLength -gt 0 -and $candidate.Area -gt 0 -and $competitors.Count -gt 0 -and $blocking.Count -eq 0) {
+      return [pscustomobject]@{
+        Id = $groups[0].Name
+        Name = $groups[0].Group[0].Name
+        Details = $details
+        Location = $location
+        PadDetails = $padDetails
+        RouteDetails = $routeDetails
+        Competing = $true
+        Reason = 'Single enclosed pad with dominant routed length and estimated strip area; review required'
+      }
+    }
+  }
   # Conservative tie breaker: equal single-pad candidates, substantial normalized edge-depth advantage.
   # Never override strong pad or unique ratline evidence; always require DRC review.
   if ($groups.Count -eq 2 -and $groups[0].Count -eq 1 -and $groups[1].Count -eq 1) {
