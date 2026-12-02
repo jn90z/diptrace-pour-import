@@ -2,7 +2,16 @@
 
 A Windows PowerShell 5.1 GUI for merging DXF-derived copper shapes or already-created copper pours into an existing DipTrace PCB Layout **XML** (`.dipxml`) design. It replaces the former copy-and-paste step of the [DipTrace forum DXF-to-pour workaround](https://diptrace.com/forum/viewtopic.php?t=13968).
 
-**Status: enhanced net detection development branch. Windows conversion and XML export have been exercised on a 60-pour board; verify electrical correctness in DipTrace.** Work on a copy and inspect the merged result before production.
+**Status: v1.0.0 — first production release (December 2, 2026).** Tested on Windows PowerShell 5.1 with a DipTrace 5.3 board containing 60 imported top pours and one existing isolated bottom pour. Always verify electrical correctness in DipTrace before manufacturing.
+
+[Download the current release source (ZIP)](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip)
+
+## Features
+
+- Windows GUI and command-line interface; no additional software dependencies beyond Windows PowerShell and DipTrace for PCB preparation and verification.
+- Automatic net assignment using pad centers, ratlines, routed traces and boundary depth.
+- Configurable copper settings, sequential priorities in either horizontal direction, duplicate detection and Analyze Only mode.
+- Color-coded live diagnostics, targeted DRC review, buffered logging, performance profiling and XML integrity verification.
 
 ## Manual DipTrace steps (still required)
 
@@ -12,7 +21,7 @@ A Windows PowerShell 5.1 GUI for merging DXF-derived copper shapes or already-cr
 4. Choose **File > Export > DipTrace XML** (or File > Save As > DipTrace XML depending on your version) and save the temporary shapes-only project as `source_shapes.dipxml`. The GUI can convert supported XML `Polygon` and `FillRect` shapes directly into pours, so the intermediate ASCII export is not needed.
 5. Export or save your **actual production board** separately as `original_board.dipxml`. Do not export only selected objects; use a complete board file.
 6. Launch `Start-PourImporter.ps1`, select the production board, source shapes XML, and a **new** output path. Keep Source Type `Auto` (pours preferred if present, otherwise shapes). Use target layer ID **0** for typical top copper; verify the numeric layer in your board.
-7. Click **Merge copper pours**. Open the resulting `.dipxml` in DipTrace, verify the count and alignment of new pours, verify assigned **nets and thermal/fill parameters**, **pour/re-pour** the copper, and run DRC. Save as a native `.dip` when satisfied.
+7. Enable **Auto Net Assignment** if desired, configure copper dimensions and optional sequential priorities, and select **Analyze Only** for a dry run if needed. Disable Analyze Only to export. Click **Merge copper pours**. Open the resulting `.dipxml` in DipTrace, verify the count and alignment of new pours, verify assigned **nets and thermal/fill parameters**, **pour/re-pour** the copper, and run DRC. Save as a native `.dip` when satisfied.
 
 ### If your source already contains copper pours
 
@@ -44,7 +53,7 @@ The command-line script also provides `-Clearance`, `-BoardClearance`, `-LineWid
 - XML input must be a full `Source Type="DipTrace-PCB"` board; DTDs are prohibited. Source and target units must match unless explicit conversion is allowed.
 - Source shapes are limited to `Polygon` and `FillRect` with signal-plane layer designation. Lines, arcs, polylines and complex compound shapes are not automatically converted, because open or self-intersecting geometry may generate invalid pours.
 - The source and target must be **aligned in their coordinate systems**. This tool can scale units but does not estimate or correct translation, rotation or mirroring.
-- New pours default to `NetId=-1`. Do not assume they are electrically connected until nets and repouring are checked inside DipTrace.
+- New pours default to `NetId=-1` unless automatic net assignment identifies a candidate. Do not assume they are electrically connected until nets and repouring are checked inside DipTrace.
 - Existing output files are never overwritten, and neither input is modified.
 
 ## Related work and documentation
@@ -55,15 +64,15 @@ The command-line script also provides `-Clearance`, `-BoardClearance`, `-LineWid
 
 ## Future improvements
 
-Sample real DipTrace 5.3 `.dipxml` boards with complex copper fills should be used to verify serializer compatibility, group IDs, multiple layers, source polygon types, and DipTrace open/re-save behaviour. A future release can support an optional preview and per-pour net assignment.
+Broader regression testing on fully unrouted, partially routed, multilayer and larger boards; exact pad and trace surface intersection; support for additional geometry and pad types; further profiling if larger designs warrant it. Current heuristics are not a substitute for DRC.
 
-## Conversion reporting (v0.2)
+## Conversion reporting
 
 Both interfaces report detected shapes by type, source pours, original destination pours, prepared/converted items, duplicates, invalid items with reasons, planned merges, actual merged/exported counts, elapsed time and verification results. A unique timestamped log is written alongside the selected output path once input/output path checks pass. The GUI streams progress and offers Analyze only and Verbose logging checkboxes. CLI equivalents: `-AnalyzeOnly` (no PCB output) and `-Verbose`. Analysis still requires a new output path for the log. Verification compares existing pour nodes and non-pour XML after whitespace normalization; it is not DipTrace DRC or schema validation. Windows conversion has been exercised; DipTrace DRC is still required.
 
-## Automatic net assignment (experimental)
+## Auto Net Assignment
 
-Enable the GUI checkbox or `-AutoAssignNet`. Only newly imported top-layer pours are analyzed. Existing pours, including isolated bottom copper, are preserved. Top-pour defaults are 0.020 inch clearance, 0.013 line width, 0.030 spacing and 0.013 spoke width, converted to destination units. Local clearance replaces net clearance.
+Enable the **Auto Net Assignment** GUI checkbox or `-AutoAssignNet` (optional; disabled by default). Only newly imported top-layer pours are analyzed. Existing pours, including isolated bottom copper, are preserved. Top-pour defaults are 0.020 inch clearance, 0.013 line width, 0.030 spacing and 0.013 spoke width, converted to destination units. Local clearance replaces net clearance.
 
 ### Evidence and decision order
 
@@ -91,6 +100,27 @@ Optional GUI checkbox **Assign sequential pour priorities** or CLI:
 
 Default start is 100; choose LeftToRight (ascending X) or RightToLeft (descending X). Sorting uses each successfully imported outline's bounding-box center in destination coordinates, with ascending Y then pour ID as deterministic ties. All newly imported layers participate; skipped duplicates do not consume numbers. Existing pours and IDs are unchanged. Disabled mode retains previous priority behavior. Existing priority collisions are logged as warnings, not silently renumbered. Analyze Only reports the planned assignments without exporting. Numeric order is not a guarantee of DipTrace fill precedence; verify the resulting priority values and repour in DipTrace.
 
-## Performance optimization (development)
+## Performance and profiling
 
-The importer keeps one buffered UTF-8 log stream open, flushes periodically and on warnings/completion, and disposes it even on failure. GUI scrolling and event pumping are throttled to approximately 100 ms while preserving every colored line. Pad and route bounding-box rejection skips only candidates that cannot intersect the pour; exact existing geometry tests and decision thresholds remain unchanged. PERF lines report initialization, conversion, net detection, priority, summary, export/verification and cumulative reporting milliseconds. Reporting time overlaps phase times; it is not additive. Benchmark with identical input files, options, output location and logging verbosity. Compare all new pour NetId and Priority values and DRC review decisions against main before promotion. No measured speedup yet.
+The importer keeps one buffered UTF-8 log stream open, flushes periodically and on warnings/completion, and disposes it even on failure. GUI scrolling and event pumping are throttled to approximately 100 ms while preserving every colored line. Pad and route bounding-box rejection skips only candidates that cannot intersect the pour; exact existing geometry tests and decision thresholds remain unchanged. PERF lines report initialization, conversion, net detection, priority, summary, export/verification and cumulative reporting milliseconds. Reporting time overlaps phase times; it is not additive. Benchmark with identical input files, options, output location and logging verbosity. Compare all new pour NetId and Priority values and DRC review decisions against the release baseline.
+
+## v1.0.0 release validation
+
+Measured December 2, 2026 on the PCL555A test design, with 128 pad evidence records and 134 route records. The optimized run used normal logging (not full verbose logging) and a network-drive path. Earlier production run: 49.66 s; optimized run: 6.936 s (86.0% lower elapsed time, approximately 7.16x speedup). These are observed runs, not controlled repeated benchmarks; timings vary with hardware, inputs, verbosity and storage.
+
+| Check | Observed result |
+|---|---|
+| Imported top pours | 60/60 |
+| Net assignments | 60 assigned, 0 unresolved; five previously ambiguous Net 10 assignments retained |
+| DRC review flags | 12, expected |
+| Invalid / duplicate items | 0 / 0 |
+| Sequential priorities | 100–159, left to right |
+| Exported pours | 61, including unchanged existing bottom pour |
+| XML integrity verification | Passed |
+| Initialization | 1.357 s |
+| Conversion (including net detection) | 3.577 s |
+| Net detection (subset of conversion) | 0.984 s |
+| Priority assignment | 0.238 s |
+| Export and verification | 1.678 s |
+
+The release is validated on this test design, not every possible PCB. Review flagged pours, repour and run DipTrace DRC and connectivity checks before manufacturing. The final GUI label change does not alter the algorithms.
