@@ -30,15 +30,19 @@ $modes=@('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn',
 $csv=Join-Path $dir 'metrics.csv'
 # Cycle ordering modes, cardinal start angles and radial directions.
 for($i=0;$i -lt $Iterations;$i++){
-  $mode=$modes[$i%6];$angle=90*([int][Math]::Floor($i/6)%4)
+  $mode=$modes[$i%6];
+  $angle=90*([int][Math]::Floor($i/6)%4)
   $rotation=if ([int][Math]::Floor($i/24)%2 -eq 0) {'Clockwise'} else {'Counterclockwise'}
   $output=Join-Path $dir "run-$i.dipxml"
-  $stdout=Join-Path $dir "run-$i.stdout.txt";$stderr=Join-Path $dir "run-$i.stderr.txt"
+  $stdout=Join-Path $dir "run-$i.stdout.txt";
+  $stderr=Join-Path $dir "run-$i.stderr.txt"
   $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $engine),'-TargetPath',('"{0}"' -f $target),'-SourcePath',('"{0}"' -f $source),'-OutputPath',('"{0}"' -f $output),'-AutoAssignNet','-SequentialPriority','-PriorityDirection',$mode,'-StartAngle',$angle,'-RadialRotation',$rotation)
   $timer=[Diagnostics.Stopwatch]::StartNew()
   # Redirect each child's streams to independent files for post-run inspection.
   $p=Start-Process powershell.exe -ArgumentList $argsList -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden
-  $private=0L;$working=0L;$handles=0
+  $private=0L;
+  $working=0L;
+  $handles=0
   try {
     # Sample resources while the process is alive; dispose the handle afterward.
     while (!$p.HasExited) {

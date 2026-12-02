@@ -146,8 +146,10 @@ function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Do
   $pts = @($Shape.SelectNodes('./Points/Point'))
   if ($type -in @('FillRect','3')) {
     if ($pts.Count -ne 2) { throw 'FillRect requires exactly 2 points.' }
-    $x1=[double]::Parse($pts[0].GetAttribute('X'),$culture);$x2=[double]::Parse($pts[1].GetAttribute('X'),$culture)
-    $y1=[double]::Parse($pts[0].GetAttribute('Y'),$culture);$y2=[double]::Parse($pts[1].GetAttribute('Y'),$culture)
+    $x1=[double]::Parse($pts[0].GetAttribute('X'),$culture);
+    $x2=[double]::Parse($pts[1].GetAttribute('X'),$culture)
+    $y1=[double]::Parse($pts[0].GetAttribute('Y'),$culture);
+    $y2=[double]::Parse($pts[1].GetAttribute('Y'),$culture)
     $coords = @(@($x1,$y1),@($x2,$y1),@($x2,$y2),@($x1,$y2))
   } else {
     if ($pts.Count -lt 3) { throw 'Polygon requires at least three points.' }
@@ -178,7 +180,11 @@ function Get-PadEvidence($doc) {
     $pattern=$patterns[$style]
     $a=0.0
     if ($c.HasAttribute('Angle')) {$a=[double]::Parse($c.GetAttribute('Angle'),$culture)}
-    $x=[double]::Parse($c.GetAttribute('X'),$culture);$y=[double]::Parse($c.GetAttribute('Y'),$culture)
+    # Rotation is constant for all pads on this component.
+    $cosAngle = [Math]::Cos($a)
+    $sinAngle = [Math]::Sin($a)
+    $x=[double]::Parse($c.GetAttribute('X'),$culture);
+    $y=[double]::Parse($c.GetAttribute('Y'),$culture)
     foreach ($p in $c.SelectNodes('./Pads/Pad')) {
       $id=$p.GetAttribute('NetId')
       if (!$nets.ContainsKey($id)) {continue}
@@ -186,10 +192,12 @@ function Get-PadEvidence($doc) {
       $f=$pattern.SelectSingleNode("./Pads/Pad[@Id='$padId']")
       if (!$f) {throw "Missing footprint pad $style/$padId"}
       if ($f.GetAttribute('Side') -ne 'Top') {continue}
-      $u=[double]::Parse($f.GetAttribute('X'),$culture);$v=[double]::Parse($f.GetAttribute('Y'),$culture)
+      $u=[double]::Parse($f.GetAttribute('X'),$culture);
+      $v=[double]::Parse($f.GetAttribute('Y'),$culture)
       $key=$c.GetAttribute('Id')+':'+$padId
-      $ref=$c.SelectSingleNode('./RefDes');$refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
-      $result[$key]=[pscustomobject]@{RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*[Math]::Cos($a)-$v*[Math]::Sin($a);Y=$y+$u*[Math]::Sin($a)+$v*[Math]::Cos($a)}
+      $ref=$c.SelectSingleNode('./RefDes');
+      $refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
+      $result[$key]=[pscustomobject]@{RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
     }
   }
   return $result
@@ -202,8 +210,10 @@ function Test-Inside($vertices,[double]$x,[double]$y) {
   $inside=$false
   for ($i=0;$i -lt $vertices.Count;$i++) {
     $j=($i+1)%$vertices.Count
-    $a=$vertices[$i];$b=$vertices[$j]
-    $dx=$b.X-$a.X;$dy=$b.Y-$a.Y
+    $a=$vertices[$i];
+    $b=$vertices[$j]
+    $dx=$b.X-$a.X;
+    $dy=$b.Y-$a.Y
     $len2=$dx*$dx+$dy*$dy
     if ($len2 -gt 0) {
       $t=[Math]::Max(0,[Math]::Min(1,(($x-$a.X)*$dx+($y-$a.Y)*$dy)/$len2))
@@ -222,19 +232,26 @@ function Test-Inside($vertices,[double]$x,[double]$y) {
     Split a segment at polygon-edge intersections and sum intervals whose midpoint is inside. Return centerline length, not copper surface area.
 #>
 function Get-InsideLength($vertices,$a,$b) {
-  $dx=$b.X-$a.X;$dy=$b.Y-$a.Y
+  $dx=$b.X-$a.X;
+  $dy=$b.Y-$a.Y
   $length=[Math]::Sqrt($dx*$dx+$dy*$dy)
   if ($length -eq 0) {return 0.0}
   $cuts=@(0.0,1.0)
   for ($i=0;$i -lt $vertices.Count;$i++) {
-    $p=$vertices[$i];$q=$vertices[($i+1)%$vertices.Count]
-    $ex=$q.X-$p.X;$ey=$q.Y-$p.Y;$den=$dx*$ey-$dy*$ex
+    $p=$vertices[$i];
+    $q=$vertices[($i+1)%$vertices.Count]
+    $ex=$q.X-$p.X;
+    $ey=$q.Y-$p.Y;
+    $den=$dx*$ey-$dy*$ex
     if ([Math]::Abs($den) -lt 1e-15) {continue}
-    $ux=$p.X-$a.X;$uy=$p.Y-$a.Y
-    $t=($ux*$ey-$uy*$ex)/$den;$s=($ux*$dy-$uy*$dx)/$den
+    $ux=$p.X-$a.X;
+    $uy=$p.Y-$a.Y
+    $t=($ux*$ey-$uy*$ex)/$den;
+    $s=($ux*$dy-$uy*$dx)/$den
     if ($t -gt 0 -and $t -lt 1 -and $s -ge 0 -and $s -le 1) {$cuts+=$t}
   }
-  $cuts=@($cuts | Sort-Object -Unique);$insideLength=0.0
+  $cuts=@($cuts | Sort-Object -Unique);
+  $insideLength=0.0
   for ($i=1;$i -lt $cuts.Count;$i++) {
     $mid=($cuts[$i]+$cuts[$i-1])/2
     if (Test-Inside $vertices ($a.X+$mid*$dx) ($a.Y+$mid*$dy)) {$insideLength+=($cuts[$i]-$cuts[$i-1])*$length}
@@ -250,16 +267,19 @@ function Get-RouteEvidence($doc,$pads) {
     foreach ($tr in $n.SelectNodes('./Traces/Trace')) {
       $points=@($tr.SelectNodes('./Points/Point'))
       for ($i=1;$i -lt $points.Count;$i++) {
-        $p=$points[$i-1];$q=$points[$i]
+        $p=$points[$i-1];
+        $q=$points[$i]
         if ($p.GetAttribute('Lay') -ne '0' -or $q.GetAttribute('Lay') -ne '0') {continue}
         [pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($p.GetAttribute('Width'),$culture)}
       }
     }
   })
   foreach ($rl in $doc.SelectNodes('/Source/Board/Ratlines/Ratline')) {
-    $k1=$rl.GetAttribute('Comp1')+':'+$rl.GetAttribute('Pad1');$k2=$rl.GetAttribute('Comp2')+':'+$rl.GetAttribute('Pad2')
+    $k1=$rl.GetAttribute('Comp1')+':'+$rl.GetAttribute('Pad1');
+    $k2=$rl.GetAttribute('Comp2')+':'+$rl.GetAttribute('Pad2')
     if (!$pads.ContainsKey($k1) -or !$pads.ContainsKey($k2)) {continue}
-    $a=$pads[$k1];$b=$pads[$k2]
+    $a=$pads[$k1];
+    $b=$pads[$k2]
     if ($a.Net -ne $b.Net) {continue}
     $routes+=[pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');A=$a;B=$b;Width=0.0}
   }
@@ -286,21 +306,21 @@ function Get-RouteMetrics($vertices,$routes,$xs,$ys) {
 }
 
 <#
-
 .SYNOPSIS
-
     Return the minimum Euclidean distance from a pad center to any polygon edge using a clamped segment projection.
-
 #>
-
 function Get-PadEdgeDepth($vertices,$pad) {
   $nearest=[double]::PositiveInfinity
   for ($i=0;$i -lt $vertices.Count;$i++) {
-    $a=$vertices[$i];$b=$vertices[($i+1)%$vertices.Count]
-    $dx=$b.X-$a.X;$dy=$b.Y-$a.Y;$den=$dx*$dx+$dy*$dy
+    $a=$vertices[$i];
+    $b=$vertices[($i+1)%$vertices.Count]
+    $dx=$b.X-$a.X;
+    $dy=$b.Y-$a.Y;
+    $den=$dx*$dx+$dy*$dy
     $t=0.0
     if ($den -gt 0) {$t=[Math]::Max(0.0,[Math]::Min(1.0,(($pad.X-$a.X)*$dx+($pad.Y-$a.Y)*$dy)/$den))}
-    $ex=$pad.X-($a.X+$t*$dx);$ey=$pad.Y-($a.Y+$t*$dy)
+    $ex=$pad.X-($a.X+$t*$dx);
+    $ey=$pad.Y-($a.Y+$t*$dy)
     $nearest=[Math]::Min($nearest,[Math]::Sqrt($ex*$ex+$ey*$ey))
   }
   return $nearest
@@ -401,12 +421,19 @@ $targetUnit=Get-Units $target
 $sourceUnit=Get-Units $source
 $factor=Get-Factor $sourceUnit $targetUnit
 $settingFactor=if ($SettingsUnits -eq 'target') {1.0} else {Get-Factor $SettingsUnits $targetUnit}
-$Clearance*=$settingFactor;$LineWidth*=$settingFactor;$LineSpacing*=$settingFactor;$SpokeWidth*=$settingFactor
+$Clearance*=$settingFactor;
+$LineWidth*=$settingFactor;
+$LineSpacing*=$settingFactor;
+$SpokeWidth*=$settingFactor
 foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 -or [double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid pour dimension'}}
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
-$evidence=@{};$routes=@()
+$evidence=@{};
+$routes=@()
 if ($AutoAssignNet) {$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
-$assigned=0;$unassigned=0;$reviewCount=0;$reviewList=New-Object 'System.Collections.Generic.List[string]'
+$assigned=0;
+$unassigned=0;
+$reviewCount=0;
+$reviewList=New-Object 'System.Collections.Generic.List[string]'
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
 # Prepare destination pour container and duplicate index.
 $targetPours=$target.SelectSingleNode('/Source/Board/CopperPours')
@@ -423,7 +450,11 @@ Report "Shapes detected: $($sourceShapes.Count); source pours detected: $($sourc
 foreach ($group in @($sourceShapes | Group-Object -Property { $_.GetAttribute('Type') })) { Report "Shape type $($group.Name): $($group.Count)" }
 $initialCount=$nextId
 if ($items.Count -eq 0) { throw "No $SourceMode found in source XML." }
-$added=0;$skipped=0;$invalid=0;$processed=0;$converted=0
+$added=0;
+$skipped=0;
+$invalid=0;
+$processed=0;
+$converted=0
 $priorityCandidates=New-Object 'System.Collections.Generic.List[object]'
 Report ('PERF initialization ms={0:F1}' -f $phase.Elapsed.TotalMilliseconds)
 $phase.Restart()
@@ -433,8 +464,13 @@ foreach ($item in $items) {
   try {
   if ($SourceMode -eq 'Pours') {
     $new=[System.Xml.XmlElement]$target.ImportNode($item,$true)
-    $new.RemoveAttribute('Poured');$new.RemoveAttribute('Selected');$new.RemoveAttribute('Group');$new.RemoveAttribute('ShieldGroup');$new.RemoveAttribute('TraceShieldGroup')
-    $new.SetAttribute('NetId','-1');$new.SetAttribute('RegionsDone','N')
+    $new.RemoveAttribute('Poured');
+    $new.RemoveAttribute('Selected');
+    $new.RemoveAttribute('Group');
+    $new.RemoveAttribute('ShieldGroup');
+    $new.RemoveAttribute('TraceShieldGroup')
+    $new.SetAttribute('NetId','-1');
+    $new.SetAttribute('RegionsDone','N')
     foreach ($n in @($new.SelectNodes('./Lines|./Polygons|./SpokeLine|./Regions'))) { [void]$new.RemoveChild($n) }
   } else {
     try {
@@ -493,7 +529,8 @@ foreach ($item in $items) {
     $py=@($pts | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)}) | Measure-Object -Minimum -Maximum
     $priorityCandidates.Add([pscustomobject]@{Node=$new;X=($px.Minimum+$px.Maximum)/2;Y=($py.Minimum+$py.Maximum)/2;PourId=$nextId})
   }
-  $nextId++;$added++
+  $nextId++;
+  $added++
   } catch { $invalid++;Report "WARNING item ${processed}: $($_.Exception.Message)" }
 }
 Report ('PERF conversion ms={0:F1}; net detection ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$netMilliseconds)
@@ -515,18 +552,21 @@ if ($SequentialPriority) {
     if ($outline.Count -gt 2) {
       $bx=$outline | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)} | Measure-Object -Minimum -Maximum
       $by=$outline | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)} | Measure-Object -Minimum -Maximum
-      $cx=($bx.Minimum+$bx.Maximum)/2; $cy=($by.Minimum+$by.Maximum)/2
+      $cx=($bx.Minimum+$bx.Maximum)/2;
+      $cy=($by.Minimum+$by.Maximum)/2
       $boardRadius=[Math]::Max($bx.Maximum-$bx.Minimum,$by.Maximum-$by.Minimum)/2
       if ($outline | Where-Object {$_.GetAttribute('Arc') -eq 'Y'}) {Report 'Outline center uses stored outline points; verify extrema for non-cardinal arcs.'}
     } elseif ($CircularCenter -eq 'Outline') {throw 'Automatic circular center requires a destination board outline. Select DipTrace origin instead.'}
     if ($CircularCenter -eq 'Origin') {
       if (-not $origin -or -not $origin.SelectSingleNode('X') -or -not $origin.SelectSingleNode('Y')) {throw 'Destination DipTrace origin settings missing.'}
-      $cx=[double]::Parse([string]$origin.X,$culture);$cy=[double]::Parse([string]$origin.Y,$culture)
+      $cx=[double]::Parse([string]$origin.X,$culture);
+      $cy=[double]::Parse([string]$origin.Y,$culture)
     }
     Report "Circular priority center: X=$(Num $cx), Y=$(Num $cy); method=$CircularCenter; angular start=$StartAngle; radial rotation=$RadialRotation; bands=$RadialBands"
     # Angle is clockwise from positive Y (12 o'clock); offset then reverse for CCW.
     $polar=@(foreach ($candidate in $priorityCandidates) {
-      $dx=$candidate.X-$cx; $dy=$candidate.Y-$cy
+      $dx=$candidate.X-$cx;
+      $dy=$candidate.Y-$cy
       $angle=([Math]::Atan2($dx,$dy)*180/[Math]::PI+360)%360
       $angle=($angle-$StartAngle+360)%360
       if ($PriorityDirection -eq 'Counterclockwise' -or ($PriorityDirection -in @('OutsideIn','InsideOut') -and $RadialRotation -eq 'Counterclockwise')) {$angle=(360-$angle)%360}
