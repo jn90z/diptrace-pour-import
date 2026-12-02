@@ -9,7 +9,8 @@ $form.Text='DipTrace Copper Pour Importer'
 $form.Size=New-Object Drawing.Size(790,920)
 $form.StartPosition='CenterScreen'
 $form.MinimumSize=New-Object Drawing.Size(790,820)
-$form.Font=New-Object Drawing.Font('Segoe UI',9)
+$formFont=New-Object Drawing.Font('Segoe UI',9)
+$form.Font=$formFont
 $fields=@{}
 function Add-FileRow([string]$caption,[int]$y,[string]$key,[string]$filter) {
  $label=New-Object Windows.Forms.Label;$label.Text=$caption;$label.Location=New-Object Drawing.Point(18,$y);$label.AutoSize=$true;$form.Controls.Add($label)
@@ -18,15 +19,14 @@ function Add-FileRow([string]$caption,[int]$y,[string]$key,[string]$filter) {
  $btn.Add_Click({
    if ($key -eq 'Output') { $dialog=New-Object Windows.Forms.SaveFileDialog;$dialog.Filter=$filter;$dialog.FileName='merged_pours.dipxml' }
    else {$dialog=New-Object Windows.Forms.OpenFileDialog;$dialog.Filter=$filter}
-   if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { $tb.Text=$dialog.FileName }
-   $dialog.Dispose()
+   try { if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { $tb.Text=$dialog.FileName } } finally { $dialog.Dispose() }
  }.GetNewClosure())
  $fields[$key]=$tb
 }
 Add-FileRow '1. Existing PCB layout (.dipxml)' 16 'Target' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
 Add-FileRow '2. Source pours or DXF-converted shapes (.dipxml)' 94 'Source' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
 Add-FileRow '3. New merged board output (.dipxml)' 172 'Output' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml'
-$settingsLabel=New-Object Windows.Forms.Label;$settingsLabel.Text='Import settings';$settingsLabel.Font=New-Object Drawing.Font('Segoe UI',10,[Drawing.FontStyle]::Bold);$settingsLabel.Location=New-Object Drawing.Point(18,259);$settingsLabel.AutoSize=$true;$form.Controls.Add($settingsLabel)
+$settingsLabel=New-Object Windows.Forms.Label;$settingsLabel.Text='Import settings';$headingFont=New-Object Drawing.Font('Segoe UI',10,[Drawing.FontStyle]::Bold);$settingsLabel.Font=$headingFont;$settingsLabel.Location=New-Object Drawing.Point(18,259);$settingsLabel.AutoSize=$true;$form.Controls.Add($settingsLabel)
 $modeLabel=New-Object Windows.Forms.Label;$modeLabel.Text='Source type';$modeLabel.Location=New-Object Drawing.Point(18,292);$modeLabel.AutoSize=$true;$form.Controls.Add($modeLabel)
 $mode=New-Object Windows.Forms.ComboBox;$mode.DropDownStyle='DropDownList';[void]$mode.Items.AddRange(@('Auto','Pours','Shapes'));$mode.SelectedIndex=0;$mode.Location=New-Object Drawing.Point(130,289);$mode.Width=160;$form.Controls.Add($mode)
 $dup=New-Object Windows.Forms.CheckBox;$dup.Text='Skip existing matching pour outlines';$dup.Checked=$true;$dup.Location=New-Object Drawing.Point(325,290);$dup.AutoSize=$true;$form.Controls.Add($dup)
@@ -65,7 +65,7 @@ $run=New-Object Windows.Forms.Button;$run.Text='Merge copper pours';$run.Locatio
 $preview=New-Object Windows.Forms.CheckBox;$preview.Text='Analyze only (no PCB output)';$preview.Location=New-Object Drawing.Point(215,614);$preview.AutoSize=$true;$form.Controls.Add($preview)
 $verboseBox=New-Object Windows.Forms.CheckBox;$verboseBox.Text='Verbose logging';$verboseBox.Location=New-Object Drawing.Point(480,614);$verboseBox.AutoSize=$true;$form.Controls.Add($verboseBox)
 $progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(18,654);$progress.Size=New-Object Drawing.Size(737,18);$form.Controls.Add($progress)
-$log=New-Object Windows.Forms.RichTextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Both';$log.WordWrap=$false;$log.DetectUrls=$false;$log.BackColor=[Drawing.Color]::Black;$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Location=New-Object Drawing.Point(18,680);$log.Size=New-Object Drawing.Size(737,185);$log.Anchor='Top,Left,Right,Bottom';$form.Controls.Add($log)
+$log=New-Object Windows.Forms.RichTextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Both';$log.WordWrap=$false;$log.DetectUrls=$false;$log.BackColor=[Drawing.Color]::Black;$log.ForeColor=[Drawing.Color]::Gainsboro;$logFont=New-Object Drawing.Font('Consolas',9);$log.Font=$logFont;$log.Location=New-Object Drawing.Point(18,680);$log.Size=New-Object Drawing.Size(737,185);$log.Anchor='Top,Left,Right,Bottom';$form.Controls.Add($log)
 function Add-LogLine([string]$line) {
   $color=[Drawing.Color]::Gainsboro
   switch -Regex ($line) {
@@ -73,6 +73,9 @@ function Add-LogLine([string]$line) {
     'WARNING|\[REVIEW\]|duplicates=[1-9]\d*|unresolved=[1-9]\d*|DRC REVIEW SUMMARY:\s*[1-9]\d*|Completed with warnings|review required' {$color=[Drawing.Color]::FromArgb(255,218,85);break}
     'verification.*pass|\bPASS(?:ED)?\b|\bPour\s+\d+\s+assigned\b|\bDecision:\s*(?!Unassigned)\S|ANALYSIS COMPLETE|Merge complete|\bSUCCESS\b|DRC REVIEW SUMMARY:\s*0\b' {$color=[Drawing.Color]::FromArgb(80,232,120);break}
     'PROGRESS|Starting merge|SUMMARY|Net assignment:' {$color=[Drawing.Color]::FromArgb(100,181,246);break}
+  }
+  if ($log.TextLength -gt 1000000) {
+    $log.Select(0,250000);$log.SelectedText='';
   }
   $log.SelectionStart=$log.TextLength
   $log.SelectionLength=0
@@ -85,7 +88,11 @@ function Refresh-LogView {
   $log.ScrollToCaret()
   [Windows.Forms.Application]::DoEvents()
 }
+$script:mergeActive=$false
+$form.Add_FormClosing({param($sender,$eventArgs) if ($script:mergeActive) {$eventArgs.Cancel=$true}})
 $run.Add_Click({
+  if ($script:mergeActive) {return}
+  $script:mergeActive=$true
   $run.Enabled=$false
   try {
     foreach ($key in @('Target','Source','Output')) { if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) { throw "Select $key file first." } }
@@ -128,6 +135,6 @@ $run.Add_Click({
     Refresh-LogView
     [Windows.Forms.MessageBox]::Show($message,$status) | Out-Null
   } catch { Add-LogLine "ERROR: $($_.Exception.Message)";Refresh-LogView;[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Merge error') | Out-Null }
-  finally { $run.Enabled=$true }
+  finally { $script:mergeActive=$false; $run.Enabled=$true }
 })
-[void]$form.ShowDialog()
+try { [void]$form.ShowDialog() } finally { $form.Dispose();$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }

@@ -67,15 +67,15 @@ function Get-PolygonSignature([System.Xml.XmlElement]$Pour) {
   }
   if ($coords.Count -gt 3 -and $coords[0] -eq $coords[$coords.Count-1]) { $coords.RemoveAt($coords.Count-1) }
   $a = $coords.ToArray()
-  $alternatives = New-Object 'System.Collections.Generic.List[string]'
+  $best = $null
   for ($i=0;$i -lt $a.Length;$i++) {
     $cw = for($j=0;$j -lt $a.Length;$j++) { $a[($i+$j)%$a.Length] }
     $ccw = for($j=0;$j -lt $a.Length;$j++) { $a[(($i-$j+$a.Length)%$a.Length)] }
-    $alternatives.Add(($cw -join ';'))
-    $alternatives.Add(($ccw -join ';'))
+    foreach ($signature in @(($cw -join ';'),($ccw -join ';'))) {
+      if ($null -eq $best -or [System.StringComparer]::Ordinal.Compare($signature,$best) -lt 0) {$best=$signature}
+    }
   }
-  $sorted = $alternatives.ToArray(); [array]::Sort($sorted,[System.StringComparer]::Ordinal)
-  return ($Pour.GetAttribute('Lay') + '|' + $sorted[0])
+  return ($Pour.GetAttribute('Lay') + '|' + $best)
 }
 function Check-Ids([System.Xml.XmlElement]$Pours) {
   $i=0
@@ -414,7 +414,7 @@ if ($SequentialPriority) {
   } else {
     $origin=$baseline.SelectSingleNode('/Source/Board/Settings/Origin')
     $sourceOrigin=$source.SelectSingleNode('/Source/Board/Settings/Origin')
-    if ($origin -and $sourceOrigin) {
+    if ($origin -and $sourceOrigin -and $origin.SelectSingleNode('X') -and $origin.SelectSingleNode('Y') -and $sourceOrigin.SelectSingleNode('X') -and $sourceOrigin.SelectSingleNode('Y')) {
       Report "Origin settings: destination=($($origin.X),$($origin.Y)); source=($($sourceOrigin.X),$($sourceOrigin.Y)); coordinates preserved"
       if ($origin.X -ne $sourceOrigin.X -or $origin.Y -ne $sourceOrigin.Y) {Report 'WARNING displayed origins differ; verify geometry alignment. No translation applied.'}
     }
@@ -428,7 +428,7 @@ if ($SequentialPriority) {
       if ($outline | Where-Object {$_.GetAttribute('Arc') -eq 'Y'}) {Report 'Outline center uses stored outline points; verify extrema for non-cardinal arcs.'}
     } elseif ($CircularCenter -eq 'Outline') {throw 'Automatic circular center requires a destination board outline. Select DipTrace origin instead.'}
     if ($CircularCenter -eq 'Origin') {
-      if (-not $origin -or $null -eq $origin.X -or $null -eq $origin.Y) {throw 'Destination DipTrace origin settings missing.'}
+      if (-not $origin -or -not $origin.SelectSingleNode('X') -or -not $origin.SelectSingleNode('Y')) {throw 'Destination DipTrace origin settings missing.'}
       $cx=[double]::Parse([string]$origin.X,$culture);$cy=[double]::Parse([string]$origin.Y,$culture)
     }
     Report "Circular priority center: X=$(Num $cx), Y=$(Num $cy); method=$CircularCenter; angular start=$StartAngle; radial rotation=$RadialRotation; bands=$RadialBands"
@@ -446,7 +446,7 @@ if ($SequentialPriority) {
     } else {
       if ($boardRadius -le 0) {$boardRadius=($polar | Measure-Object Radius -Maximum).Maximum}
       $bandWidth=if ($boardRadius -gt 0) {$boardRadius/$RadialBands} else {1.0}
-      foreach ($candidate in $polar) {$candidate | Add-Member -NotePropertyName Band -NotePropertyValue ([int][Math]::Floor($candidate.Radius/$bandWidth)) -Force}
+      foreach ($candidate in $polar) {$candidate | Add-Member -NotePropertyName Band -NotePropertyValue ([int][Math]::Min($RadialBands-1,[Math]::Floor($candidate.Radius/$bandWidth))) -Force}
       Report "Radial band width=$(Num $bandWidth)"
       $ordered=@($polar | Sort-Object @{Expression='Band';Descending=($PriorityDirection -eq 'OutsideIn')},Angle,Radius,PourId)
     }
@@ -454,6 +454,7 @@ if ($SequentialPriority) {
   $existingPriorities=@{}
   foreach ($old in $baseline.SelectNodes('/Source/Board/CopperPours/CopperPour')) {$existingPriorities[$old.GetAttribute('Priority')]=$true}
   Report "Sequential priorities: start=$PriorityStart; direction=$PriorityDirection; new pours=$($ordered.Count)"
+  if ([long]$PriorityStart + $ordered.Count - 1 -gt [int]::MaxValue) {throw 'Sequential priority range exceeds Int32 maximum.'}
   $sequence=[long]$PriorityStart
   foreach ($candidate in $ordered) {
     if ($candidate.PSObject.Properties['Angle']) { $bandDetail=if ($candidate.PSObject.Properties['Band']) {"; band=$($candidate.Band)"} else {''}; Report "Circular detail: pour $($candidate.PourId); radius=$(Num $candidate.Radius); sweep angle=$(Num $candidate.Angle)$bandDetail"}
