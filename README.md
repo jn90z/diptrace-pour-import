@@ -124,3 +124,7 @@ Measured December 2, 2026 on the PCL555A test design, with 128 pad evidence reco
 | Export and verification | 1.678 s |
 
 The release is validated on this test design, not every possible PCB. Review flagged pours, repour and run DipTrace DRC and connectivity checks before manufacturing. The final GUI label change does not alter the algorithms.
+
+## v1.1 development: circular priority ordering
+
+Six priority modes: LeftToRight, RightToLeft, Clockwise, Counterclockwise, OutsideIn, InsideOut. Circular center defaults to destination outline point extents; alternatively select the actual DipTrace origin from Settings/Origin. Source outline is not required. Displayed origin differences warn but never translate polygons. For arcs whose extrema are not stored as points, verify the calculated center. Angular start defaults to 12 o'clock; choose 3, 6 or 9 o'clock. Radial modes complete equal-width radial bands in the selected rotation direction before moving to the next band. Default five bands, adjustable 1–100; these are geometric bands, not automatic physical ring detection. CLI: -CircularCenter Outline|Origin, -StartAngle 0|90|180|270, -RadialRotation Clockwise|Counterclockwise, -RadialBands 5. Existing pours and net detection unchanged. Review logs and verify in DipTrace.

@@ -6,9 +6,9 @@ $base = Split-Path -Parent $MyInvocation.MyCommand.Path
 $merge = Join-Path $base 'Merge-DipTracePours.ps1'
 $form=New-Object Windows.Forms.Form
 $form.Text='DipTrace Copper Pour Importer'
-$form.Size=New-Object Drawing.Size(790,850)
+$form.Size=New-Object Drawing.Size(790,920)
 $form.StartPosition='CenterScreen'
-$form.MinimumSize=New-Object Drawing.Size(790,720)
+$form.MinimumSize=New-Object Drawing.Size(790,820)
 $form.Font=New-Object Drawing.Font('Segoe UI',9)
 $fields=@{}
 function Add-FileRow([string]$caption,[int]$y,[string]$key,[string]$filter) {
@@ -33,7 +33,7 @@ $dup=New-Object Windows.Forms.CheckBox;$dup.Text='Skip existing matching pour ou
 $convert=New-Object Windows.Forms.CheckBox;$convert.Text='Convert source units to target units when different';$convert.Checked=$false;$convert.Location=New-Object Drawing.Point(18,330);$convert.AutoSize=$true;$form.Controls.Add($convert)
 $layerLabel=New-Object Windows.Forms.Label;$layerLabel.Text='Layer ID for source shapes';$layerLabel.Location=New-Object Drawing.Point(18,366);$layerLabel.AutoSize=$true;$form.Controls.Add($layerLabel)
 $layer=New-Object Windows.Forms.NumericUpDown;$layer.Location=New-Object Drawing.Point(190,363);$layer.Maximum=100;$layer.Width=75;$form.Controls.Add($layer)
-$auto=New-Object Windows.Forms.CheckBox;$auto.Text='Auto Net Assignment';$auto.Location=New-Object Drawing.Point(325,365);$auto.AutoSize=$true;$form.Controls.Add($auto)
+$auto=New-Object Windows.Forms.CheckBox;$auto.Text='Auto Net Assignment';$auto.Checked=$true;$auto.Location=New-Object Drawing.Point(325,365);$auto.AutoSize=$true;$form.Controls.Add($auto)
 $dimensions=@{}
 $i=0
 foreach ($entry in @(@('Clearance','0.020'),@('LineWidth','0.013'),@('LineSpacing','0.030'),@('SpokeWidth','0.013'))) {
@@ -43,16 +43,29 @@ foreach ($entry in @(@('Clearance','0.020'),@('LineWidth','0.013'),@('LineSpacin
   $i++
 }
 $note=New-Object Windows.Forms.Label;$note.Text='Auto Net Assignment uses pad centers, ratlines, traces and boundary depth. Review flagged pours and verify in DipTrace.';$note.Location=New-Object Drawing.Point(18,435);$note.Size=New-Object Drawing.Size(735,43);$form.Controls.Add($note)
-$seq=New-Object Windows.Forms.CheckBox;$seq.Text='Assign sequential pour priorities';$seq.Location=New-Object Drawing.Point(18,480);$seq.AutoSize=$true;$form.Controls.Add($seq)
+$seq=New-Object Windows.Forms.CheckBox;$seq.Text='Assign sequential pour priorities';$seq.Checked=$true;$seq.Location=New-Object Drawing.Point(18,480);$seq.AutoSize=$true;$form.Controls.Add($seq)
 $startLabel=New-Object Windows.Forms.Label;$startLabel.Text='Start';$startLabel.Location=New-Object Drawing.Point(290,482);$startLabel.AutoSize=$true;$form.Controls.Add($startLabel)
 $startPriority=New-Object Windows.Forms.NumericUpDown;$startPriority.Location=New-Object Drawing.Point(335,478);$startPriority.Width=90;$startPriority.Maximum=2147483647;$startPriority.Value=100;$startPriority.Enabled=$false;$form.Controls.Add($startPriority)
-$direction=New-Object Windows.Forms.ComboBox;$direction.DropDownStyle='DropDownList';[void]$direction.Items.AddRange(@('Left to right','Right to left'));$direction.SelectedIndex=0;$direction.Location=New-Object Drawing.Point(455,478);$direction.Width=180;$direction.Enabled=$false;$form.Controls.Add($direction)
-$seq.Add_CheckedChanged({$startPriority.Enabled=$seq.Checked;$direction.Enabled=$seq.Checked})
-$run=New-Object Windows.Forms.Button;$run.Text='Merge copper pours';$run.Location=New-Object Drawing.Point(18,532);$run.Size=New-Object Drawing.Size(180,36);$run.BackColor=[Drawing.Color]::FromArgb(35,106,177);$run.ForeColor=[Drawing.Color]::White;$form.Controls.Add($run)
-$preview=New-Object Windows.Forms.CheckBox;$preview.Text='Analyze only (no PCB output)';$preview.Location=New-Object Drawing.Point(215,534);$preview.AutoSize=$true;$form.Controls.Add($preview)
-$verboseBox=New-Object Windows.Forms.CheckBox;$verboseBox.Text='Verbose logging';$verboseBox.Location=New-Object Drawing.Point(480,534);$verboseBox.AutoSize=$true;$form.Controls.Add($verboseBox)
-$progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(18,574);$progress.Size=New-Object Drawing.Size(737,18);$form.Controls.Add($progress)
-$log=New-Object Windows.Forms.RichTextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Both';$log.WordWrap=$false;$log.DetectUrls=$false;$log.BackColor=[Drawing.Color]::Black;$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Location=New-Object Drawing.Point(18,600);$log.Size=New-Object Drawing.Size(737,185);$log.Anchor='Top,Left,Right,Bottom';$form.Controls.Add($log)
+$direction=New-Object Windows.Forms.ComboBox;$direction.DropDownStyle='DropDownList';[void]$direction.Items.AddRange(@('Left to right','Right to left','Clockwise','Counterclockwise','Outside to center','Center to outside'));$direction.SelectedIndex=0;$direction.Location=New-Object Drawing.Point(455,478);$direction.Width=180;$direction.Enabled=$false;$form.Controls.Add($direction)
+$center=New-Object Windows.Forms.ComboBox;$center.DropDownStyle='DropDownList';[void]$center.Items.AddRange(@('Auto center from board outline','DipTrace origin is board center'));$center.SelectedIndex=0;$center.Location=New-Object Drawing.Point(18,515);$center.Width=260;$form.Controls.Add($center)
+$rotation=New-Object Windows.Forms.ComboBox;$rotation.DropDownStyle='DropDownList';[void]$rotation.Items.AddRange(@('Clockwise','Counterclockwise'));$rotation.SelectedIndex=0;$rotation.Location=New-Object Drawing.Point(290,515);$rotation.Width=145;$form.Controls.Add($rotation)
+$angle=New-Object Windows.Forms.ComboBox;$angle.DropDownStyle='DropDownList';[void]$angle.Items.AddRange(@("12 o'clock","3 o'clock","6 o'clock","9 o'clock"));$angle.SelectedIndex=0;$angle.Location=New-Object Drawing.Point(450,515);$angle.Width=125;$form.Controls.Add($angle)
+$bandLabel=New-Object Windows.Forms.Label;$bandLabel.Text='Radial bands';$bandLabel.Location=New-Object Drawing.Point(18,553);$bandLabel.AutoSize=$true;$form.Controls.Add($bandLabel)
+$bands=New-Object Windows.Forms.NumericUpDown;$bands.Minimum=1;$bands.Maximum=100;$bands.Value=5;$bands.Location=New-Object Drawing.Point(125,550);$bands.Width=75;$form.Controls.Add($bands)
+function Update-PriorityControls {
+  $startPriority.Enabled=$seq.Checked;$direction.Enabled=$seq.Checked
+  $circular=$seq.Checked -and $direction.SelectedIndex -ge 2
+  $radial=$seq.Checked -and $direction.SelectedIndex -ge 4
+  $center.Enabled=$circular;$angle.Enabled=$circular;$rotation.Enabled=$radial;$bands.Enabled=$radial
+}
+$seq.Add_CheckedChanged({Update-PriorityControls})
+$direction.Add_SelectedIndexChanged({Update-PriorityControls})
+Update-PriorityControls
+$run=New-Object Windows.Forms.Button;$run.Text='Merge copper pours';$run.Location=New-Object Drawing.Point(18,612);$run.Size=New-Object Drawing.Size(180,36);$run.BackColor=[Drawing.Color]::FromArgb(35,106,177);$run.ForeColor=[Drawing.Color]::White;$form.Controls.Add($run)
+$preview=New-Object Windows.Forms.CheckBox;$preview.Text='Analyze only (no PCB output)';$preview.Location=New-Object Drawing.Point(215,614);$preview.AutoSize=$true;$form.Controls.Add($preview)
+$verboseBox=New-Object Windows.Forms.CheckBox;$verboseBox.Text='Verbose logging';$verboseBox.Location=New-Object Drawing.Point(480,614);$verboseBox.AutoSize=$true;$form.Controls.Add($verboseBox)
+$progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(18,654);$progress.Size=New-Object Drawing.Size(737,18);$form.Controls.Add($progress)
+$log=New-Object Windows.Forms.RichTextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Both';$log.WordWrap=$false;$log.DetectUrls=$false;$log.BackColor=[Drawing.Color]::Black;$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Location=New-Object Drawing.Point(18,680);$log.Size=New-Object Drawing.Size(737,185);$log.Anchor='Top,Left,Right,Bottom';$form.Controls.Add($log)
 function Add-LogLine([string]$line) {
   $color=[Drawing.Color]::Gainsboro
   switch -Regex ($line) {
@@ -83,8 +96,12 @@ $run.Add_Click({
       $argsList+=@("-$key",$value.ToString([Globalization.CultureInfo]::InvariantCulture))
     }
     if ($seq.Checked) {
-      $dir=if ($direction.SelectedIndex -eq 0) {'LeftToRight'} else {'RightToLeft'}
+      $dir=@('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')[$direction.SelectedIndex]
       $argsList+=@('-SequentialPriority','-PriorityStart',$startPriority.Value.ToString([Globalization.CultureInfo]::InvariantCulture),'-PriorityDirection',$dir)
+    }
+    if ($seq.Checked -and $direction.SelectedIndex -ge 2) {
+      $centerMode=@('Outline','Origin')[$center.SelectedIndex]
+      $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',([string]($angle.SelectedIndex*90)),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
     }
     if ($auto.Checked) {$argsList+='-AutoAssignNet'}
     if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}
