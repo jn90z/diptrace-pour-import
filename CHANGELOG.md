@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.1.2
 - Document and independently version the Geometric Evidence Net Assignment algorithm (1.0.0); rename its internal entry point and log the algorithm version. Decision rules unchanged.
 
 ## v1.1.1

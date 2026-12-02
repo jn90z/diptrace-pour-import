@@ -2,7 +2,7 @@
 
 A Windows PowerShell 5.1 GUI and command-line tool for converting DXF-derived shapes into copper pours and merging them into an existing DipTrace PCB Layout XML (.dipxml) design. It replaces the manual ASCII copy-and-paste step of the [original forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968).
 
-**Stable version: v1.1.1** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
+**Stable version: v1.1.2** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
 
 [Download the stable version (ZIP)](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip)
 
