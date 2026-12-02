@@ -33,7 +33,7 @@ $dup=New-Object Windows.Forms.CheckBox;$dup.Text='Skip existing matching pour ou
 $convert=New-Object Windows.Forms.CheckBox;$convert.Text='Convert source units to target units when different';$convert.Checked=$false;$convert.Location=New-Object Drawing.Point(18,330);$convert.AutoSize=$true;$form.Controls.Add($convert)
 $layerLabel=New-Object Windows.Forms.Label;$layerLabel.Text='Layer ID for source shapes';$layerLabel.Location=New-Object Drawing.Point(18,366);$layerLabel.AutoSize=$true;$form.Controls.Add($layerLabel)
 $layer=New-Object Windows.Forms.NumericUpDown;$layer.Location=New-Object Drawing.Point(190,363);$layer.Maximum=100;$layer.Width=75;$form.Controls.Add($layer)
-$auto=New-Object Windows.Forms.CheckBox;$auto.Text='Auto Net Assignment';$auto.Location=New-Object Drawing.Point(325,365);$auto.AutoSize=$true;$form.Controls.Add($auto)
+$auto=New-Object Windows.Forms.CheckBox;$auto.Text='Auto Net Assignment';$auto.Checked=$true;$auto.Location=New-Object Drawing.Point(325,365);$auto.AutoSize=$true;$form.Controls.Add($auto)
 $dimensions=@{}
 $i=0
 foreach ($entry in @(@('Clearance','0.020'),@('LineWidth','0.013'),@('LineSpacing','0.030'),@('SpokeWidth','0.013'))) {
@@ -43,7 +43,7 @@ foreach ($entry in @(@('Clearance','0.020'),@('LineWidth','0.013'),@('LineSpacin
   $i++
 }
 $note=New-Object Windows.Forms.Label;$note.Text='Auto Net Assignment uses pad centers, ratlines, traces and boundary depth. Review flagged pours and verify in DipTrace.';$note.Location=New-Object Drawing.Point(18,435);$note.Size=New-Object Drawing.Size(735,43);$form.Controls.Add($note)
-$seq=New-Object Windows.Forms.CheckBox;$seq.Text='Assign sequential pour priorities';$seq.Location=New-Object Drawing.Point(18,480);$seq.AutoSize=$true;$form.Controls.Add($seq)
+$seq=New-Object Windows.Forms.CheckBox;$seq.Text='Assign sequential pour priorities';$seq.Checked=$true;$seq.Location=New-Object Drawing.Point(18,480);$seq.AutoSize=$true;$form.Controls.Add($seq)
 $startLabel=New-Object Windows.Forms.Label;$startLabel.Text='Start';$startLabel.Location=New-Object Drawing.Point(290,482);$startLabel.AutoSize=$true;$form.Controls.Add($startLabel)
 $startPriority=New-Object Windows.Forms.NumericUpDown;$startPriority.Location=New-Object Drawing.Point(335,478);$startPriority.Width=90;$startPriority.Maximum=2147483647;$startPriority.Value=100;$startPriority.Enabled=$false;$form.Controls.Add($startPriority)
 $direction=New-Object Windows.Forms.ComboBox;$direction.DropDownStyle='DropDownList';[void]$direction.Items.AddRange(@('Left to right','Right to left','Clockwise','Counterclockwise','Outside to center','Center to outside'));$direction.SelectedIndex=0;$direction.Location=New-Object Drawing.Point(455,478);$direction.Width=180;$direction.Enabled=$false;$form.Controls.Add($direction)
