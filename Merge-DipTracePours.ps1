@@ -221,7 +221,32 @@ function Get-PadEvidence($doc) {
 .SYNOPSIS
     Use ray crossing to test strict polygon containment. Exclude boundary points using a squared distance tolerance of 1e-14 in coordinate units.
 #>
-function Test-Inside($vertices,[double]$x,[double]$y) {
+# Compile the hot point-in-polygon loop once per child process; retain a fallback.
+$script:compiledGeometry=$false
+try {
+  Add-Type -TypeDefinition @'
+using System;
+public static class PourGeometryV2 {
+  public static bool Inside(double[] xy, double x, double y) {
+    bool inside=false;
+    int n=xy.Length/2;
+    for(int i=0;i<n;i++) {
+      int j=(i+1)%n;
+      double ax=xy[2*i], ay=xy[2*i+1], bx=xy[2*j], by=xy[2*j+1];
+      double dx=bx-ax, dy=by-ay, len2=dx*dx+dy*dy;
+      if(len2>0) {
+        double t=Math.Max(0,Math.Min(1,((x-ax)*dx+(y-ay)*dy)/len2));
+        if(Math.Pow(x-ax-t*dx,2)+Math.Pow(y-ay-t*dy,2)<1e-14) return false;
+      }
+      if((ay>y)!=(by>y) && x<(bx-ax)*(y-ay)/(by-ay)+ax) inside=!inside;
+    }
+    return inside;
+  }
+}
+'@ -ErrorAction Stop
+  $script:compiledGeometry=$true
+} catch { Write-Warning "Compiled geometry unavailable; using PowerShell fallback: $($_.Exception.Message)" }
+function Test-InsidePowerShell($vertices,[double]$x,[double]$y) {
   $inside=$false
   for ($i=0;$i -lt $vertices.Count;$i++) {
     $j=($i+1)%$vertices.Count
@@ -240,6 +265,24 @@ function Test-Inside($vertices,[double]$x,[double]$y) {
   }
   return $inside
 }
+
+function Test-Inside($vertices,[double]$x,[double]$y) {
+  if ($script:compiledGeometry) {
+    # Cache only the current polygon, never a board-wide collection.
+    if (-not [object]::ReferenceEquals($script:lastVertices,$vertices)) {
+      $script:lastVertices=$vertices
+      $script:lastXY=New-Object 'double[]' ($vertices.Count*2)
+      for ($i=0;$i -lt $vertices.Count;$i++) {
+        $script:lastXY[2*$i]=$vertices[$i].X
+        $script:lastXY[2*$i+1]=$vertices[$i].Y
+      }
+    }
+    return [PourGeometryV2]::Inside($script:lastXY,$x,$y)
+  }
+  return (Test-InsidePowerShell $vertices $x $y)
+}
+$script:lastVertices=$null
+$script:lastXY=$null
 
 # Measure exact centerline containment by splitting at polygon edge intersections.
 <#
@@ -385,7 +428,7 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   if ($total -eq 0) {return -1.0}
   return ($inside/[double]$total)
 }
-function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
+function Get-SharedPourEvidence($pour,$evidence,$routes) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
   $ys=$vertices | Measure-Object Y -Minimum -Maximum
@@ -410,11 +453,6 @@ function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
     "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
   })
-  # Require two distinct pad centers and a 2:1 lead over the next candidate.
-  if ($groups.Count -gt 0 -and $groups[0].Count -ge 2 -and ($groups.Count -eq 1 -or $groups[0].Count -ge 2*$groups[1].Count)) {
-    return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='At least two centers and 2:1 lead'}
-  }
-  # Supplemental coverage evidence never overrides the established strong-center rule.
   $coverage=@(foreach ($pad in $evidence.Values) {
     if ($pad.Lay -ne $lay) {continue}
     $fraction=Get-PadCoverage $vertices $pad $xs $ys
@@ -437,6 +475,29 @@ function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
       [pscustomobject]@{Group=$cg;Rat=$rat;Trace=$trace}
     }
   })
+  return [pscustomobject]@{vertices=$vertices;xs=$xs;ys=$ys;lay=$lay;hits=$hits;groups=$groups;details=$details;location=$location;padDetails=$padDetails;depths=$depths;metrics=$metrics;routeDetails=$routeDetails;coverage=$coverage;coverageGroups=$coverageGroups;connected=$connected}
+}
+
+function Invoke-GeometricEvidenceNetAssignment($shared) {
+  $vertices=$shared.vertices
+  $xs=$shared.xs
+  $ys=$shared.ys
+  $lay=$shared.lay
+  $hits=$shared.hits
+  $groups=$shared.groups
+  $details=$shared.details
+  $location=$shared.location
+  $padDetails=$shared.padDetails
+  $depths=$shared.depths
+  $metrics=$shared.metrics
+  $routeDetails=$shared.routeDetails
+  $coverage=$shared.coverage
+  $coverageGroups=$shared.coverageGroups
+  $connected=$shared.connected
+  # Require two distinct pad centers and a 2:1 lead over the next candidate.
+  if ($groups.Count -gt 0 -and $groups[0].Count -ge 2 -and ($groups.Count -eq 1 -or $groups[0].Count -ge 2*$groups[1].Count)) {
+    return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='At least two centers and 2:1 lead'}
+  }
   $ratCandidates=@($connected | Where-Object {$_.Rat.Count -gt 0})
   $traceCandidates=@($connected | Where-Object {$_.Trace.Count -gt 0})
   $winner=$null
@@ -501,53 +562,22 @@ function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
   }
   return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='No unique candidate meeting two-center and 2:1 thresholds'}
 }
-function Invoke-WeightedNetAssignment($pour,$evidence,$routes) {
-  $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
-  $xs=$vertices | Measure-Object X -Minimum -Maximum
-  $ys=$vertices | Measure-Object Y -Minimum -Maximum
-  $lay=$pour.GetAttribute('Lay')
-  $hits=@(foreach ($pad in $evidence.Values) {
-    if ($pad.Lay -eq $lay -and $pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$pad}
-  })
-  $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
-  $details=($groups | ForEach-Object {"$($_.Group[0].Name)=$($_.Count)"}) -join ', '
-  $location="center=($(Num (($xs.Minimum+$xs.Maximum)/2)), $(Num (($ys.Minimum+$ys.Maximum)/2))); bounds X=$(Num $xs.Minimum)..$(Num $xs.Maximum), Y=$(Num $ys.Minimum)..$(Num $ys.Maximum)"
-  $padDetails=@(foreach ($group in $groups) {
-    $refs=($group.Group | Sort-Object RefDes,PadId | ForEach-Object {"$($_.RefDes) padId=$($_.PadId) at ($(Num $_.X),$(Num $_.Y))"}) -join '; '
-    "$($group.Group[0].Name) (NetId=$($group.Name), centers=$($group.Count)): $refs"
-  })
-  $depths=@(foreach ($group in $groups) {
-    $depth=($group.Group | ForEach-Object {Get-PadEdgeDepth $vertices $_} | Measure-Object -Average).Average
-    [pscustomobject]@{Group=$group;Depth=$depth}
-  })
-  $depths=@($depths | Sort-Object Depth -Descending)
-  $padDetails+=@(foreach ($candidate in $depths) {"Boundary depth: $($candidate.Group.Group[0].Name); mean nearest-edge distance=$(Num $candidate.Depth)"})
-  $metrics=Get-RouteMetrics $vertices $routes $xs $ys
-  $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
-    "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
-  })
-  $coverage=@(foreach ($pad in $evidence.Values) {
-    if ($pad.Lay -ne $lay) {continue}
-    $fraction=Get-PadCoverage $vertices $pad $xs $ys
-    if ($fraction -ge 0.15) {
-      [pscustomobject]@{Pad=$pad;Net=$pad.Net;Fraction=$fraction}
-    }
-  })
-  $padDetails+=@(foreach ($entry in $coverage) {"Estimated pad coverage: $($entry.Pad.RefDes) padId=$($entry.Pad.PadId) $($entry.Pad.Name): $([Math]::Round(100*$entry.Fraction,1))%"})
-  $coverageGroups=@($coverage | Where-Object {$_.Fraction -ge 0.40} | Group-Object Net)
-  $connected=@(foreach ($cg in $coverageGroups) {
-    if ($cg.Count -lt 2 -or -not $metrics.ContainsKey($cg.Name)) {continue}
-    if (@($cg.Group | Where-Object {$_.Fraction -ge 0.70}).Count -eq 0) {continue}
-    $keys=@($cg.Group | ForEach-Object {$_.Pad.Key})
-    $direct=@($routes | Where-Object {
-      $_.Net -eq $cg.Name -and $_.PSObject.Properties['PadA'] -and $_.PadA -in $keys -and $_.PadB -in $keys -and $_.PadA -ne $_.PadB
-    })
-    $rat=@($direct | Where-Object {$_.Kind -eq 'Ratline' -and (Get-InsideLength $vertices $_.A $_.B) -gt 0})
-    $trace=@($direct | Where-Object {$_.Kind -eq 'Trace' -and (Get-InsideLength $vertices $_.A $_.B) -gt 0})
-    if ($rat.Count -gt 0 -or $trace.Count -gt 0) {
-      [pscustomobject]@{Group=$cg;Rat=$rat;Trace=$trace}
-    }
-  })
+function Invoke-WeightedNetAssignment($shared) {
+  $vertices=$shared.vertices
+  $xs=$shared.xs
+  $ys=$shared.ys
+  $lay=$shared.lay
+  $hits=$shared.hits
+  $groups=$shared.groups
+  $details=$shared.details
+  $location=$shared.location
+  $padDetails=$shared.padDetails
+  $depths=$shared.depths
+  $metrics=$shared.metrics
+  $routeDetails=$shared.routeDetails
+  $coverage=$shared.coverage
+  $coverageGroups=$shared.coverageGroups
+  $connected=$shared.connected
   # All candidates are evaluated before selecting a winner.
   $ids=@(@($groups | ForEach-Object {$_.Name})+@($coverage | ForEach-Object {$_.Net})+@($metrics.Keys) | Sort-Object -Unique)
   $maxCenters=1.0
@@ -789,8 +819,9 @@ foreach ($item in $items) {
   }
   if ($AutoAssignNet -and $new.GetAttribute('Lay') -eq '0') {
     $netTimer=[Diagnostics.Stopwatch]::StartNew()
-    $legacyChoice=Invoke-GeometricEvidenceNetAssignment $new $evidence $routes
-    $choice=Invoke-WeightedNetAssignment $new $evidence $routes
+    $shared=Get-SharedPourEvidence $new $evidence $routes
+    $legacyChoice=Invoke-GeometricEvidenceNetAssignment $shared
+    $choice=Invoke-WeightedNetAssignment $shared
     Report "Algorithm comparison: legacy=$($legacyChoice.Name) (NetId=$($legacyChoice.Id)); weighted=$($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
     if ($legacyChoice.Id -ne $choice.Id) {
       $choice.Competing=$true
@@ -939,6 +970,10 @@ try {
   if ((Canonical $baseline.DocumentElement) -cne (Canonical $check.DocumentElement)) { throw 'Non-pour XML changed' }
 } catch { Remove-Item -LiteralPath $outputFull -Force;throw }
 Report ('PERF export and verification ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
+$proc=[Diagnostics.Process]::GetCurrentProcess()
+try {
+  Report ("PERF resources: peakWorkingMB={0:F2}; privateMB={1:F2}; handles={2}; GC0={3}; GC1={4}; GC2={5}; compiledGeometry={6}" -f ($proc.PeakWorkingSet64/1MB),($proc.PrivateMemorySize64/1MB),$proc.HandleCount,[GC]::CollectionCount(0),[GC]::CollectionCount(1),[GC]::CollectionCount(2),$script:compiledGeometry)
+} finally {$proc.Dispose()}
 Report "Verification passed: XML readable, existing pours and non-pour XML retained"
 $status=if ($invalid -gt 0 -or $skipped -gt 0 -or $unassigned -gt 0 -or $reviewCount -gt 0) {'SUCCESS WITH WARNINGS'} else {'SUCCESS'}
 Report "$status : Merged=$added; ExportedTotal=$finalCount; Elapsed=$($timer.Elapsed.TotalSeconds) seconds; Output=$outputFull"
