@@ -8,7 +8,7 @@ Newly imported pours with assigned nets open as poured; unresolved or unassigned
 
 A Windows PowerShell GUI and command-line utility that converts DXF-derived shapes into copper pours and merges them into existing DipTrace PCB Layout XML (.dipxml) designs. It replaces the manual ASCII copy-and-paste step of the [original forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968).
 
-**Current release: v1.2.0** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
+**Current release: v1.2.1** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
 
 ## Features
 
