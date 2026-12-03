@@ -2,7 +2,7 @@
 
 A Windows PowerShell 5.1 GUI and command-line tool for converting DXF-derived shapes into copper pours and merging them into an existing DipTrace PCB Layout XML (.dipxml) design. It replaces the manual ASCII copy-and-paste step of the [original forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968).
 
-**Stable version: v1.1.2** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
+**Version: v1.2.0** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
 
 ## Disclaimer and Trademark Notice
 
@@ -140,3 +140,7 @@ Always verify the imported design in DipTrace before manufacturing.
 ## Coordinate alignment (development)
 
 Preserve is the default. Preflight compares top-pad containment for unchanged coordinates and XML-origin translation, and reports polygons outside stored outline bounds. Select Align XML origins only after checking the evidence. Manual offsets are in destination XML units. Coordinates are transformed as source × unit factor + offset before duplicate detection, net assignment and priority ordering. Origin translation that reduces pad containment is rejected. Analyze Only can preview the result. Outline bounds are based on stored points, not exact arc extrema. Different displayed origins do not necessarily indicate misalignment.
+
+## v1.2.0 — second release
+
+Adds explicit coordinate alignment (preserve by default, XML origins or manual offset), partial pad coverage, weighted Geometric Evidence Net Assignment with legacy comparison, compiled geometry and conservative spatial indexing. Latest Windows regression runs assigned 60/60 and 240/240 imported pours with zero algorithm disagreements and 12 and 4 review flags respectively. Combined runtime fell from 236.30 s to 54.75 s relative to the initial weighted engine (76.8% reduction). Timings are observed, not controlled guarantees. Circular and offset-board regression testing on the final build remains outstanding. Always repour and run electrical DRC in DipTrace. Independent project; not affiliated with or endorsed by DipTrace or Novarm.

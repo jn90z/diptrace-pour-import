@@ -465,7 +465,7 @@ function Get-PadEdgeDepth($vertices,$pad) {
 }
 <#
 .SYNOPSIS
-    Geometric Evidence Net Assignment (algorithm version 1.0.0).
+    Geometric Evidence Net Assignment (algorithm version 2.0).
     Evaluate enclosed pads and route evidence in conservative precedence order. Return a decision object containing net ID, name, evidence, location and review rationale. Never infer thermal intent from geometry alone.
 #>
 # Estimate coverage using deterministic cell-center sampling in pad-local coordinates.
@@ -819,7 +819,7 @@ foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
 $evidence=@{};
 $routes=@()
-if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0-dev (weighted authoritative; legacy comparison)";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
+if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative; legacy comparison)";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
 $assigned=0;
 $unassigned=0;
 $reviewCount=0;
