@@ -53,7 +53,26 @@ The weighted engine evaluates candidate nets using shared geometric evidence. Th
 | Routed copper containment | 7 |
 | Boundary depth | 3 |
 
-Scores are relative evidence measures, not probabilities. Candidate eligibility, minimum score and separation thresholds prevent unsupported assignments. A validated boundary-depth constraint handles specific two-pad ambiguities without overriding stronger endpoint connectivity. Unsupported or ambiguous cases may remain unassigned or require review. Pad coverage uses a 16 × 16 sampling grid for supported shapes; trace strip area is approximate.
+### Scoring scale and normalization
+
+Each evidence factor is scaled from 0 to 1 and multiplied by its weight. The sum produces a theoretical score from 0 to 100 points per candidate net, not a probability or percentage confidence.
+
+- Ratline and direct trace connectivity are binary (0 or 1) when qualifying connectivity is present.
+- Pad center counts and summed qualifying pad coverage are divided by the highest candidate value, with a denominator of at least 1. Only pads with at least 40% sampled coverage contribute to the coverage score.
+- Routed containment averages the normalized contained trace length and estimated strip area; boundary depth is normalized against the deepest candidate's mean pad depth.
+- Pad coverage uses a 16 × 16 sampling grid for supported shapes. Direct endpoint connectivity based on coverage requires at least two qualifying pads on the same net, at least one pad with 70% coverage in that group, and positive contained route length. Internal ratlines can also qualify when at least two pad centers are enclosed.
+
+### Assignment and review conditions
+
+A candidate is eligible if it has at least two enclosed pad centers, qualifying ratline or direct trace connectivity, or one enclosed pad center with positive contained trace length on its own net.
+
+Normally, the highest-scoring candidate must be eligible, score at least **20 points**, and lead the next candidate by at least **5 points**. Otherwise the pour remains unassigned, subject to the boundary-depth exception below.
+
+Review is required when the accepted score is below 45, the lead is below 15 points, another candidate has meaningful pad or endpoint connectivity evidence, or the weighted and legacy decisions disagree.
+
+For exactly two enclosed single-pad nets without qualifying endpoint connectivity, an eligible deeper-pad candidate may override the normal scoring decision if its depth is at least 1.8 times the competing depth and the difference is at least 5% of the smaller polygon bounding-box dimension. This exception always requires review.
+
+These are geometric heuristics, not proof of electrical or thermal intent.
 
 Auto Net Assignment is enabled by default in the GUI and optional in the CLI. It analyzes newly imported top-layer pours only; existing pours are not reassigned. No net names or component designators are hardcoded.
 
@@ -106,8 +125,8 @@ Observed Windows regression timings relative to the initial weighted development
 
 | Board | Imported pours | Initial weighted | v1.2.0 engine | Reduction |
 |---|---:|---:|---:|---:|
-| CL555A | 60 | 27.48 s | 10.08 s | 63.3% |
-| CL725B | 240 | 208.83 s | 44.66 s | 78.6% |
+| Sample 1 | 60 | 27.48 s | 10.08 s | 63.3% |
+| Sample 2 | 240 | 208.83 s | 44.66 s | 78.6% |
 | Combined | 300 | 236.30 s | 54.75 s | 76.8% |
 
 Both latest linear-board tests assigned all 300 imported pours with zero legacy/weighted disagreements; review flags were 12 and 4 respectively. These are observed timings, not controlled benchmarks or guarantees. Final-build circular and offset-board regression testing remains outstanding.
