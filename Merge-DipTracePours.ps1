@@ -636,7 +636,7 @@ function Invoke-WeightedNetAssignment($shared) {
   }
   # Validated depth constraint: two single-pad nets, no stronger endpoint connectivity.
   if ($groups.Count -eq 2 -and $groups[0].Count -eq 1 -and $groups[1].Count -eq 1 -and $depths.Count -eq 2 -and @($ranked | Where-Object {$_.Rat -gt 0 -or $_.Trace -gt 0}).Count -eq 0) {
-    $span=[Math]::Min(($xs | Measure-Object -Maximum -Minimum).Maximum-($xs | Measure-Object -Maximum -Minimum).Minimum,($ys | Measure-Object -Maximum -Minimum).Maximum-($ys | Measure-Object -Maximum -Minimum).Minimum)
+    $span=[Math]::Min($xs.Maximum-$xs.Minimum,$ys.Maximum-$ys.Minimum)
     if ($span -gt 0 -and $depths[0].Depth -ge 1.8*$depths[1].Depth -and ($depths[0].Depth-$depths[1].Depth) -ge 0.05*$span) {
       $winner=$depths[0].Group
       $candidate=@($ranked | Where-Object {$_.Id -eq $winner.Name})
