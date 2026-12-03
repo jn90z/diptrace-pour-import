@@ -125,7 +125,7 @@ Observed Windows regression timings relative to the initial weighted development
 | Sample 2 | 240 | 208.83 s | 44.66 s | 78.6% |
 | Combined | 300 | 236.30 s | 54.75 s | 76.8% |
 
-Both latest linear-board tests assigned all 300 imported pours with zero legacy/weighted disagreements; review flags were 12 and 4 respectively. These are observed timings, not controlled benchmarks or guarantees. A separate circular-board test with 388 imported pours confirmed selective pour-state rendering in DipTrace using a modified XML export. Full v1.2.1 engine regression testing remains outstanding; the timing table above describes v1.2.0, not a new benchmark.
+Both latest linear-board tests assigned all 300 imported pours with zero legacy/weighted disagreements; review flags were 12 and 4 respectively. These are observed timings, not controlled benchmarks or guarantees. A separate circular-board test with 388 imported pours confirmed selective pour-state rendering in DipTrace using a modified XML export. The v1.2.1 circular-board engine regression subsequently exported all 388 pours (378 assigned/poured, 10 unresolved/unpoured; 97.42% assignment rate), with zero invalid shapes or duplicates and successful XML and pour-state verification. Origin alignment improved eligible pad containment from 0/388 to 388/388. Runtime was 188.84 seconds; 385 pours were flagged for review and 11 legacy/weighted decisions differed. Electrical correctness and DRC are not established by this test. Additional offset-board and existing-pour regression coverage remains outstanding. The timing table above describes v1.2.0, not a new benchmark.
 
 ## Logging and diagnostics
 
