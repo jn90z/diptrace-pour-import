@@ -4,7 +4,7 @@
 - Export newly imported net-assigned copper pours with `Poured="Y"` and `RegionsDone="Y"`; leave unassigned pours unpoured.
 - Preserve existing destination pour states and verify new pour states after export.
 - Report planned and exported pour-state counts in the shared GUI/CLI log.
-- Selective pour-state XML behavior manually confirmed in DipTrace on a circular board (388 pours); full updated-engine regression pending.
+- Selective pour-state XML behavior manually confirmed in DipTrace on a circular board (388 pours); updated-engine circular regression passed: 388 exported, 378 poured, 10 unpoured, zero invalid shapes or duplicates, XML and pour-state verification passed. 385 review flags and 11 algorithm disagreements remain for inspection.
 
 ## v1.2.0
 - Weighted Geometric Evidence Net Assignment v2.0, compiled geometry acceleration, spatial indexing and coordinate alignment preflight.
