@@ -171,6 +171,8 @@ function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Do
     Index eligible top-side pad centers by component ID and pad ID. Apply the component rotation in radians to local footprint offsets, then translate by component position. Use destination net IDs only.
 #>
 function Get-PadEvidence($doc) {
+  $styles=@{}
+  foreach ($st in $doc.SelectNodes('/Source/Library//PadStyle')) {$styles[$st.GetAttribute('Name')]=$st}
   $patterns=@{}
   foreach ($p in $doc.SelectNodes('/Source/Library//Pattern[@PatternStyle]')) {$patterns[$p.GetAttribute('PatternStyle')]=$p}
   $nets=@{}
@@ -200,7 +202,17 @@ function Get-PadEvidence($doc) {
       $key=$c.GetAttribute('Id')+':'+$padId
       $ref=$c.SelectSingleNode('./RefDes');
       $refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
-      $result[$key]=[pscustomobject]@{RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
+      $surface=$null
+      $styleKey=$f.GetAttribute('Style')
+      if ($styles.ContainsKey($styleKey)) {
+        $stack=$styles[$styleKey].SelectSingleNode('./MainStack')
+        if ($stack -and $stack.HasAttribute('Width') -and $stack.HasAttribute('Height')) {
+          $pa=$a
+          if ($f.HasAttribute('Angle')) {$pa+=[double]::Parse($f.GetAttribute('Angle'),$culture)}
+          $surface=[pscustomobject]@{Shape=$stack.GetAttribute('Shape');W=[double]::Parse($stack.GetAttribute('Width'),$culture);H=[double]::Parse($stack.GetAttribute('Height'),$culture);Angle=$pa;Stack=$stack}
+        }
+      }
+      $result[$key]=[pscustomobject]@{Surface=$surface;RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
     }
   }
   return $result
@@ -273,7 +285,7 @@ function Get-RouteEvidence($doc,$pads) {
         $p=$points[$i-1];
         $q=$points[$i]
         if ($p.GetAttribute('Lay') -ne '0' -or $q.GetAttribute('Lay') -ne '0') {continue}
-        [pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($p.GetAttribute('Width'),$culture)}
+        [pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');PadA=$(if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''});PadB=$(if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''});A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($p.GetAttribute('Width'),$culture)}
       }
     }
   })
@@ -333,6 +345,46 @@ function Get-PadEdgeDepth($vertices,$pad) {
     Geometric Evidence Net Assignment (algorithm version 1.0.0).
     Evaluate enclosed pads and route evidence in conservative precedence order. Return a decision object containing net ID, name, evidence, location and review rationale. Never infer thermal intent from geometry alone.
 #>
+# Estimate coverage using deterministic cell-center sampling in pad-local coordinates.
+# Unsupported or offset stacks retain center-only evidence.
+function Get-PadCoverage($vertices,$pad,$xs,$ys) {
+  $p=$pad.Surface
+  if (-not $p -or $p.W -le 0 -or $p.H -le 0 -or $p.Shape -notin @('Rectangle','Ellipse','Obround')) {return -1.0}
+  foreach ($axis in @('XOff','YOff')) {
+    if ($p.Stack.HasAttribute($axis) -and [double]::Parse($p.Stack.GetAttribute($axis),$culture) -ne 0) {return -1.0}
+  }
+  $radius=[Math]::Sqrt($p.W*$p.W+$p.H*$p.H)/2
+  if ($pad.X+$radius -lt $xs.Minimum -or $pad.X-$radius -gt $xs.Maximum -or $pad.Y+$radius -lt $ys.Minimum -or $pad.Y-$radius -gt $ys.Maximum) {return 0.0}
+  $c=[Math]::Cos($p.Angle); $sn=[Math]::Sin($p.Angle)
+  $corner=0.0
+  if ($p.Shape -eq 'Rectangle' -and $p.Stack.HasAttribute('Corner')) {
+    $corner=[Math]::Min($p.W,$p.H)*[double]::Parse($p.Stack.GetAttribute('Corner'),$culture)/100
+    $corner=[Math]::Max(0,[Math]::Min([Math]::Min($p.W,$p.H)/2,$corner))
+  }
+  $total=0; $inside=0
+  for ($i=0;$i -lt 16;$i++) {
+    $u=(($i+0.5)/16-0.5)*$p.W
+    for ($j=0;$j -lt 16;$j++) {
+      $v=(($j+0.5)/16-0.5)*$p.H
+      if ($p.Shape -eq 'Ellipse' -and (($u/($p.W/2))*($u/($p.W/2))+($v/($p.H/2))*($v/($p.H/2))) -gt 1) {continue}
+      if ($p.Shape -eq 'Obround') {
+        $rr=[Math]::Min($p.W,$p.H)/2
+        $ex=[Math]::Max(0,[Math]::Abs($u)-($p.W/2-$rr))
+        $ey=[Math]::Max(0,[Math]::Abs($v)-($p.H/2-$rr))
+        if ($ex*$ex+$ey*$ey -gt $rr*$rr) {continue}
+      }
+      if ($corner -gt 0) {
+        $ex=[Math]::Max(0,[Math]::Abs($u)-($p.W/2-$corner))
+        $ey=[Math]::Max(0,[Math]::Abs($v)-($p.H/2-$corner))
+        if ($ex*$ex+$ey*$ey -gt $corner*$corner) {continue}
+      }
+      $total++
+      if (Test-Inside $vertices ($pad.X+$u*$c-$v*$sn) ($pad.Y+$u*$sn+$v*$c)) {$inside++}
+    }
+  }
+  if ($total -eq 0) {return -1.0}
+  return ($inside/[double]$total)
+}
 function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
@@ -361,6 +413,29 @@ function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
   # Require two distinct pad centers and a 2:1 lead over the next candidate.
   if ($groups.Count -gt 0 -and $groups[0].Count -ge 2 -and ($groups.Count -eq 1 -or $groups[0].Count -ge 2*$groups[1].Count)) {
     return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='At least two centers and 2:1 lead'}
+  }
+  # Supplemental coverage evidence never overrides the established strong-center rule.
+  $coverage=@(foreach ($pad in $evidence.Values) {
+    if ($pad.Lay -ne $lay) {continue}
+    $fraction=Get-PadCoverage $vertices $pad $xs $ys
+    if ($fraction -ge 0.15) {
+      [pscustomobject]@{Pad=$pad;Net=$pad.Net;Fraction=$fraction}
+    }
+  })
+  $padDetails+=@(foreach ($entry in $coverage) {"Estimated pad coverage: $($entry.Pad.RefDes) padId=$($entry.Pad.PadId) $($entry.Pad.Name): $([Math]::Round(100*$entry.Fraction,1))%"})
+  $coverageGroups=@($coverage | Where-Object {$_.Fraction -ge 0.40} | Group-Object Net)
+  $connected=@(foreach ($cg in $coverageGroups) {
+    if ($cg.Count -lt 2 -or -not $metrics.ContainsKey($cg.Name)) {continue}
+    if (@($cg.Group | Where-Object {$_.Fraction -ge 0.70}).Count -eq 0) {continue}
+    $keys=@($cg.Group | ForEach-Object {$_.Pad.Key})
+    $direct=@($routes | Where-Object {
+      $_.Kind -eq 'Trace' -and $_.Net -eq $cg.Name -and $_.PSObject.Properties['PadA'] -and $_.PadA -in $keys -and $_.PadB -in $keys -and $_.PadA -ne $_.PadB
+    })
+    if ($direct.Count -gt 0 -and $metrics[$cg.Name].TraceLength -gt 0) {$cg}
+  })
+  if ($connected.Count -eq 1) {
+    $winner=$connected[0]
+    return [pscustomobject]@{Id=$winner.Name;Name=$winner.Group[0].Pad.Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason='Unique direct same-net pad-to-pad trace with substantial estimated pad coverage; review required'}
   }
   # Only resolve weak pad evidence when a unique internal ratline supports an enclosed pad.
   $supported=@($groups | Where-Object {$metrics.ContainsKey($_.Name) -and $metrics[$_.Name].InternalRat -gt 0})
@@ -456,7 +531,7 @@ foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
 $evidence=@{};
 $routes=@()
-if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v1.0.0";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
+if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v1.1.0-dev";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
 $assigned=0;
 $unassigned=0;
 $reviewCount=0;
