@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.1
+- Export newly imported net-assigned copper pours with `Poured="Y"` and `RegionsDone="Y"`; leave unassigned pours unpoured.
+- Preserve existing destination pour states and verify new pour states after export.
+- Report planned and exported pour-state counts in the shared GUI/CLI log.
+- Selective pour-state XML behavior manually confirmed in DipTrace on a circular board (388 pours); full updated-engine regression pending.
+
+## v1.2.0
+- Weighted Geometric Evidence Net Assignment v2.0, compiled geometry acceleration, spatial indexing and coordinate alignment preflight.
+
 ## v1.1.2
 - Document and independently version the Geometric Evidence Net Assignment algorithm (1.0.0); rename its internal entry point and log the algorithm version. Decision rules unchanged.
 
