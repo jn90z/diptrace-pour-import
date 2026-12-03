@@ -226,6 +226,7 @@ $script:compiledGeometry=$false
 try {
   Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 public static class PourGeometryV2 {
   public static bool Inside(double[] xy, double x, double y) {
     bool inside=false;
@@ -241,6 +242,61 @@ public static class PourGeometryV2 {
       if((ay>y)!=(by>y) && x<(bx-ax)*(y-ay)/(by-ay)+ax) inside=!inside;
     }
     return inside;
+  }
+  public static double[] Samples(double x,double y,double w,double h,double angle,string shape,double corner) {
+    var samples=new List<double>(512);
+    double c=Math.Cos(angle), sn=Math.Sin(angle), rr=Math.Min(w,h)/2;
+    for(int i=0;i<16;i++) {
+      double u=((i+0.5)/16-0.5)*w;
+      for(int j=0;j<16;j++) {
+        double v=((j+0.5)/16-0.5)*h;
+        if(shape=="Ellipse" && (u/(w/2))*(u/(w/2))+(v/(h/2))*(v/(h/2))>1) continue;
+        double radius=shape=="Obround"?rr:corner;
+        if(radius>0) {
+          double ex=Math.Max(0,Math.Abs(u)-(w/2-radius)), ey=Math.Max(0,Math.Abs(v)-(h/2-radius));
+          if(ex*ex+ey*ey>radius*radius) continue;
+        }
+        samples.Add(x+u*c-v*sn); samples.Add(y+u*sn+v*c);
+      }
+    }
+    return samples.ToArray();
+  }
+  public static double Coverage(double[] xy,double[] samples) {
+    if(samples.Length==0) return -1;
+    int inside=0;
+    for(int i=0;i<samples.Length;i+=2) if(Inside(xy,samples[i],samples[i+1])) inside++;
+    return inside/(double)(samples.Length/2);
+  }
+  public static double Depth(double[] xy,double x,double y) {
+    double nearest=double.PositiveInfinity;
+    for(int i=0;i<xy.Length;i+=2) {
+      int j=(i+2)%xy.Length;
+      double dx=xy[j]-xy[i],dy=xy[j+1]-xy[i+1],den=dx*dx+dy*dy;
+      double t=den>0?Math.Max(0,Math.Min(1,((x-xy[i])*dx+(y-xy[i+1])*dy)/den)):0;
+      double ex=x-(xy[i]+t*dx),ey=y-(xy[i+1]+t*dy);
+      nearest=Math.Min(nearest,Math.Sqrt(ex*ex+ey*ey));
+    }
+    return nearest;
+  }
+  public static double Length(double[] xy,double ax,double ay,double bx,double by) {
+    double dx=bx-ax,dy=by-ay,length=Math.Sqrt(dx*dx+dy*dy);
+    if(length==0) return 0;
+    var cuts=new List<double>(); cuts.Add(0);cuts.Add(1);
+    for(int i=0;i<xy.Length;i+=2) {
+      int j=(i+2)%xy.Length;
+      double ex=xy[j]-xy[i],ey=xy[j+1]-xy[i+1],den=dx*ey-dy*ex;
+      if(Math.Abs(den)<1e-15) continue;
+      double ux=xy[i]-ax,uy=xy[i+1]-ay,t=(ux*ey-uy*ex)/den,s=(ux*dy-uy*dx)/den;
+      if(t>0 && t<1 && s>=0 && s<=1) cuts.Add(t);
+    }
+    cuts.Sort(); double result=0,prev=cuts[0];
+    for(int i=1;i<cuts.Count;i++) {
+      double next=cuts[i]; if(next==prev) continue;
+      double mid=(next+prev)/2;
+      if(Inside(xy,ax+mid*dx,ay+mid*dy)) result+=(next-prev)*length;
+      prev=next;
+    }
+    return result;
   }
 }
 '@ -ErrorAction Stop
@@ -266,8 +322,7 @@ function Test-InsidePowerShell($vertices,[double]$x,[double]$y) {
   return $inside
 }
 
-function Test-Inside($vertices,[double]$x,[double]$y) {
-  if ($script:compiledGeometry) {
+function Update-PolygonCache($vertices) {
     # Cache only the current polygon, never a board-wide collection.
     if (-not [object]::ReferenceEquals($script:lastVertices,$vertices)) {
       $script:lastVertices=$vertices
@@ -277,6 +332,10 @@ function Test-Inside($vertices,[double]$x,[double]$y) {
         $script:lastXY[2*$i+1]=$vertices[$i].Y
       }
     }
+}
+function Test-Inside($vertices,[double]$x,[double]$y) {
+  if ($script:compiledGeometry) {
+    Update-PolygonCache $vertices
     return [PourGeometryV2]::Inside($script:lastXY,$x,$y)
   }
   return (Test-InsidePowerShell $vertices $x $y)
@@ -290,6 +349,7 @@ $script:lastXY=$null
     Split a segment at polygon-edge intersections and sum intervals whose midpoint is inside. Return centerline length, not copper surface area.
 #>
 function Get-InsideLength($vertices,$a,$b) {
+  if ($script:compiledGeometry) {Update-PolygonCache $vertices; return [PourGeometryV2]::Length($script:lastXY,$a.X,$a.Y,$b.X,$b.Y)}
   $dx=$b.X-$a.X;
   $dy=$b.Y-$a.Y
   $length=[Math]::Sqrt($dx*$dx+$dy*$dy)
@@ -368,6 +428,7 @@ function Get-RouteMetrics($vertices,$routes,$xs,$ys) {
     Return the minimum Euclidean distance from a pad center to any polygon edge using a clamped segment projection.
 #>
 function Get-PadEdgeDepth($vertices,$pad) {
+  if ($script:compiledGeometry) {Update-PolygonCache $vertices; return [PourGeometryV2]::Depth($script:lastXY,$pad.X,$pad.Y)}
   $nearest=[double]::PositiveInfinity
   for ($i=0;$i -lt $vertices.Count;$i++) {
     $a=$vertices[$i];
@@ -403,6 +464,14 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   if ($p.Shape -eq 'Rectangle' -and $p.Stack.HasAttribute('Corner')) {
     $corner=[Math]::Min($p.W,$p.H)*[double]::Parse($p.Stack.GetAttribute('Corner'),$culture)/100
     $corner=[Math]::Max(0,[Math]::Min([Math]::Min($p.W,$p.H)/2,$corner))
+  }
+  if ($script:compiledGeometry) {
+    Update-PolygonCache $vertices
+    if (-not $pad.PSObject.Properties['CompiledSamples']) {
+      $samples=[PourGeometryV2]::Samples($pad.X,$pad.Y,$p.W,$p.H,$p.Angle,$p.Shape,$corner)
+      $pad | Add-Member -NotePropertyName CompiledSamples -NotePropertyValue $samples
+    }
+    return [PourGeometryV2]::Coverage($script:lastXY,$pad.CompiledSamples)
   }
   $total=0; $inside=0
   for ($i=0;$i -lt 16;$i++) {

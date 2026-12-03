@@ -88,3 +88,7 @@ Both decision engines consume one per-pour evidence snapshot. The point-in-polyg
 ### Weighted regression correction
 
 After scoring all candidates, a validated boundary-depth constraint may select the deeper eligible net when exactly two nets each have one enclosed pad, no candidate has qualifying ratline or direct trace connectivity, depth ratio is at least 1.8 and depth advantage is at least 5% of minimum polygon span. Always flag this decision for review. Raw scores remain unchanged. Incidental route-only competitors no longer trigger review by their mere presence; score, margin, pad evidence and legacy disagreement checks remain. CL555A and CL725B regression retests required.
+
+### Phase 2 geometry acceleration
+
+Compiled coverage, boundary depth and segment clipping use the same sampling grid, formulas and tolerances as the PowerShell fallback. Sample coordinates are lazily cached once per eligible pad (at most 512 doubles per pad), and the polygon cache remains single-entry. No scoring or review logic changes. Spatial indexing and diagnostic allocation improvements are deferred pending numerical regression tests.
