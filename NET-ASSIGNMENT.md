@@ -68,3 +68,33 @@ Reported production-style tests: 60, 81 and 240 imported pours assigned on three
 ## Attribution and rights
 
 The earlier DXF-to-pour conversion technique is credited to the [DipTrace forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968). The net inference implementation is documented separately here. The MIT license remains unchanged; preserve its required notices when redistributing substantial portions. No legal clearance or patentability opinion is implied.
+
+## Development: v1.1.0-dev coverage fallback
+
+After the strong-center rule, estimate pad coverage with a deterministic 16×16 local sample grid for rectangular (including approximate rounded corners), ellipse and obround pads, rotated with the footprint and pad angle. Unsupported custom or offset stacks retain center evidence. A unique net with two pads at least 40% covered, at least one 70% covered, and a direct existing pad-to-pad trace plus contained trace length may be selected with mandatory review. This is approximate, not exact intersection or a full routed connectivity graph. Other pour outlines are never evidence. Thresholds are provisional pending regression testing.
+
+### Ratline-aware coverage fallback
+
+The coverage fallback accepts a same-net ratline or direct trace connecting two qualifying pad identities, with positive centerline containment for that connection. A unique qualifying ratline net takes precedence over trace-only candidates. Multiple qualifying ratline nets remain unresolved; absent ratlines, multiple qualifying trace nets remain unresolved. Strong-center assignments remain unchanged. Crossing routes and neighboring pours alone cannot satisfy this fallback. Coverage thresholds remain 40% for both pads and 70% for at least one. All fallback assignments require review.
+
+## v2.0 weighted engine
+
+The v1.2.0 application exports weighted decisions and logs the legacy decision for comparison. All candidate nets are evaluated before selection. Weights: ratline endpoint connectivity 35, qualifying pad coverage 25, center count 20, direct trace connectivity 10, routed containment 7, boundary depth 3. Coverage sums (pads >=40%) and center counts are normalized by the maximum candidate sum/count with a floor of one; trace length and strip area use their respective maxima and equal shares; mean depth uses maximum candidate depth. Connectivity is binary, using the existing 40/70% endpoint rule or internal ratlines with two enclosed centers. A candidate must have two centers, qualifying connectivity, or one center with routed copper. Minimum score 20 and lead 5 points over all candidates; review if score below 45, lead below 15, competing candidates or legacy disagreement. Scores are not probabilities. These thresholds are retained for v2.0. No neighboring pour evidence. Both engines run during testing, so runtime may increase. Unsupported pad surfaces remain center-only. Final-build circular and offset-board regression tests remain outstanding.
+
+## Performance development branch
+
+Both decision engines consume one per-pour evidence snapshot. The point-in-polygon inner loop uses embedded C# when available, with the original PowerShell fallback and unchanged boundary tolerance. Only the most recent polygon coordinate array is cached. Resource telemetry reports process peak working set, current private memory, handles and GC counts at successful export. Weights, sampling resolution and thresholds are unchanged. Subsequent phases add pad sample precomputation and spatial indexing.
+
+### Weighted regression correction
+
+After scoring all candidates, a validated boundary-depth constraint may select the deeper eligible net when exactly two nets each have one enclosed pad, no candidate has qualifying ratline or direct trace connectivity, depth ratio is at least 1.8 and depth advantage is at least 5% of minimum polygon span. Always flag this decision for review. Raw scores remain unchanged. Incidental route-only competitors no longer trigger review by their mere presence; score, margin, pad evidence and legacy disagreement checks remain. CL555A and CL725B regression retests required.
+
+### Phase 2 geometry acceleration
+
+Compiled coverage, boundary depth and segment clipping use the same sampling grid, formulas and tolerances as the PowerShell fallback. Sample coordinates are lazily cached once per eligible pad (at most 512 doubles per pad), and the polygon cache remains single-entry. No scoring or review logic changes. Spatial indexing and diagnostic allocation improvements are deferred pending numerical regression tests.
+
+### Phase 3 spatial bounds index
+
+Build a sorted X-minimum bounding-box index once per board for pad circumscribed bounds and route centerline bounds. Query inclusive polygon bounds before exact tests, preserving original record order. Reuse the pad index in alignment preflight. When compiled geometry is unavailable, use the original full collections. No changes to scoring, sampling, priorities or review rules. This is a conservative broad-phase filter, not a full R-tree; worst-case scanning remains linear. Windows regression on two linear boards passed; circular and offset-board final-build testing remains outstanding.
+
+Release validation: 300/300 imported pours assigned across two linear boards, zero legacy/weighted disagreements. This is not a substitute for electrical DRC.

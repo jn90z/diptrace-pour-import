@@ -200,26 +200,61 @@ function Update-PriorityControls {
 $seq.Add_CheckedChanged({Update-PriorityControls})
 $direction.Add_SelectedIndexChanged({Update-PriorityControls})
 Update-PriorityControls
+# --- Coordinate alignment ---
+$alignLabel=New-Object Windows.Forms.Label
+$alignLabel.Text='Coordinate alignment'
+$alignLabel.Location=New-Object Drawing.Point(18,582)
+$alignLabel.AutoSize=$true
+$form.Controls.Add($alignLabel)
+$alignment=New-Object Windows.Forms.ComboBox
+$alignment.DropDownStyle='DropDownList'
+[void]$alignment.Items.AddRange(@('Preserve coordinates','Align XML origins','Manual offset'))
+$alignment.SelectedIndex=0
+$alignment.Location=New-Object Drawing.Point(155,579)
+$alignment.Size=New-Object Drawing.Size(190,25)
+$form.Controls.Add($alignment)
+$offsetFields=@{}
+foreach ($axis in @('X','Y')) {
+  $x=if ($axis -eq 'X') {355} else {495}
+  $l=New-Object Windows.Forms.Label
+  $l.Text=$axis
+  $l.Location=New-Object Drawing.Point($x,582)
+  $l.AutoSize=$true
+  $form.Controls.Add($l)
+  $tb=New-Object Windows.Forms.TextBox
+  $tb.Text='0'
+  $tb.Location=New-Object Drawing.Point(($x+20),579)
+  $tb.Size=New-Object Drawing.Size(105,25)
+  $tb.Enabled=$false
+  $form.Controls.Add($tb)
+  $offsetFields[$axis]=$tb
+}
+$alignment.Add_SelectedIndexChanged({foreach ($tb in $offsetFields.Values) {$tb.Enabled=($alignment.SelectedIndex -eq 2)}})
+$offsetLabel=New-Object Windows.Forms.Label
+$offsetLabel.Text='Offsets in destination XML units'
+$offsetLabel.Location=New-Object Drawing.Point(355,603)
+$offsetLabel.AutoSize=$true
+$form.Controls.Add($offsetLabel)
 # --- Execution and diagnostic controls ---
 $run=New-Object Windows.Forms.Button;
 $run.Text='Merge copper pours';
-$run.Location=New-Object Drawing.Point(18,612);
+$run.Location=New-Object Drawing.Point(18,630);
 $run.Size=New-Object Drawing.Size(180,36);
 $run.BackColor=[Drawing.Color]::FromArgb(35,106,177);
 $run.ForeColor=[Drawing.Color]::White;
 $form.Controls.Add($run)
 $preview=New-Object Windows.Forms.CheckBox;
 $preview.Text='Analyze only (no PCB output)';
-$preview.Location=New-Object Drawing.Point(215,614);
+$preview.Location=New-Object Drawing.Point(215,632);
 $preview.AutoSize=$true;
 $form.Controls.Add($preview)
 $verboseBox=New-Object Windows.Forms.CheckBox;
 $verboseBox.Text='Verbose logging';
-$verboseBox.Location=New-Object Drawing.Point(480,614);
+$verboseBox.Location=New-Object Drawing.Point(480,632);
 $verboseBox.AutoSize=$true;
 $form.Controls.Add($verboseBox)
 $progress=New-Object Windows.Forms.ProgressBar;
-$progress.Location=New-Object Drawing.Point(18,654);
+$progress.Location=New-Object Drawing.Point(18,672);
 $progress.Size=New-Object Drawing.Size(737,18);
 $form.Controls.Add($progress)
 $log=New-Object Windows.Forms.RichTextBox;
@@ -232,8 +267,8 @@ $log.BackColor=[Drawing.Color]::Black;
 $log.ForeColor=[Drawing.Color]::Gainsboro;
 $logFont=New-Object Drawing.Font('Consolas',9);
 $log.Font=$logFont;
-$log.Location=New-Object Drawing.Point(18,680);
-$log.Size=New-Object Drawing.Size(737,185);
+$log.Location=New-Object Drawing.Point(18,698);
+$log.Size=New-Object Drawing.Size(737,167);
 $log.Anchor='Top,Left,Right,Bottom';
 $form.Controls.Add($log)
 <#
@@ -289,6 +324,13 @@ $run.Add_Click({
     if ($seq.Checked -and $direction.SelectedIndex -ge 2) {
       $centerMode=@('Outline','Origin')[$center.SelectedIndex]
       $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',([string]($angle.SelectedIndex*90)),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
+    }
+    $argsList+=@('-CoordinateAlignment',@('Preserve','Origins','Manual')[$alignment.SelectedIndex])
+    if ($alignment.SelectedIndex -eq 2) {
+      foreach ($axis in @('X','Y')) {
+        $v=[double]::Parse($offsetFields[$axis].Text,[Globalization.CultureInfo]::InvariantCulture)
+        $argsList+=@("-Offset$axis",$v.ToString([Globalization.CultureInfo]::InvariantCulture))
+      }
     }
     if ($auto.Checked) {$argsList+='-AutoAssignNet'}
     if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}

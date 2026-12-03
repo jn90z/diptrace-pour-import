@@ -47,6 +47,9 @@ param(
   [ValidateSet('Clockwise','Counterclockwise')][string]$RadialRotation='Clockwise',
   [ValidateSet(0,90,180,270)][int]$StartAngle=0,
   [ValidateRange(1,100)][int]$RadialBands=5,
+  [ValidateSet('Preserve','Origins','Manual')][string]$CoordinateAlignment='Preserve',
+  [double]$OffsetX=0,
+  [double]$OffsetY=0,
   [switch]$AllowUnitConversion,
   [switch]$AnalyzeOnly,
   [ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
@@ -168,6 +171,8 @@ function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Do
     Index eligible top-side pad centers by component ID and pad ID. Apply the component rotation in radians to local footprint offsets, then translate by component position. Use destination net IDs only.
 #>
 function Get-PadEvidence($doc) {
+  $styles=@{}
+  foreach ($st in $doc.SelectNodes('/Source/Library//PadStyle')) {$styles[$st.GetAttribute('Name')]=$st}
   $patterns=@{}
   foreach ($p in $doc.SelectNodes('/Source/Library//Pattern[@PatternStyle]')) {$patterns[$p.GetAttribute('PatternStyle')]=$p}
   $nets=@{}
@@ -197,7 +202,17 @@ function Get-PadEvidence($doc) {
       $key=$c.GetAttribute('Id')+':'+$padId
       $ref=$c.SelectSingleNode('./RefDes');
       $refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
-      $result[$key]=[pscustomobject]@{RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
+      $surface=$null
+      $styleKey=$f.GetAttribute('Style')
+      if ($styles.ContainsKey($styleKey)) {
+        $stack=$styles[$styleKey].SelectSingleNode('./MainStack')
+        if ($stack -and $stack.HasAttribute('Width') -and $stack.HasAttribute('Height')) {
+          $pa=$a
+          if ($f.HasAttribute('Angle')) {$pa+=[double]::Parse($f.GetAttribute('Angle'),$culture)}
+          $surface=[pscustomobject]@{Shape=$stack.GetAttribute('Shape');W=[double]::Parse($stack.GetAttribute('Width'),$culture);H=[double]::Parse($stack.GetAttribute('Height'),$culture);Angle=$pa;Stack=$stack}
+        }
+      }
+      $result[$key]=[pscustomobject]@{Surface=$surface;RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
     }
   }
   return $result
@@ -206,7 +221,107 @@ function Get-PadEvidence($doc) {
 .SYNOPSIS
     Use ray crossing to test strict polygon containment. Exclude boundary points using a squared distance tolerance of 1e-14 in coordinate units.
 #>
-function Test-Inside($vertices,[double]$x,[double]$y) {
+# Compile the hot point-in-polygon loop once per child process; retain a fallback.
+$script:compiledGeometry=$false
+try {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+public static class PourGeometryV2 {
+  public static bool Inside(double[] xy, double x, double y) {
+    bool inside=false;
+    int n=xy.Length/2;
+    for(int i=0;i<n;i++) {
+      int j=(i+1)%n;
+      double ax=xy[2*i], ay=xy[2*i+1], bx=xy[2*j], by=xy[2*j+1];
+      double dx=bx-ax, dy=by-ay, len2=dx*dx+dy*dy;
+      if(len2>0) {
+        double t=Math.Max(0,Math.Min(1,((x-ax)*dx+(y-ay)*dy)/len2));
+        if(Math.Pow(x-ax-t*dx,2)+Math.Pow(y-ay-t*dy,2)<1e-14) return false;
+      }
+      if((ay>y)!=(by>y) && x<(bx-ax)*(y-ay)/(by-ay)+ax) inside=!inside;
+    }
+    return inside;
+  }
+  // Sorted bounding-box index; preserve original record order on query.
+  public sealed class BoundsIndex {
+    private readonly double[] bounds;
+    private readonly int[] order;
+    public BoundsIndex(double[] values) {
+      bounds=values; order=new int[values.Length/4];
+      for(int i=0;i<order.Length;i++) order[i]=i;
+      Array.Sort(order, delegate(int a,int b) {return bounds[a*4].CompareTo(bounds[b*4]);});
+    }
+    public int[] Query(double xmin,double xmax,double ymin,double ymax) {
+      var hits=new List<int>();
+      foreach(int i in order) {
+        int k=i*4;
+        if(bounds[k]>xmax) break;
+        if(bounds[k+1]>=xmin && bounds[k+2]<=ymax && bounds[k+3]>=ymin) hits.Add(i);
+      }
+      hits.Sort(); return hits.ToArray();
+    }
+  }
+  public static double[] Samples(double x,double y,double w,double h,double angle,string shape,double corner) {
+    var samples=new List<double>(512);
+    double c=Math.Cos(angle), sn=Math.Sin(angle), rr=Math.Min(w,h)/2;
+    for(int i=0;i<16;i++) {
+      double u=((i+0.5)/16-0.5)*w;
+      for(int j=0;j<16;j++) {
+        double v=((j+0.5)/16-0.5)*h;
+        if(shape=="Ellipse" && (u/(w/2))*(u/(w/2))+(v/(h/2))*(v/(h/2))>1) continue;
+        double radius=shape=="Obround"?rr:corner;
+        if(radius>0) {
+          double ex=Math.Max(0,Math.Abs(u)-(w/2-radius)), ey=Math.Max(0,Math.Abs(v)-(h/2-radius));
+          if(ex*ex+ey*ey>radius*radius) continue;
+        }
+        samples.Add(x+u*c-v*sn); samples.Add(y+u*sn+v*c);
+      }
+    }
+    return samples.ToArray();
+  }
+  public static double Coverage(double[] xy,double[] samples) {
+    if(samples.Length==0) return -1;
+    int inside=0;
+    for(int i=0;i<samples.Length;i+=2) if(Inside(xy,samples[i],samples[i+1])) inside++;
+    return inside/(double)(samples.Length/2);
+  }
+  public static double Depth(double[] xy,double x,double y) {
+    double nearest=double.PositiveInfinity;
+    for(int i=0;i<xy.Length;i+=2) {
+      int j=(i+2)%xy.Length;
+      double dx=xy[j]-xy[i],dy=xy[j+1]-xy[i+1],den=dx*dx+dy*dy;
+      double t=den>0?Math.Max(0,Math.Min(1,((x-xy[i])*dx+(y-xy[i+1])*dy)/den)):0;
+      double ex=x-(xy[i]+t*dx),ey=y-(xy[i+1]+t*dy);
+      nearest=Math.Min(nearest,Math.Sqrt(ex*ex+ey*ey));
+    }
+    return nearest;
+  }
+  public static double Length(double[] xy,double ax,double ay,double bx,double by) {
+    double dx=bx-ax,dy=by-ay,length=Math.Sqrt(dx*dx+dy*dy);
+    if(length==0) return 0;
+    var cuts=new List<double>(); cuts.Add(0);cuts.Add(1);
+    for(int i=0;i<xy.Length;i+=2) {
+      int j=(i+2)%xy.Length;
+      double ex=xy[j]-xy[i],ey=xy[j+1]-xy[i+1],den=dx*ey-dy*ex;
+      if(Math.Abs(den)<1e-15) continue;
+      double ux=xy[i]-ax,uy=xy[i+1]-ay,t=(ux*ey-uy*ex)/den,s=(ux*dy-uy*dx)/den;
+      if(t>0 && t<1 && s>=0 && s<=1) cuts.Add(t);
+    }
+    cuts.Sort(); double result=0,prev=cuts[0];
+    for(int i=1;i<cuts.Count;i++) {
+      double next=cuts[i]; if(next==prev) continue;
+      double mid=(next+prev)/2;
+      if(Inside(xy,ax+mid*dx,ay+mid*dy)) result+=(next-prev)*length;
+      prev=next;
+    }
+    return result;
+  }
+}
+'@ -ErrorAction Stop
+  $script:compiledGeometry=$true
+} catch { Write-Warning "Compiled geometry unavailable; using PowerShell fallback: $($_.Exception.Message)" }
+function Test-InsidePowerShell($vertices,[double]$x,[double]$y) {
   $inside=$false
   for ($i=0;$i -lt $vertices.Count;$i++) {
     $j=($i+1)%$vertices.Count
@@ -226,12 +341,34 @@ function Test-Inside($vertices,[double]$x,[double]$y) {
   return $inside
 }
 
+function Update-PolygonCache($vertices) {
+    # Cache only the current polygon, never a board-wide collection.
+    if (-not [object]::ReferenceEquals($script:lastVertices,$vertices)) {
+      $script:lastVertices=$vertices
+      $script:lastXY=New-Object 'double[]' ($vertices.Count*2)
+      for ($i=0;$i -lt $vertices.Count;$i++) {
+        $script:lastXY[2*$i]=$vertices[$i].X
+        $script:lastXY[2*$i+1]=$vertices[$i].Y
+      }
+    }
+}
+function Test-Inside($vertices,[double]$x,[double]$y) {
+  if ($script:compiledGeometry) {
+    Update-PolygonCache $vertices
+    return [PourGeometryV2]::Inside($script:lastXY,$x,$y)
+  }
+  return (Test-InsidePowerShell $vertices $x $y)
+}
+$script:lastVertices=$null
+$script:lastXY=$null
+
 # Measure exact centerline containment by splitting at polygon edge intersections.
 <#
 .SYNOPSIS
     Split a segment at polygon-edge intersections and sum intervals whose midpoint is inside. Return centerline length, not copper surface area.
 #>
 function Get-InsideLength($vertices,$a,$b) {
+  if ($script:compiledGeometry) {Update-PolygonCache $vertices; return [PourGeometryV2]::Length($script:lastXY,$a.X,$a.Y,$b.X,$b.Y)}
   $dx=$b.X-$a.X;
   $dy=$b.Y-$a.Y
   $length=[Math]::Sqrt($dx*$dx+$dy*$dy)
@@ -270,7 +407,7 @@ function Get-RouteEvidence($doc,$pads) {
         $p=$points[$i-1];
         $q=$points[$i]
         if ($p.GetAttribute('Lay') -ne '0' -or $q.GetAttribute('Lay') -ne '0') {continue}
-        [pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($p.GetAttribute('Width'),$culture)}
+        [pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');PadA=$(if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''});PadB=$(if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''});A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($p.GetAttribute('Width'),$culture)}
       }
     }
   })
@@ -281,7 +418,7 @@ function Get-RouteEvidence($doc,$pads) {
     $a=$pads[$k1];
     $b=$pads[$k2]
     if ($a.Net -ne $b.Net) {continue}
-    $routes+=[pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');A=$a;B=$b;Width=0.0}
+    $routes+=[pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');PadA=$k1;PadB=$k2;A=$a;B=$b;Width=0.0}
   }
   return $routes
 }
@@ -310,6 +447,7 @@ function Get-RouteMetrics($vertices,$routes,$xs,$ys) {
     Return the minimum Euclidean distance from a pad center to any polygon edge using a clamped segment projection.
 #>
 function Get-PadEdgeDepth($vertices,$pad) {
+  if ($script:compiledGeometry) {Update-PolygonCache $vertices; return [PourGeometryV2]::Depth($script:lastXY,$pad.X,$pad.Y)}
   $nearest=[double]::PositiveInfinity
   for ($i=0;$i -lt $vertices.Count;$i++) {
     $a=$vertices[$i];
@@ -327,15 +465,95 @@ function Get-PadEdgeDepth($vertices,$pad) {
 }
 <#
 .SYNOPSIS
-    Geometric Evidence Net Assignment (algorithm version 1.0.0).
+    Geometric Evidence Net Assignment (algorithm version 2.0).
     Evaluate enclosed pads and route evidence in conservative precedence order. Return a decision object containing net ID, name, evidence, location and review rationale. Never infer thermal intent from geometry alone.
 #>
-function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
+# Estimate coverage using deterministic cell-center sampling in pad-local coordinates.
+# Unsupported or offset stacks retain center-only evidence.
+function Get-PadCoverage($vertices,$pad,$xs,$ys) {
+  $p=$pad.Surface
+  if (-not $p -or $p.W -le 0 -or $p.H -le 0 -or $p.Shape -notin @('Rectangle','Ellipse','Obround')) {return -1.0}
+  foreach ($axis in @('XOff','YOff')) {
+    if ($p.Stack.HasAttribute($axis) -and [double]::Parse($p.Stack.GetAttribute($axis),$culture) -ne 0) {return -1.0}
+  }
+  $radius=[Math]::Sqrt($p.W*$p.W+$p.H*$p.H)/2
+  if ($pad.X+$radius -lt $xs.Minimum -or $pad.X-$radius -gt $xs.Maximum -or $pad.Y+$radius -lt $ys.Minimum -or $pad.Y-$radius -gt $ys.Maximum) {return 0.0}
+  $c=[Math]::Cos($p.Angle); $sn=[Math]::Sin($p.Angle)
+  $corner=0.0
+  if ($p.Shape -eq 'Rectangle' -and $p.Stack.HasAttribute('Corner')) {
+    $corner=[Math]::Min($p.W,$p.H)*[double]::Parse($p.Stack.GetAttribute('Corner'),$culture)/100
+    $corner=[Math]::Max(0,[Math]::Min([Math]::Min($p.W,$p.H)/2,$corner))
+  }
+  if ($script:compiledGeometry) {
+    Update-PolygonCache $vertices
+    if (-not $pad.PSObject.Properties['CompiledSamples']) {
+      $samples=[PourGeometryV2]::Samples($pad.X,$pad.Y,$p.W,$p.H,$p.Angle,$p.Shape,$corner)
+      $pad | Add-Member -NotePropertyName CompiledSamples -NotePropertyValue $samples
+    }
+    return [PourGeometryV2]::Coverage($script:lastXY,$pad.CompiledSamples)
+  }
+  $total=0; $inside=0
+  for ($i=0;$i -lt 16;$i++) {
+    $u=(($i+0.5)/16-0.5)*$p.W
+    for ($j=0;$j -lt 16;$j++) {
+      $v=(($j+0.5)/16-0.5)*$p.H
+      if ($p.Shape -eq 'Ellipse' -and (($u/($p.W/2))*($u/($p.W/2))+($v/($p.H/2))*($v/($p.H/2))) -gt 1) {continue}
+      if ($p.Shape -eq 'Obround') {
+        $rr=[Math]::Min($p.W,$p.H)/2
+        $ex=[Math]::Max(0,[Math]::Abs($u)-($p.W/2-$rr))
+        $ey=[Math]::Max(0,[Math]::Abs($v)-($p.H/2-$rr))
+        if ($ex*$ex+$ey*$ey -gt $rr*$rr) {continue}
+      }
+      if ($corner -gt 0) {
+        $ex=[Math]::Max(0,[Math]::Abs($u)-($p.W/2-$corner))
+        $ey=[Math]::Max(0,[Math]::Abs($v)-($p.H/2-$corner))
+        if ($ex*$ex+$ey*$ey -gt $corner*$corner) {continue}
+      }
+      $total++
+      if (Test-Inside $vertices ($pad.X+$u*$c-$v*$sn) ($pad.Y+$u*$sn+$v*$c)) {$inside++}
+    }
+  }
+  if ($total -eq 0) {return -1.0}
+  return ($inside/[double]$total)
+}
+# Build conservative bounds once. Unsupported pads retain their center evidence.
+function New-EvidenceIndex($records,[switch]$Routes) {
+  $records=@($records)
+  $index=$null
+  if ($script:compiledGeometry) {
+    $bounds=New-Object 'double[]' ($records.Count*4)
+    for ($i=0;$i -lt $records.Count;$i++) {
+      $v=$records[$i]; $k=$i*4
+      if ($Routes) {
+        $bounds[$k]=[Math]::Min($v.A.X,$v.B.X)
+        $bounds[$k+1]=[Math]::Max($v.A.X,$v.B.X)
+        $bounds[$k+2]=[Math]::Min($v.A.Y,$v.B.Y)
+        $bounds[$k+3]=[Math]::Max($v.A.Y,$v.B.Y)
+      } else {
+        $radius=0.0
+        if ($v.Surface -and $v.Surface.W -gt 0 -and $v.Surface.H -gt 0) {
+          $radius=[Math]::Sqrt($v.Surface.W*$v.Surface.W+$v.Surface.H*$v.Surface.H)/2
+        }
+        $bounds[$k]=$v.X-$radius; $bounds[$k+1]=$v.X+$radius
+        $bounds[$k+2]=$v.Y-$radius; $bounds[$k+3]=$v.Y+$radius
+      }
+    }
+    $index=New-Object 'PourGeometryV2+BoundsIndex' -ArgumentList (,$bounds)
+  }
+  return [pscustomobject]@{Records=$records;Index=$index}
+}
+function Get-NearbyEvidence($index,$xs,$ys) {
+  if ($null -eq $index.Index) {return $index.Records}
+  foreach ($i in $index.Index.Query($xs.Minimum,$xs.Maximum,$ys.Minimum,$ys.Maximum)) {$index.Records[$i]}
+}
+function Get-SharedPourEvidence($pour,$evidence,$routes) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
   $ys=$vertices | Measure-Object Y -Minimum -Maximum
   $lay=$pour.GetAttribute('Lay')
-  $hits=@(foreach ($pad in $evidence.Values) {
+  $nearPads=@(Get-NearbyEvidence $script:padIndex $xs $ys)
+  $routes=@(Get-NearbyEvidence $script:routeIndex $xs $ys)
+  $hits=@(foreach ($pad in $nearPads) {
     if ($pad.Lay -eq $lay -and $pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$pad}
   })
   $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
@@ -355,9 +573,70 @@ function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
     "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
   })
+  $coverage=@(foreach ($pad in $nearPads) {
+    if ($pad.Lay -ne $lay) {continue}
+    $fraction=Get-PadCoverage $vertices $pad $xs $ys
+    if ($fraction -ge 0.15) {
+      [pscustomobject]@{Pad=$pad;Net=$pad.Net;Fraction=$fraction}
+    }
+  })
+  $padDetails+=@(foreach ($entry in $coverage) {"Estimated pad coverage: $($entry.Pad.RefDes) padId=$($entry.Pad.PadId) $($entry.Pad.Name): $([Math]::Round(100*$entry.Fraction,1))%"})
+  $coverageGroups=@($coverage | Where-Object {$_.Fraction -ge 0.40} | Group-Object Net)
+  $connected=@(foreach ($cg in $coverageGroups) {
+    if ($cg.Count -lt 2 -or -not $metrics.ContainsKey($cg.Name)) {continue}
+    if (@($cg.Group | Where-Object {$_.Fraction -ge 0.70}).Count -eq 0) {continue}
+    $keys=@($cg.Group | ForEach-Object {$_.Pad.Key})
+    $direct=@($routes | Where-Object {
+      $_.Net -eq $cg.Name -and $_.PSObject.Properties['PadA'] -and $_.PadA -in $keys -and $_.PadB -in $keys -and $_.PadA -ne $_.PadB
+    })
+    $rat=@($direct | Where-Object {$_.Kind -eq 'Ratline' -and (Get-InsideLength $vertices $_.A $_.B) -gt 0})
+    $trace=@($direct | Where-Object {$_.Kind -eq 'Trace' -and (Get-InsideLength $vertices $_.A $_.B) -gt 0})
+    if ($rat.Count -gt 0 -or $trace.Count -gt 0) {
+      [pscustomobject]@{Group=$cg;Rat=$rat;Trace=$trace}
+    }
+  })
+  return [pscustomobject]@{vertices=$vertices;xs=$xs;ys=$ys;lay=$lay;hits=$hits;groups=$groups;details=$details;location=$location;padDetails=$padDetails;depths=$depths;metrics=$metrics;routeDetails=$routeDetails;coverage=$coverage;coverageGroups=$coverageGroups;connected=$connected}
+}
+
+function Invoke-GeometricEvidenceNetAssignment($shared) {
+  $vertices=$shared.vertices
+  $xs=$shared.xs
+  $ys=$shared.ys
+  $lay=$shared.lay
+  $hits=$shared.hits
+  $groups=$shared.groups
+  $details=$shared.details
+  $location=$shared.location
+  $padDetails=$shared.padDetails
+  $depths=$shared.depths
+  $metrics=$shared.metrics
+  $routeDetails=$shared.routeDetails
+  $coverage=$shared.coverage
+  $coverageGroups=$shared.coverageGroups
+  $connected=$shared.connected
   # Require two distinct pad centers and a 2:1 lead over the next candidate.
   if ($groups.Count -gt 0 -and $groups[0].Count -ge 2 -and ($groups.Count -eq 1 -or $groups[0].Count -ge 2*$groups[1].Count)) {
     return [pscustomobject]@{Id=$groups[0].Name;Name=$groups[0].Group[0].Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='At least two centers and 2:1 lead'}
+  }
+  $ratCandidates=@($connected | Where-Object {$_.Rat.Count -gt 0})
+  $traceCandidates=@($connected | Where-Object {$_.Trace.Count -gt 0})
+  $winner=$null
+  $reason=''
+  if ($ratCandidates.Count -eq 1) {
+    $winner=$ratCandidates[0].Group
+    $reason='Unique same-net ratline connects substantially covered pads; review required'
+  } elseif ($ratCandidates.Count -eq 0 -and $traceCandidates.Count -eq 1) {
+    $winner=$traceCandidates[0].Group
+    $reason='Unique direct same-net pad-to-pad trace with substantial estimated pad coverage; review required'
+  }
+  foreach ($candidate in $connected) {
+    $padDetails+= "Coverage connectivity: NetId=$($candidate.Group.Name); ratlines=$(@($candidate.Rat | ForEach-Object {$_.Id}) -join ','); traces=$(@($candidate.Trace | ForEach-Object {$_.Id} | Sort-Object -Unique) -join ',')"
+  }
+  if ($winner) {
+    return [pscustomobject]@{Id=$winner.Name;Name=$winner.Group[0].Pad.Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason=$reason}
+  }
+  if ($ratCandidates.Count -gt 1 -or $traceCandidates.Count -gt 1) {
+    return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason='Multiple qualifying coverage connectivity candidates; review required'}
   }
   # Only resolve weak pad evidence when a unique internal ratline supports an enclosed pad.
   $supported=@($groups | Where-Object {$metrics.ContainsKey($_.Name) -and $metrics[$_.Name].InternalRat -gt 0})
@@ -403,6 +682,93 @@ function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
   }
   return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='No unique candidate meeting two-center and 2:1 thresholds'}
 }
+function Invoke-WeightedNetAssignment($shared) {
+  $vertices=$shared.vertices
+  $xs=$shared.xs
+  $ys=$shared.ys
+  $lay=$shared.lay
+  $hits=$shared.hits
+  $groups=$shared.groups
+  $details=$shared.details
+  $location=$shared.location
+  $padDetails=$shared.padDetails
+  $depths=$shared.depths
+  $metrics=$shared.metrics
+  $routeDetails=$shared.routeDetails
+  $coverage=$shared.coverage
+  $coverageGroups=$shared.coverageGroups
+  $connected=$shared.connected
+  # All candidates are evaluated before selecting a winner.
+  $ids=@(@($groups | ForEach-Object {$_.Name})+@($coverage | ForEach-Object {$_.Net})+@($metrics.Keys) | Sort-Object -Unique)
+  $maxCenters=1.0
+  foreach ($g in $groups) {$maxCenters=[Math]::Max($maxCenters,$g.Count)}
+  $maxCoverage=1.0
+  foreach ($id in $ids) {
+    $sum=0.0
+    foreach ($entry in $coverage) {if ($entry.Net -eq $id -and $entry.Fraction -ge 0.40) {$sum+=$entry.Fraction}}
+    $maxCoverage=[Math]::Max($maxCoverage,$sum)
+  }
+  $maxLength=0.0; $maxArea=0.0; $maxDepth=0.0
+  foreach ($m in $metrics.Values) {$maxLength=[Math]::Max($maxLength,$m.TraceLength);$maxArea=[Math]::Max($maxArea,$m.Area)}
+  foreach ($d in $depths) {$maxDepth=[Math]::Max($maxDepth,$d.Depth)}
+  $ranked=@(foreach ($id in $ids) {
+    $g=@($groups | Where-Object {$_.Name -eq $id})
+    $cp=@($coverage | Where-Object {$_.Net -eq $id -and $_.Fraction -ge 0.40})
+    $cn=@($connected | Where-Object {$_.Group.Name -eq $id})
+    $d=@($depths | Where-Object {$_.Group.Name -eq $id})
+    $m=$metrics[$id]
+    $count=0; $sum=0.0; $rat=0.0; $trace=0.0; $copper=0.0; $depth=0.0
+    if ($g.Count) {$count=$g[0].Count}
+    foreach ($p in $cp) {$sum+=$p.Fraction}
+    if ($cn.Count) {
+      if ($cn[0].Rat.Count) {$rat=1.0}
+      if ($cn[0].Trace.Count) {$trace=1.0}
+    }
+    if ($m) {
+      if ($m.InternalRat -gt 0 -and $count -ge 2) {$rat=1.0}
+      if ($maxLength -gt 0 -and $maxArea -gt 0) {$copper=0.5*($m.TraceLength/$maxLength+$m.Area/$maxArea)}
+    }
+    if ($d.Count -and $maxDepth -gt 0) {$depth=$d[0].Depth/$maxDepth}
+    $center=$count/$maxCenters
+    $surface=$sum/$maxCoverage
+    # Correlated pad features share a fixed 45-point budget.
+    $score=35*$rat+25*$surface+20*$center+10*$trace+7*$copper+3*$depth
+    $eligible=($count -ge 2 -or $rat -gt 0 -or $trace -gt 0 -or ($count -eq 1 -and $m -and $m.TraceLength -gt 0))
+    $name=if ($g.Count) {$g[0].Group[0].Name} elseif ($cp.Count) {$cp[0].Pad.Name} elseif ($m) {$m.Name} else {[string]$id}
+    [pscustomobject]@{Id=[string]$id;Name=$name;Score=$score;Eligible=$eligible;Centers=$count;Rat=$rat;Surface=$surface;Center=$center;Trace=$trace;Copper=$copper;Depth=$depth}
+  })
+  $ranked=@($ranked | Sort-Object @{Expression='Score';Descending=$true},Id)
+  foreach ($candidate in $ranked) {
+    $padDetails+="Weighted evidence: $($candidate.Name) (NetId=$($candidate.Id)); score=$(Num $candidate.Score); eligible=$($candidate.Eligible); rat=$(Num (35*$candidate.Rat)); coverage=$(Num (25*$candidate.Surface)); centers=$(Num (20*$candidate.Center)); directTrace=$(Num (10*$candidate.Trace)); copper=$(Num (7*$candidate.Copper)); depth=$(Num (3*$candidate.Depth))"
+  }
+  $id='-1';$name='Unassigned';$review=$true;$reason='Weighted evidence insufficient'
+  if ($ranked.Count) {
+    $best=$ranked[0]
+    $runner=0.0
+    if ($ranked.Count -gt 1) {$runner=$ranked[1].Score}
+    $margin=$best.Score-$runner
+    if ($best.Eligible -and $best.Score -ge 20 -and $margin -ge 5) {
+      $id=$best.Id;$name=$best.Name
+      $meaningfulCompetitors=@($ranked | Where-Object {$_.Id -ne $best.Id -and ($_.Centers -gt 0 -or $_.Surface -gt 0 -or $_.Rat -gt 0 -or $_.Trace -gt 0)})
+      $review=($best.Score -lt 45 -or $margin -lt 15 -or $meaningfulCompetitors.Count -gt 0)
+      $reason="Weighted evidence score=$(Num $best.Score); margin=$(Num $margin)"
+    } else {$reason="Weighted evidence rejected: best=$($best.Name); score=$(Num $best.Score); margin=$(Num $margin); eligible=$($best.Eligible)"}
+  }
+  # Validated depth constraint: two single-pad nets, no stronger endpoint connectivity.
+  if ($groups.Count -eq 2 -and $groups[0].Count -eq 1 -and $groups[1].Count -eq 1 -and $depths.Count -eq 2 -and @($ranked | Where-Object {$_.Rat -gt 0 -or $_.Trace -gt 0}).Count -eq 0) {
+    $span=[Math]::Min($xs.Maximum-$xs.Minimum,$ys.Maximum-$ys.Minimum)
+    if ($span -gt 0 -and $depths[0].Depth -ge 1.8*$depths[1].Depth -and ($depths[0].Depth-$depths[1].Depth) -ge 0.05*$span) {
+      $winner=$depths[0].Group
+      $candidate=@($ranked | Where-Object {$_.Id -eq $winner.Name})
+      if ($candidate.Count -eq 1 -and $candidate[0].Eligible) {
+        $id=$candidate[0].Id; $name=$candidate[0].Name; $review=$true
+        $reason="Weighted boundary-depth constraint: score=$(Num $candidate[0].Score); depth=$(Num $depths[0].Depth); competing depth=$(Num $depths[1].Depth); review required"
+      }
+    }
+  }
+  return [pscustomobject]@{Id=$id;Name=$name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$review;Reason=$reason}
+}
+
 # --- Import orchestration and diagnostic lifetime ---
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $logPath=$null
@@ -453,12 +819,35 @@ foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
 $evidence=@{};
 $routes=@()
-if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v1.0.0";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
+if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative; legacy comparison)";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
 $assigned=0;
 $unassigned=0;
 $reviewCount=0;
 $reviewList=New-Object 'System.Collections.Generic.List[string]'
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
+# Normalize source coordinates in destination units before any geometry decisions.
+$dx=0.0
+$dy=0.0
+$so=$source.SelectSingleNode('/Source/Board/Settings/Origin')
+$to=$target.SelectSingleNode('/Source/Board/Settings/Origin')
+$hasOrigins=$so -and $to -and $so.SelectSingleNode('X') -and $so.SelectSingleNode('Y') -and $to.SelectSingleNode('X') -and $to.SelectSingleNode('Y')
+$originDx=0.0
+$originDy=0.0
+if ($hasOrigins) {
+  $originDx=[double]::Parse([string]$to.X,$culture)-$factor*[double]::Parse([string]$so.X,$culture)
+  $originDy=[double]::Parse([string]$to.Y,$culture)-$factor*[double]::Parse([string]$so.Y,$culture)
+  Report "Origin candidate offset ($targetUnit): X=$(Num $originDx); Y=$(Num $originDy)"
+}
+if ($CoordinateAlignment -eq 'Origins') {
+  if (-not $hasOrigins) {throw 'Both XML origin settings are required for origin alignment.'}
+  $dx=$originDx; $dy=$originDy
+} elseif ($CoordinateAlignment -eq 'Manual') {
+  $dx=$OffsetX; $dy=$OffsetY
+}
+foreach ($v in @($dx,$dy,$originDx,$originDy)) {
+  if ([double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid coordinate offset.'}
+}
+Report "Coordinate alignment: $CoordinateAlignment; applied offset ($targetUnit): X=$(Num $dx); Y=$(Num $dy)"
 # Prepare destination pour container and duplicate index.
 $targetPours=$target.SelectSingleNode('/Source/Board/CopperPours')
 if ($null -eq $targetPours) { $targetPours=$target.CreateElement('CopperPours'); [void]$target.SelectSingleNode('/Source/Board').AppendChild($targetPours) }
@@ -474,6 +863,46 @@ Report "Shapes detected: $($sourceShapes.Count); source pours detected: $($sourc
 foreach ($group in @($sourceShapes | Group-Object -Property { $_.GetAttribute('Type') })) { Report "Shape type $($group.Name): $($group.Count)" }
 $initialCount=$nextId
 if ($items.Count -eq 0) { throw "No $SourceMode found in source XML." }
+# Preflight compares actual top-pad containment, without changing source XML.
+if (-not $AutoAssignNet) {$evidence=Get-PadEvidence $target}
+$script:padIndex=New-EvidenceIndex @($evidence.Values)
+if ($AutoAssignNet) {$script:routeIndex=New-EvidenceIndex $routes -Routes}
+Report "Spatial bounds index active: $script:compiledGeometry"
+$checks=@([pscustomobject]@{Name='Preserve';X=0.0;Y=0.0})
+if ($hasOrigins -and ($originDx -ne 0 -or $originDy -ne 0)) {$checks+= [pscustomobject]@{Name='Origins';X=$originDx;Y=$originDy}}
+if ($CoordinateAlignment -eq 'Manual') {$checks+= [pscustomobject]@{Name='Manual';X=$dx;Y=$dy}}
+$outlinePoints=@($target.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
+$ox=@($outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)})
+$oy=@($outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)})
+$obx=$ox | Measure-Object -Minimum -Maximum
+$oby=$oy | Measure-Object -Minimum -Maximum
+$scores=@{}
+foreach ($check in $checks) {
+  $covered=0; $tested=0; $outside=0
+  foreach ($item in $items) {
+    if ($SourceMode -eq 'Shapes') {
+      if ($item.GetAttribute('Layer') -notin @('Signal/Plane','3')) {continue}
+      try {$candidate=Convert-Shape $item $target $TargetLayer} catch {continue}
+    } else {$candidate=$item}
+    if ($candidate.GetAttribute('Lay') -ne '0') {continue}
+    $vertices=@($candidate.SelectNodes('./Points/Point') | ForEach-Object {
+      [pscustomobject]@{X=([double]::Parse($_.GetAttribute('X'),$culture)*$factor+$check.X);Y=([double]::Parse($_.GetAttribute('Y'),$culture)*$factor+$check.Y)}
+    })
+    if ($vertices.Count -lt 3) {continue}
+    $tested++
+    $xs=$vertices | Measure-Object X -Minimum -Maximum
+    $ys=$vertices | Measure-Object Y -Minimum -Maximum
+    if ($outlinePoints.Count -gt 0 -and ($xs.Maximum -lt $obx.Minimum -or $xs.Minimum -gt $obx.Maximum -or $ys.Maximum -lt $oby.Minimum -or $ys.Minimum -gt $oby.Maximum)) {$outside++}
+    foreach ($pad in @(Get-NearbyEvidence $script:padIndex $xs $ys)) {
+      if ($pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$covered++;break}
+    }
+  }
+  $scores[$check.Name]=$covered
+  Report "Alignment preflight $($check.Name): $covered/$tested top polygons contain eligible pads; $outside outside stored outline bounds"
+}
+if ($scores.ContainsKey('Origins') -and $scores['Origins'] -gt $scores['Preserve']) {Report 'WARNING origin translation improves pad containment; review Origins mode before manufacturing.'}
+if ($CoordinateAlignment -eq 'Origins' -and $scores.ContainsKey('Origins') -and $scores['Origins'] -lt $scores['Preserve']) {throw 'Origin translation reduces pad containment. Use Preserve or verified Manual alignment.'}
+if ($scores[$CoordinateAlignment] -eq 0 -and $evidence.Count -gt 0) {Report 'WARNING selected alignment has no eligible pad containment; verify coordinates.'}
 $added=0;
 $skipped=0;
 $invalid=0;
@@ -505,10 +934,11 @@ foreach ($item in $items) {
   $pts=@($new.SelectNodes('./Points/Point'))
   if ($pts.Count -lt 3) { throw 'Fewer than three vertices' }
   foreach ($pt in $pts) {
-    if ($factor -ne 1) {
+    if ($factor -ne 1 -or $dx -ne 0 -or $dy -ne 0) {
       foreach ($axis in @('X','Y')) {
         $v=[double]::Parse($pt.GetAttribute($axis),$culture)
-        $pt.SetAttribute($axis,(Num ($v*$factor)))
+        $offset=if ($axis -eq 'X') {$dx} else {$dy}
+        $pt.SetAttribute($axis,(Num ($v*$factor+$offset)))
       }
     }
   }
@@ -525,7 +955,14 @@ foreach ($item in $items) {
   }
   if ($AutoAssignNet -and $new.GetAttribute('Lay') -eq '0') {
     $netTimer=[Diagnostics.Stopwatch]::StartNew()
-    $choice=Invoke-GeometricEvidenceNetAssignment $new $evidence $routes
+    $shared=Get-SharedPourEvidence $new $evidence $routes
+    $legacyChoice=Invoke-GeometricEvidenceNetAssignment $shared
+    $choice=Invoke-WeightedNetAssignment $shared
+    Report "Algorithm comparison: legacy=$($legacyChoice.Name) (NetId=$($legacyChoice.Id)); weighted=$($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
+    if ($legacyChoice.Id -ne $choice.Id) {
+      $choice.Competing=$true
+      Report 'WARNING weighted and legacy decisions differ; review required'
+    }
     $netMilliseconds+=$netTimer.Elapsed.TotalMilliseconds
     $new.SetAttribute('NetId',$choice.Id)
     if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }
@@ -568,8 +1005,8 @@ if ($SequentialPriority) {
     $origin=$baseline.SelectSingleNode('/Source/Board/Settings/Origin')
     $sourceOrigin=$source.SelectSingleNode('/Source/Board/Settings/Origin')
     if ($origin -and $sourceOrigin -and $origin.SelectSingleNode('X') -and $origin.SelectSingleNode('Y') -and $sourceOrigin.SelectSingleNode('X') -and $sourceOrigin.SelectSingleNode('Y')) {
-      Report "Origin settings: destination=($($origin.X),$($origin.Y)); source=($($sourceOrigin.X),$($sourceOrigin.Y)); coordinates preserved"
-      if ($origin.X -ne $sourceOrigin.X -or $origin.Y -ne $sourceOrigin.Y) {Report 'WARNING displayed origins differ; verify geometry alignment. No translation applied.'}
+      Report "Origin settings: destination=($($origin.X),$($origin.Y)); source=($($sourceOrigin.X),$($sourceOrigin.Y)); alignment=$CoordinateAlignment"
+      if ($origin.X -ne $sourceOrigin.X -or $origin.Y -ne $sourceOrigin.Y) {Report 'WARNING displayed origins differ; verify geometry alignment using preflight results.'}
     }
     $outline=@($baseline.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
     $boardRadius=0.0
@@ -669,6 +1106,10 @@ try {
   if ((Canonical $baseline.DocumentElement) -cne (Canonical $check.DocumentElement)) { throw 'Non-pour XML changed' }
 } catch { Remove-Item -LiteralPath $outputFull -Force;throw }
 Report ('PERF export and verification ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
+$proc=[Diagnostics.Process]::GetCurrentProcess()
+try {
+  Report ("PERF resources: peakWorkingMB={0:F2}; privateMB={1:F2}; handles={2}; GC0={3}; GC1={4}; GC2={5}; compiledGeometry={6}" -f ($proc.PeakWorkingSet64/1MB),($proc.PrivateMemorySize64/1MB),$proc.HandleCount,[GC]::CollectionCount(0),[GC]::CollectionCount(1),[GC]::CollectionCount(2),$script:compiledGeometry)
+} finally {$proc.Dispose()}
 Report "Verification passed: XML readable, existing pours and non-pour XML retained"
 $status=if ($invalid -gt 0 -or $skipped -gt 0 -or $unassigned -gt 0 -or $reviewCount -gt 0) {'SUCCESS WITH WARNINGS'} else {'SUCCESS'}
 Report "$status : Merged=$added; ExportedTotal=$finalCount; Elapsed=$($timer.Elapsed.TotalSeconds) seconds; Output=$outputFull"
