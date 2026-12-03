@@ -1,14 +1,10 @@
 # DipTrace Copper Pour Importer
 
-### Selective copper pour state (v1.2.1)
-
-Newly imported pours with assigned nets open as poured; unresolved or unassigned pours remain unfilled for visual inspection. Existing destination pours retain their original state. Both GUI and CLI report pour-state counts. Review assignments, repour as needed and run DRC and connectivity checks before manufacturing.
-
-[![Release v1.2.0](https://img.shields.io/badge/release-v1.2.0-blue)](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.2.0) [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![PowerShell 5.1](https://img.shields.io/badge/PowerShell-5.1-blue)](https://learn.microsoft.com/powershell/)
+[![Latest release](https://img.shields.io/github/v/release/jn90z/diptrace-pour-import)](https://github.com/jn90z/diptrace-pour-import/releases/latest) [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![PowerShell 5.1](https://img.shields.io/badge/PowerShell-5.1-blue)](https://learn.microsoft.com/powershell/)
 
 A Windows PowerShell GUI and command-line utility that converts DXF-derived shapes into copper pours and merges them into existing DipTrace PCB Layout XML (.dipxml) designs. It replaces the manual ASCII copy-and-paste step of the [original forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968).
 
-**Current release: v1.2.1** — tested with DipTrace 5.3 and Windows PowerShell 5.1.
+**Source version: v1.2.1** — prepared for release. See [latest published release](https://github.com/jn90z/diptrace-pour-import/releases/latest). Compatibility: DipTrace 5.3 and Windows PowerShell 5.1.
 
 ## Features
 
@@ -19,11 +15,12 @@ A Windows PowerShell GUI and command-line utility that converts DXF-derived shap
 - Duplicate detection, optional unit conversion and Analyze Only preview.
 - Color-coded GUI diagnostics, targeted review flags and timestamped logs.
 - Compiled C# geometry, cached pad samples and spatial indexing with PowerShell fallback.
-- Output verification preserving existing pours and non-pour XML apart from formatting.
+- Automatic selective pouring: assigned new pours open filled; unassigned new pours remain outlines.
+- Output verification preserving existing pours and non-pour XML apart from formatting, and checking new pour states.
 
 ## Download and installation
 
-Download [v1.2.0 from GitHub Releases](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.2.0), extract the source ZIP and keep both PowerShell scripts together. Windows PowerShell 5.1 and DipTrace PCB Layout are required; no separate geometry library is needed.
+Download the [latest published release](https://github.com/jn90z/diptrace-pour-import/releases/latest) or the [current main branch ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) for v1.2.1 testing, extract the source ZIP and keep both PowerShell scripts together. Windows PowerShell 5.1 and DipTrace PCB Layout are required; no separate geometry library is needed.
 
 ## Quick start
 
@@ -34,7 +31,7 @@ Download [v1.2.0 from GitHub Releases](https://github.com/jn90z/diptrace-pour-im
 5. In File Explorer, open the extracted release folder, right-click `Start-PourImporter.ps1`, and select **Run with PowerShell**. On Windows 11, you may need to select **Show more options** first. Keep both PowerShell scripts in the same folder. If Windows blocks the downloaded script, check its Properties for an **Unblock** option and use it only if you trust the downloaded release. Follow any applicable organizational execution-policy restrictions.
 6. Select the destination board, source XML and a new output filename. Leave Source Type on Auto unless you need to override it. Layer ID 0 normally represents top copper; verify it for your board.
 7. Auto Net Assignment and sequential priorities are enabled by default in the GUI; disable either if desired. Configure settings, then click **Merge copper pours**. Analyze Only previews the merge without writing a PCB.
-8. Open the merged XML in DipTrace. Check alignment, nets, priorities and thermal settings, repour the copper, run DRC and connectivity checks, then save as a native .dip file.
+8. Open the merged XML in DipTrace. Assigned new pours should open filled and unassigned new pours should remain outlines. Check alignment, nets, priorities and thermal settings, repour as needed, run DRC and connectivity checks, then save as a native .dip file.
 
 Check coordinate alignment before merging. Translation can be corrected explicitly using the alignment options below; rotation and mirroring are not corrected.
 
@@ -128,11 +125,11 @@ Observed Windows regression timings relative to the initial weighted development
 | Sample 2 | 240 | 208.83 s | 44.66 s | 78.6% |
 | Combined | 300 | 236.30 s | 54.75 s | 76.8% |
 
-Both latest linear-board tests assigned all 300 imported pours with zero legacy/weighted disagreements; review flags were 12 and 4 respectively. These are observed timings, not controlled benchmarks or guarantees. Final-build circular and offset-board regression testing remains outstanding.
+Both latest linear-board tests assigned all 300 imported pours with zero legacy/weighted disagreements; review flags were 12 and 4 respectively. These are observed timings, not controlled benchmarks or guarantees. A separate circular-board test with 388 imported pours confirmed selective pour-state rendering in DipTrace using a modified XML export. Full v1.2.1 engine regression testing remains outstanding; the timing table above describes v1.2.0, not a new benchmark.
 
 ## Logging and diagnostics
 
-Each run writes a unique timestamped log, including Analyze Only runs. Logs include conversion counts, duplicates, invalid items, net decisions, review flags, priorities, elapsed time and XML verification. HIGH indicates unresolved assignment; REVIEW identifies assignments needing inspection. Verbose mode adds geometric evidence details. Internal pad IDs may differ from displayed pin numbers.
+Each run writes a unique timestamped log, including Analyze Only runs. Logs include conversion counts, duplicates, invalid items, net decisions, review flags, priorities, planned and exported poured/unpoured counts, elapsed time and XML verification. HIGH indicates unresolved assignment; REVIEW identifies assignments needing inspection. Verbose mode adds geometric evidence details. Internal pad IDs may differ from displayed pin numbers.
 
 PERF entries report initialization, conversion, net detection, priority assignment, export verification and process resource telemetry. Reporting and net detection timings overlap other phases and should not be added together. Compiled geometry and spatial indexing reduce overhead without intentionally changing assignment rules.
 
