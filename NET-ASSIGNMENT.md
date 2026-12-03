@@ -72,3 +72,7 @@ The earlier DXF-to-pour conversion technique is credited to the [DipTrace forum 
 ## Development: v1.1.0-dev coverage fallback
 
 After the strong-center rule, estimate pad coverage with a deterministic 16×16 local sample grid for rectangular (including approximate rounded corners), ellipse and obround pads, rotated with the footprint and pad angle. Unsupported custom or offset stacks retain center evidence. A unique net with two pads at least 40% covered, at least one 70% covered, and a direct existing pad-to-pad trace plus contained trace length may be selected with mandatory review. This is approximate, not exact intersection or a full routed connectivity graph. Other pour outlines are never evidence. Thresholds are provisional pending regression testing.
+
+### Ratline-aware coverage fallback
+
+The coverage fallback accepts a same-net ratline or direct trace connecting two qualifying pad identities, with positive centerline containment for that connection. A unique qualifying ratline net takes precedence over trace-only candidates. Multiple qualifying ratline nets remain unresolved; absent ratlines, multiple qualifying trace nets remain unresolved. Strong-center assignments remain unchanged. Crossing routes and neighboring pours alone cannot satisfy this fallback. Coverage thresholds remain 40% for both pads and 70% for at least one. All fallback assignments require review.

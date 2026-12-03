@@ -296,7 +296,7 @@ function Get-RouteEvidence($doc,$pads) {
     $a=$pads[$k1];
     $b=$pads[$k2]
     if ($a.Net -ne $b.Net) {continue}
-    $routes+=[pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');A=$a;B=$b;Width=0.0}
+    $routes+=[pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');PadA=$k1;PadB=$k2;A=$a;B=$b;Width=0.0}
   }
   return $routes
 }
@@ -429,13 +429,33 @@ function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
     if (@($cg.Group | Where-Object {$_.Fraction -ge 0.70}).Count -eq 0) {continue}
     $keys=@($cg.Group | ForEach-Object {$_.Pad.Key})
     $direct=@($routes | Where-Object {
-      $_.Kind -eq 'Trace' -and $_.Net -eq $cg.Name -and $_.PSObject.Properties['PadA'] -and $_.PadA -in $keys -and $_.PadB -in $keys -and $_.PadA -ne $_.PadB
+      $_.Net -eq $cg.Name -and $_.PSObject.Properties['PadA'] -and $_.PadA -in $keys -and $_.PadB -in $keys -and $_.PadA -ne $_.PadB
     })
-    if ($direct.Count -gt 0 -and $metrics[$cg.Name].TraceLength -gt 0) {$cg}
+    $rat=@($direct | Where-Object {$_.Kind -eq 'Ratline' -and (Get-InsideLength $vertices $_.A $_.B) -gt 0})
+    $trace=@($direct | Where-Object {$_.Kind -eq 'Trace' -and (Get-InsideLength $vertices $_.A $_.B) -gt 0})
+    if ($rat.Count -gt 0 -or $trace.Count -gt 0) {
+      [pscustomobject]@{Group=$cg;Rat=$rat;Trace=$trace}
+    }
   })
-  if ($connected.Count -eq 1) {
-    $winner=$connected[0]
-    return [pscustomobject]@{Id=$winner.Name;Name=$winner.Group[0].Pad.Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason='Unique direct same-net pad-to-pad trace with substantial estimated pad coverage; review required'}
+  $ratCandidates=@($connected | Where-Object {$_.Rat.Count -gt 0})
+  $traceCandidates=@($connected | Where-Object {$_.Trace.Count -gt 0})
+  $winner=$null
+  $reason=''
+  if ($ratCandidates.Count -eq 1) {
+    $winner=$ratCandidates[0].Group
+    $reason='Unique same-net ratline connects substantially covered pads; review required'
+  } elseif ($ratCandidates.Count -eq 0 -and $traceCandidates.Count -eq 1) {
+    $winner=$traceCandidates[0].Group
+    $reason='Unique direct same-net pad-to-pad trace with substantial estimated pad coverage; review required'
+  }
+  foreach ($candidate in $connected) {
+    $padDetails+= "Coverage connectivity: NetId=$($candidate.Group.Name); ratlines=$(@($candidate.Rat | ForEach-Object {$_.Id}) -join ','); traces=$(@($candidate.Trace | ForEach-Object {$_.Id} | Sort-Object -Unique) -join ',')"
+  }
+  if ($winner) {
+    return [pscustomobject]@{Id=$winner.Name;Name=$winner.Group[0].Pad.Name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason=$reason}
+  }
+  if ($ratCandidates.Count -gt 1 -or $traceCandidates.Count -gt 1) {
+    return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$true;Reason='Multiple qualifying coverage connectivity candidates; review required'}
   }
   # Only resolve weak pad evidence when a unique internal ratline supports an enclosed pad.
   $supported=@($groups | Where-Object {$metrics.ContainsKey($_.Name) -and $metrics[$_.Name].InternalRat -gt 0})
