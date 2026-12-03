@@ -84,3 +84,7 @@ The development branch exports weighted decisions and logs the legacy decision f
 ## Performance development branch
 
 Both decision engines consume one per-pour evidence snapshot. The point-in-polygon inner loop uses embedded C# when available, with the original PowerShell fallback and unchanged boundary tolerance. Only the most recent polygon coordinate array is cached. Resource telemetry reports process peak working set, current private memory, handles and GC counts at successful export. Weights, sampling resolution and thresholds are unchanged. Windows regression and runtime profiling are required before release. Spatial indexing and pad sample precomputation are deferred.
+
+### Weighted regression correction
+
+After scoring all candidates, a validated boundary-depth constraint may select the deeper eligible net when exactly two nets each have one enclosed pad, no candidate has qualifying ratline or direct trace connectivity, depth ratio is at least 1.8 and depth advantage is at least 5% of minimum polygon span. Always flag this decision for review. Raw scores remain unchanged. Incidental route-only competitors no longer trigger review by their mere presence; score, margin, pad evidence and legacy disagreement checks remain. CL555A and CL725B regression retests required.

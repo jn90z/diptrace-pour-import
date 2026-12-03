@@ -629,9 +629,22 @@ function Invoke-WeightedNetAssignment($shared) {
     $margin=$best.Score-$runner
     if ($best.Eligible -and $best.Score -ge 20 -and $margin -ge 5) {
       $id=$best.Id;$name=$best.Name
-      $review=($best.Score -lt 45 -or $margin -lt 15 -or $ranked.Count -gt 1)
+      $meaningfulCompetitors=@($ranked | Where-Object {$_.Id -ne $best.Id -and ($_.Centers -gt 0 -or $_.Surface -gt 0 -or $_.Rat -gt 0 -or $_.Trace -gt 0)})
+      $review=($best.Score -lt 45 -or $margin -lt 15 -or $meaningfulCompetitors.Count -gt 0)
       $reason="Weighted evidence score=$(Num $best.Score); margin=$(Num $margin)"
     } else {$reason="Weighted evidence rejected: best=$($best.Name); score=$(Num $best.Score); margin=$(Num $margin); eligible=$($best.Eligible)"}
+  }
+  # Validated depth constraint: two single-pad nets, no stronger endpoint connectivity.
+  if ($groups.Count -eq 2 -and $groups[0].Count -eq 1 -and $groups[1].Count -eq 1 -and $depths.Count -eq 2 -and @($ranked | Where-Object {$_.Rat -gt 0 -or $_.Trace -gt 0}).Count -eq 0) {
+    $span=[Math]::Min(($xs | Measure-Object -Maximum -Minimum).Maximum-($xs | Measure-Object -Maximum -Minimum).Minimum,($ys | Measure-Object -Maximum -Minimum).Maximum-($ys | Measure-Object -Maximum -Minimum).Minimum)
+    if ($span -gt 0 -and $depths[0].Depth -ge 1.8*$depths[1].Depth -and ($depths[0].Depth-$depths[1].Depth) -ge 0.05*$span) {
+      $winner=$depths[0].Group
+      $candidate=@($ranked | Where-Object {$_.Id -eq $winner.Name})
+      if ($candidate.Count -eq 1 -and $candidate[0].Eligible) {
+        $id=$candidate[0].Id; $name=$candidate[0].Name; $review=$true
+        $reason="Weighted boundary-depth constraint: score=$(Num $candidate[0].Score); depth=$(Num $depths[0].Depth); competing depth=$(Num $depths[1].Depth); review required"
+      }
+    }
   }
   return [pscustomobject]@{Id=$id;Name=$name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$review;Reason=$reason}
 }
