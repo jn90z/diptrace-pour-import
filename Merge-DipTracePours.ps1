@@ -501,6 +501,111 @@ function Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes) {
   }
   return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='No unique candidate meeting two-center and 2:1 thresholds'}
 }
+function Invoke-WeightedNetAssignment($pour,$evidence,$routes) {
+  $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
+  $xs=$vertices | Measure-Object X -Minimum -Maximum
+  $ys=$vertices | Measure-Object Y -Minimum -Maximum
+  $lay=$pour.GetAttribute('Lay')
+  $hits=@(foreach ($pad in $evidence.Values) {
+    if ($pad.Lay -eq $lay -and $pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$pad}
+  })
+  $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
+  $details=($groups | ForEach-Object {"$($_.Group[0].Name)=$($_.Count)"}) -join ', '
+  $location="center=($(Num (($xs.Minimum+$xs.Maximum)/2)), $(Num (($ys.Minimum+$ys.Maximum)/2))); bounds X=$(Num $xs.Minimum)..$(Num $xs.Maximum), Y=$(Num $ys.Minimum)..$(Num $ys.Maximum)"
+  $padDetails=@(foreach ($group in $groups) {
+    $refs=($group.Group | Sort-Object RefDes,PadId | ForEach-Object {"$($_.RefDes) padId=$($_.PadId) at ($(Num $_.X),$(Num $_.Y))"}) -join '; '
+    "$($group.Group[0].Name) (NetId=$($group.Name), centers=$($group.Count)): $refs"
+  })
+  $depths=@(foreach ($group in $groups) {
+    $depth=($group.Group | ForEach-Object {Get-PadEdgeDepth $vertices $_} | Measure-Object -Average).Average
+    [pscustomobject]@{Group=$group;Depth=$depth}
+  })
+  $depths=@($depths | Sort-Object Depth -Descending)
+  $padDetails+=@(foreach ($candidate in $depths) {"Boundary depth: $($candidate.Group.Group[0].Name); mean nearest-edge distance=$(Num $candidate.Depth)"})
+  $metrics=Get-RouteMetrics $vertices $routes $xs $ys
+  $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
+    "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
+  })
+  $coverage=@(foreach ($pad in $evidence.Values) {
+    if ($pad.Lay -ne $lay) {continue}
+    $fraction=Get-PadCoverage $vertices $pad $xs $ys
+    if ($fraction -ge 0.15) {
+      [pscustomobject]@{Pad=$pad;Net=$pad.Net;Fraction=$fraction}
+    }
+  })
+  $padDetails+=@(foreach ($entry in $coverage) {"Estimated pad coverage: $($entry.Pad.RefDes) padId=$($entry.Pad.PadId) $($entry.Pad.Name): $([Math]::Round(100*$entry.Fraction,1))%"})
+  $coverageGroups=@($coverage | Where-Object {$_.Fraction -ge 0.40} | Group-Object Net)
+  $connected=@(foreach ($cg in $coverageGroups) {
+    if ($cg.Count -lt 2 -or -not $metrics.ContainsKey($cg.Name)) {continue}
+    if (@($cg.Group | Where-Object {$_.Fraction -ge 0.70}).Count -eq 0) {continue}
+    $keys=@($cg.Group | ForEach-Object {$_.Pad.Key})
+    $direct=@($routes | Where-Object {
+      $_.Net -eq $cg.Name -and $_.PSObject.Properties['PadA'] -and $_.PadA -in $keys -and $_.PadB -in $keys -and $_.PadA -ne $_.PadB
+    })
+    $rat=@($direct | Where-Object {$_.Kind -eq 'Ratline' -and (Get-InsideLength $vertices $_.A $_.B) -gt 0})
+    $trace=@($direct | Where-Object {$_.Kind -eq 'Trace' -and (Get-InsideLength $vertices $_.A $_.B) -gt 0})
+    if ($rat.Count -gt 0 -or $trace.Count -gt 0) {
+      [pscustomobject]@{Group=$cg;Rat=$rat;Trace=$trace}
+    }
+  })
+  # All candidates are evaluated before selecting a winner.
+  $ids=@(@($groups | ForEach-Object {$_.Name})+@($coverage | ForEach-Object {$_.Net})+@($metrics.Keys) | Sort-Object -Unique)
+  $maxCenters=1.0
+  foreach ($g in $groups) {$maxCenters=[Math]::Max($maxCenters,$g.Count)}
+  $maxCoverage=1.0
+  foreach ($id in $ids) {
+    $sum=0.0
+    foreach ($entry in $coverage) {if ($entry.Net -eq $id -and $entry.Fraction -ge 0.40) {$sum+=$entry.Fraction}}
+    $maxCoverage=[Math]::Max($maxCoverage,$sum)
+  }
+  $maxLength=0.0; $maxArea=0.0; $maxDepth=0.0
+  foreach ($m in $metrics.Values) {$maxLength=[Math]::Max($maxLength,$m.TraceLength);$maxArea=[Math]::Max($maxArea,$m.Area)}
+  foreach ($d in $depths) {$maxDepth=[Math]::Max($maxDepth,$d.Depth)}
+  $ranked=@(foreach ($id in $ids) {
+    $g=@($groups | Where-Object {$_.Name -eq $id})
+    $cp=@($coverage | Where-Object {$_.Net -eq $id -and $_.Fraction -ge 0.40})
+    $cn=@($connected | Where-Object {$_.Group.Name -eq $id})
+    $d=@($depths | Where-Object {$_.Group.Name -eq $id})
+    $m=$metrics[$id]
+    $count=0; $sum=0.0; $rat=0.0; $trace=0.0; $copper=0.0; $depth=0.0
+    if ($g.Count) {$count=$g[0].Count}
+    foreach ($p in $cp) {$sum+=$p.Fraction}
+    if ($cn.Count) {
+      if ($cn[0].Rat.Count) {$rat=1.0}
+      if ($cn[0].Trace.Count) {$trace=1.0}
+    }
+    if ($m) {
+      if ($m.InternalRat -gt 0 -and $count -ge 2) {$rat=1.0}
+      if ($maxLength -gt 0 -and $maxArea -gt 0) {$copper=0.5*($m.TraceLength/$maxLength+$m.Area/$maxArea)}
+    }
+    if ($d.Count -and $maxDepth -gt 0) {$depth=$d[0].Depth/$maxDepth}
+    $center=$count/$maxCenters
+    $surface=$sum/$maxCoverage
+    # Correlated pad features share a fixed 45-point budget.
+    $score=35*$rat+25*$surface+20*$center+10*$trace+7*$copper+3*$depth
+    $eligible=($count -ge 2 -or $rat -gt 0 -or $trace -gt 0 -or ($count -eq 1 -and $m -and $m.TraceLength -gt 0))
+    $name=if ($g.Count) {$g[0].Group[0].Name} elseif ($cp.Count) {$cp[0].Pad.Name} elseif ($m) {$m.Name} else {[string]$id}
+    [pscustomobject]@{Id=[string]$id;Name=$name;Score=$score;Eligible=$eligible;Centers=$count;Rat=$rat;Surface=$surface;Center=$center;Trace=$trace;Copper=$copper;Depth=$depth}
+  })
+  $ranked=@($ranked | Sort-Object @{Expression='Score';Descending=$true},Id)
+  foreach ($candidate in $ranked) {
+    $padDetails+="Weighted evidence: $($candidate.Name) (NetId=$($candidate.Id)); score=$(Num $candidate.Score); eligible=$($candidate.Eligible); rat=$(Num (35*$candidate.Rat)); coverage=$(Num (25*$candidate.Surface)); centers=$(Num (20*$candidate.Center)); directTrace=$(Num (10*$candidate.Trace)); copper=$(Num (7*$candidate.Copper)); depth=$(Num (3*$candidate.Depth))"
+  }
+  $id='-1';$name='Unassigned';$review=$true;$reason='Weighted evidence insufficient'
+  if ($ranked.Count) {
+    $best=$ranked[0]
+    $runner=0.0
+    if ($ranked.Count -gt 1) {$runner=$ranked[1].Score}
+    $margin=$best.Score-$runner
+    if ($best.Eligible -and $best.Score -ge 20 -and $margin -ge 5) {
+      $id=$best.Id;$name=$best.Name
+      $review=($best.Score -lt 45 -or $margin -lt 15 -or $ranked.Count -gt 1)
+      $reason="Weighted evidence score=$(Num $best.Score); margin=$(Num $margin)"
+    } else {$reason="Weighted evidence rejected: best=$($best.Name); score=$(Num $best.Score); margin=$(Num $margin); eligible=$($best.Eligible)"}
+  }
+  return [pscustomobject]@{Id=$id;Name=$name;Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=$review;Reason=$reason}
+}
+
 # --- Import orchestration and diagnostic lifetime ---
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $logPath=$null
@@ -551,7 +656,7 @@ foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
 $evidence=@{};
 $routes=@()
-if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v1.1.0-dev";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
+if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0-dev (weighted authoritative; legacy comparison)";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
 $assigned=0;
 $unassigned=0;
 $reviewCount=0;
@@ -684,7 +789,13 @@ foreach ($item in $items) {
   }
   if ($AutoAssignNet -and $new.GetAttribute('Lay') -eq '0') {
     $netTimer=[Diagnostics.Stopwatch]::StartNew()
-    $choice=Invoke-GeometricEvidenceNetAssignment $new $evidence $routes
+    $legacyChoice=Invoke-GeometricEvidenceNetAssignment $new $evidence $routes
+    $choice=Invoke-WeightedNetAssignment $new $evidence $routes
+    Report "Algorithm comparison: legacy=$($legacyChoice.Name) (NetId=$($legacyChoice.Id)); weighted=$($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
+    if ($legacyChoice.Id -ne $choice.Id) {
+      $choice.Competing=$true
+      Report 'WARNING weighted and legacy decisions differ; review required'
+    }
     $netMilliseconds+=$netTimer.Elapsed.TotalMilliseconds
     $new.SetAttribute('NetId',$choice.Id)
     if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }
