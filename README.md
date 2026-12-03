@@ -1,5 +1,9 @@
 # DipTrace Copper Pour Importer
 
+### Selective copper pour state (v1.2.1)
+
+Newly imported pours with assigned nets open as poured; unresolved or unassigned pours remain unfilled for visual inspection. Existing destination pours retain their original state. Both GUI and CLI report pour-state counts. Review assignments, repour as needed and run DRC and connectivity checks before manufacturing.
+
 [![Release v1.2.0](https://img.shields.io/badge/release-v1.2.0-blue)](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.2.0) [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![PowerShell 5.1](https://img.shields.io/badge/PowerShell-5.1-blue)](https://learn.microsoft.com/powershell/)
 
 A Windows PowerShell GUI and command-line utility that converts DXF-derived shapes into copper pours and merges them into existing DipTrace PCB Layout XML (.dipxml) designs. It replaces the manual ASCII copy-and-paste step of the [original forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968).
