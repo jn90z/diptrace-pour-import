@@ -243,6 +243,25 @@ public static class PourGeometryV2 {
     }
     return inside;
   }
+  // Sorted bounding-box index; preserve original record order on query.
+  public sealed class BoundsIndex {
+    private readonly double[] bounds;
+    private readonly int[] order;
+    public BoundsIndex(double[] values) {
+      bounds=values; order=new int[values.Length/4];
+      for(int i=0;i<order.Length;i++) order[i]=i;
+      Array.Sort(order, delegate(int a,int b) {return bounds[a*4].CompareTo(bounds[b*4]);});
+    }
+    public int[] Query(double xmin,double xmax,double ymin,double ymax) {
+      var hits=new List<int>();
+      foreach(int i in order) {
+        int k=i*4;
+        if(bounds[k]>xmax) break;
+        if(bounds[k+1]>=xmin && bounds[k+2]<=ymax && bounds[k+3]>=ymin) hits.Add(i);
+      }
+      hits.Sort(); return hits.ToArray();
+    }
+  }
   public static double[] Samples(double x,double y,double w,double h,double angle,string shape,double corner) {
     var samples=new List<double>(512);
     double c=Math.Cos(angle), sn=Math.Sin(angle), rr=Math.Min(w,h)/2;
@@ -497,12 +516,44 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   if ($total -eq 0) {return -1.0}
   return ($inside/[double]$total)
 }
+# Build conservative bounds once. Unsupported pads retain their center evidence.
+function New-EvidenceIndex($records,[switch]$Routes) {
+  $records=@($records)
+  $index=$null
+  if ($script:compiledGeometry) {
+    $bounds=New-Object 'double[]' ($records.Count*4)
+    for ($i=0;$i -lt $records.Count;$i++) {
+      $v=$records[$i]; $k=$i*4
+      if ($Routes) {
+        $bounds[$k]=[Math]::Min($v.A.X,$v.B.X)
+        $bounds[$k+1]=[Math]::Max($v.A.X,$v.B.X)
+        $bounds[$k+2]=[Math]::Min($v.A.Y,$v.B.Y)
+        $bounds[$k+3]=[Math]::Max($v.A.Y,$v.B.Y)
+      } else {
+        $radius=0.0
+        if ($v.Surface -and $v.Surface.W -gt 0 -and $v.Surface.H -gt 0) {
+          $radius=[Math]::Sqrt($v.Surface.W*$v.Surface.W+$v.Surface.H*$v.Surface.H)/2
+        }
+        $bounds[$k]=$v.X-$radius; $bounds[$k+1]=$v.X+$radius
+        $bounds[$k+2]=$v.Y-$radius; $bounds[$k+3]=$v.Y+$radius
+      }
+    }
+    $index=New-Object 'PourGeometryV2+BoundsIndex' -ArgumentList (,$bounds)
+  }
+  return [pscustomobject]@{Records=$records;Index=$index}
+}
+function Get-NearbyEvidence($index,$xs,$ys) {
+  if ($null -eq $index.Index) {return $index.Records}
+  foreach ($i in $index.Index.Query($xs.Minimum,$xs.Maximum,$ys.Minimum,$ys.Maximum)) {$index.Records[$i]}
+}
 function Get-SharedPourEvidence($pour,$evidence,$routes) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
   $ys=$vertices | Measure-Object Y -Minimum -Maximum
   $lay=$pour.GetAttribute('Lay')
-  $hits=@(foreach ($pad in $evidence.Values) {
+  $nearPads=@(Get-NearbyEvidence $script:padIndex $xs $ys)
+  $routes=@(Get-NearbyEvidence $script:routeIndex $xs $ys)
+  $hits=@(foreach ($pad in $nearPads) {
     if ($pad.Lay -eq $lay -and $pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$pad}
   })
   $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
@@ -522,7 +573,7 @@ function Get-SharedPourEvidence($pour,$evidence,$routes) {
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
     "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
   })
-  $coverage=@(foreach ($pad in $evidence.Values) {
+  $coverage=@(foreach ($pad in $nearPads) {
     if ($pad.Lay -ne $lay) {continue}
     $fraction=Get-PadCoverage $vertices $pad $xs $ys
     if ($fraction -ge 0.15) {
@@ -814,6 +865,9 @@ $initialCount=$nextId
 if ($items.Count -eq 0) { throw "No $SourceMode found in source XML." }
 # Preflight compares actual top-pad containment, without changing source XML.
 if (-not $AutoAssignNet) {$evidence=Get-PadEvidence $target}
+$script:padIndex=New-EvidenceIndex @($evidence.Values)
+if ($AutoAssignNet) {$script:routeIndex=New-EvidenceIndex $routes -Routes}
+Report "Spatial bounds index active: $script:compiledGeometry"
 $checks=@([pscustomobject]@{Name='Preserve';X=0.0;Y=0.0})
 if ($hasOrigins -and ($originDx -ne 0 -or $originDy -ne 0)) {$checks+= [pscustomobject]@{Name='Origins';X=$originDx;Y=$originDy}}
 if ($CoordinateAlignment -eq 'Manual') {$checks+= [pscustomobject]@{Name='Manual';X=$dx;Y=$dy}}
@@ -839,7 +893,7 @@ foreach ($check in $checks) {
     $xs=$vertices | Measure-Object X -Minimum -Maximum
     $ys=$vertices | Measure-Object Y -Minimum -Maximum
     if ($outlinePoints.Count -gt 0 -and ($xs.Maximum -lt $obx.Minimum -or $xs.Minimum -gt $obx.Maximum -or $ys.Maximum -lt $oby.Minimum -or $ys.Minimum -gt $oby.Maximum)) {$outside++}
-    foreach ($pad in $evidence.Values) {
+    foreach ($pad in @(Get-NearbyEvidence $script:padIndex $xs $ys)) {
       if ($pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$covered++;break}
     }
   }

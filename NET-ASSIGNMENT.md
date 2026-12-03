@@ -92,3 +92,7 @@ After scoring all candidates, a validated boundary-depth constraint may select t
 ### Phase 2 geometry acceleration
 
 Compiled coverage, boundary depth and segment clipping use the same sampling grid, formulas and tolerances as the PowerShell fallback. Sample coordinates are lazily cached once per eligible pad (at most 512 doubles per pad), and the polygon cache remains single-entry. No scoring or review logic changes. Spatial indexing and diagnostic allocation improvements are deferred pending numerical regression tests.
+
+### Phase 3 spatial bounds index
+
+Build a sorted X-minimum bounding-box index once per board for pad circumscribed bounds and route centerline bounds. Query inclusive polygon bounds before exact tests, preserving original record order. Reuse the pad index in alignment preflight. When compiled geometry is unavailable, use the original full collections. No changes to scoring, sampling, priorities or review rules. This is a conservative broad-phase filter, not a full R-tree; worst-case scanning remains linear. Windows regression and performance measurements are pending.
