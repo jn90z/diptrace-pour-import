@@ -136,3 +136,7 @@ Always verify the imported design in DipTrace before manufacturing.
 - [Original DXF-to-pour forum method](https://diptrace.com/forum/viewtopic.php?t=13968)
 - [DipTrace PCB XML specification](https://www.diptrace.com/support/tutorials/xml_specs_PCB_html/)
 - `legacy/Export-CopperPours.ps1` — original ASCII workflow reference.
+
+## Coordinate alignment (development)
+
+Preserve is the default. Preflight compares top-pad containment for unchanged coordinates and XML-origin translation, and reports polygons outside stored outline bounds. Select Align XML origins only after checking the evidence. Manual offsets are in destination XML units. Coordinates are transformed as source × unit factor + offset before duplicate detection, net assignment and priority ordering. Origin translation that reduces pad containment is rejected. Analyze Only can preview the result. Outline bounds are based on stored points, not exact arc extrema. Different displayed origins do not necessarily indicate misalignment.

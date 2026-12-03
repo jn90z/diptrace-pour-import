@@ -47,6 +47,9 @@ param(
   [ValidateSet('Clockwise','Counterclockwise')][string]$RadialRotation='Clockwise',
   [ValidateSet(0,90,180,270)][int]$StartAngle=0,
   [ValidateRange(1,100)][int]$RadialBands=5,
+  [ValidateSet('Preserve','Origins','Manual')][string]$CoordinateAlignment='Preserve',
+  [double]$OffsetX=0,
+  [double]$OffsetY=0,
   [switch]$AllowUnitConversion,
   [switch]$AnalyzeOnly,
   [ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
@@ -459,6 +462,29 @@ $unassigned=0;
 $reviewCount=0;
 $reviewList=New-Object 'System.Collections.Generic.List[string]'
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
+# Normalize source coordinates in destination units before any geometry decisions.
+$dx=0.0
+$dy=0.0
+$so=$source.SelectSingleNode('/Source/Board/Settings/Origin')
+$to=$target.SelectSingleNode('/Source/Board/Settings/Origin')
+$hasOrigins=$so -and $to -and $so.SelectSingleNode('X') -and $so.SelectSingleNode('Y') -and $to.SelectSingleNode('X') -and $to.SelectSingleNode('Y')
+$originDx=0.0
+$originDy=0.0
+if ($hasOrigins) {
+  $originDx=[double]::Parse([string]$to.X,$culture)-$factor*[double]::Parse([string]$so.X,$culture)
+  $originDy=[double]::Parse([string]$to.Y,$culture)-$factor*[double]::Parse([string]$so.Y,$culture)
+  Report "Origin candidate offset ($targetUnit): X=$(Num $originDx); Y=$(Num $originDy)"
+}
+if ($CoordinateAlignment -eq 'Origins') {
+  if (-not $hasOrigins) {throw 'Both XML origin settings are required for origin alignment.'}
+  $dx=$originDx; $dy=$originDy
+} elseif ($CoordinateAlignment -eq 'Manual') {
+  $dx=$OffsetX; $dy=$OffsetY
+}
+foreach ($v in @($dx,$dy,$originDx,$originDy)) {
+  if ([double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid coordinate offset.'}
+}
+Report "Coordinate alignment: $CoordinateAlignment; applied offset ($targetUnit): X=$(Num $dx); Y=$(Num $dy)"
 # Prepare destination pour container and duplicate index.
 $targetPours=$target.SelectSingleNode('/Source/Board/CopperPours')
 if ($null -eq $targetPours) { $targetPours=$target.CreateElement('CopperPours'); [void]$target.SelectSingleNode('/Source/Board').AppendChild($targetPours) }
@@ -474,6 +500,43 @@ Report "Shapes detected: $($sourceShapes.Count); source pours detected: $($sourc
 foreach ($group in @($sourceShapes | Group-Object -Property { $_.GetAttribute('Type') })) { Report "Shape type $($group.Name): $($group.Count)" }
 $initialCount=$nextId
 if ($items.Count -eq 0) { throw "No $SourceMode found in source XML." }
+# Preflight compares actual top-pad containment, without changing source XML.
+if (-not $AutoAssignNet) {$evidence=Get-PadEvidence $target}
+$checks=@([pscustomobject]@{Name='Preserve';X=0.0;Y=0.0})
+if ($hasOrigins -and ($originDx -ne 0 -or $originDy -ne 0)) {$checks+= [pscustomobject]@{Name='Origins';X=$originDx;Y=$originDy}}
+if ($CoordinateAlignment -eq 'Manual') {$checks+= [pscustomobject]@{Name='Manual';X=$dx;Y=$dy}}
+$outlinePoints=@($target.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
+$ox=@($outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)})
+$oy=@($outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)})
+$obx=$ox | Measure-Object -Minimum -Maximum
+$oby=$oy | Measure-Object -Minimum -Maximum
+$scores=@{}
+foreach ($check in $checks) {
+  $covered=0; $tested=0; $outside=0
+  foreach ($item in $items) {
+    if ($SourceMode -eq 'Shapes') {
+      if ($item.GetAttribute('Layer') -notin @('Signal/Plane','3')) {continue}
+      try {$candidate=Convert-Shape $item $target $TargetLayer} catch {continue}
+    } else {$candidate=$item}
+    if ($candidate.GetAttribute('Lay') -ne '0') {continue}
+    $vertices=@($candidate.SelectNodes('./Points/Point') | ForEach-Object {
+      [pscustomobject]@{X=([double]::Parse($_.GetAttribute('X'),$culture)*$factor+$check.X);Y=([double]::Parse($_.GetAttribute('Y'),$culture)*$factor+$check.Y)}
+    })
+    if ($vertices.Count -lt 3) {continue}
+    $tested++
+    $xs=$vertices | Measure-Object X -Minimum -Maximum
+    $ys=$vertices | Measure-Object Y -Minimum -Maximum
+    if ($outlinePoints.Count -gt 0 -and ($xs.Maximum -lt $obx.Minimum -or $xs.Minimum -gt $obx.Maximum -or $ys.Maximum -lt $oby.Minimum -or $ys.Minimum -gt $oby.Maximum)) {$outside++}
+    foreach ($pad in $evidence.Values) {
+      if ($pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$covered++;break}
+    }
+  }
+  $scores[$check.Name]=$covered
+  Report "Alignment preflight $($check.Name): $covered/$tested top polygons contain eligible pads; $outside outside stored outline bounds"
+}
+if ($scores.ContainsKey('Origins') -and $scores['Origins'] -gt $scores['Preserve']) {Report 'WARNING origin translation improves pad containment; review Origins mode before manufacturing.'}
+if ($CoordinateAlignment -eq 'Origins' -and $scores.ContainsKey('Origins') -and $scores['Origins'] -lt $scores['Preserve']) {throw 'Origin translation reduces pad containment. Use Preserve or verified Manual alignment.'}
+if ($scores[$CoordinateAlignment] -eq 0 -and $evidence.Count -gt 0) {Report 'WARNING selected alignment has no eligible pad containment; verify coordinates.'}
 $added=0;
 $skipped=0;
 $invalid=0;
@@ -505,10 +568,11 @@ foreach ($item in $items) {
   $pts=@($new.SelectNodes('./Points/Point'))
   if ($pts.Count -lt 3) { throw 'Fewer than three vertices' }
   foreach ($pt in $pts) {
-    if ($factor -ne 1) {
+    if ($factor -ne 1 -or $dx -ne 0 -or $dy -ne 0) {
       foreach ($axis in @('X','Y')) {
         $v=[double]::Parse($pt.GetAttribute($axis),$culture)
-        $pt.SetAttribute($axis,(Num ($v*$factor)))
+        $offset=if ($axis -eq 'X') {$dx} else {$dy}
+        $pt.SetAttribute($axis,(Num ($v*$factor+$offset)))
       }
     }
   }
@@ -568,8 +632,8 @@ if ($SequentialPriority) {
     $origin=$baseline.SelectSingleNode('/Source/Board/Settings/Origin')
     $sourceOrigin=$source.SelectSingleNode('/Source/Board/Settings/Origin')
     if ($origin -and $sourceOrigin -and $origin.SelectSingleNode('X') -and $origin.SelectSingleNode('Y') -and $sourceOrigin.SelectSingleNode('X') -and $sourceOrigin.SelectSingleNode('Y')) {
-      Report "Origin settings: destination=($($origin.X),$($origin.Y)); source=($($sourceOrigin.X),$($sourceOrigin.Y)); coordinates preserved"
-      if ($origin.X -ne $sourceOrigin.X -or $origin.Y -ne $sourceOrigin.Y) {Report 'WARNING displayed origins differ; verify geometry alignment. No translation applied.'}
+      Report "Origin settings: destination=($($origin.X),$($origin.Y)); source=($($sourceOrigin.X),$($sourceOrigin.Y)); alignment=$CoordinateAlignment"
+      if ($origin.X -ne $sourceOrigin.X -or $origin.Y -ne $sourceOrigin.Y) {Report 'WARNING displayed origins differ; verify geometry alignment using preflight results.'}
     }
     $outline=@($baseline.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
     $boardRadius=0.0
