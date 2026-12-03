@@ -821,6 +821,8 @@ $evidence=@{};
 $routes=@()
 if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative; legacy comparison)";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
 $assigned=0;
+$pouredCount=0;
+$unpouredCount=0;
 $unassigned=0;
 $reviewCount=0;
 $reviewList=New-Object 'System.Collections.Generic.List[string]'
@@ -983,6 +985,11 @@ foreach ($item in $items) {
       Report '  Scope: pad centers and route centerlines; strip area is approximate and excludes edge-only overlap, end caps and union correction.'
     }
   }
+  # Only newly imported pours with an assigned net are marked poured.
+  $pourState=if ($new.GetAttribute('NetId') -ne '-1' -and $new.GetAttribute('NetId') -ne '') {'Y'} else {'N'}
+  $new.SetAttribute('Poured',$pourState)
+  $new.SetAttribute('RegionsDone',$pourState)
+  if ($pourState -eq 'Y') {$pouredCount++} else {$unpouredCount++}
   [void]$existing.Add($signature)
   [void]$targetPours.AppendChild($new)
   if ($SequentialPriority) {
@@ -1063,6 +1070,7 @@ Report ('PERF priority ms={0:F1}' -f $phase.Elapsed.TotalMilliseconds)
 $phase.Restart()
 Report "SUMMARY detected=$($items.Count); prepared=$converted; shapesConverted=$(if ($SourceMode -eq 'Shapes') {$converted} else {0}); duplicates=$skipped; invalid=$invalid; plannedMerge=$added; existing=$initialCount; plannedTotal=$nextId"
 Report "Net assignment: assigned=$assigned; unresolved=$unassigned; enabled=$AutoAssignNet"
+Report "Pour state: plannedPoured=$pouredCount; plannedUnpoured=$unpouredCount; existingPreserved=$initialCount"
 Report "DRC REVIEW SUMMARY: $reviewCount top pours require targeted inspection"
 foreach ($entry in $reviewList) {Report "  $entry"}
 Report ('PERF summary ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
@@ -1099,6 +1107,11 @@ try {
   for($i=0;$i -lt $oldPours.Count;$i++) {
     if ((Canonical $oldPours[$i]) -cne (Canonical $newPours[$i])) { throw "Existing pour $i changed" }
   }
+  for($i=$oldPours.Count;$i -lt $newPours.Count;$i++) {
+    $node=$newPours[$i]
+    $expected=if ($node.GetAttribute('NetId') -ne '-1' -and $node.GetAttribute('NetId') -ne '') {'Y'} else {'N'}
+    if ($node.GetAttribute('Poured') -cne $expected -or $node.GetAttribute('RegionsDone') -cne $expected) {throw "New pour $i has incorrect pour state"}
+  }
   foreach ($doc in @($baseline,$check)) {
     $node=$doc.SelectSingleNode('/Source/Board/CopperPours')
     if ($node) { [void]$node.ParentNode.RemoveChild($node) }
@@ -1110,7 +1123,8 @@ $proc=[Diagnostics.Process]::GetCurrentProcess()
 try {
   Report ("PERF resources: peakWorkingMB={0:F2}; privateMB={1:F2}; handles={2}; GC0={3}; GC1={4}; GC2={5}; compiledGeometry={6}" -f ($proc.PeakWorkingSet64/1MB),($proc.PrivateMemorySize64/1MB),$proc.HandleCount,[GC]::CollectionCount(0),[GC]::CollectionCount(1),[GC]::CollectionCount(2),$script:compiledGeometry)
 } finally {$proc.Dispose()}
-Report "Verification passed: XML readable, existing pours and non-pour XML retained"
+Report "Verification passed: XML readable, existing pours and non-pour XML retained; new pour states verified"
+Report "Exported pour state: poured=$pouredCount; unpoured=$unpouredCount; existingPreserved=$initialCount"
 $status=if ($invalid -gt 0 -or $skipped -gt 0 -or $unassigned -gt 0 -or $reviewCount -gt 0) {'SUCCESS WITH WARNINGS'} else {'SUCCESS'}
 Report "$status : Merged=$added; ExportedTotal=$finalCount; Elapsed=$($timer.Elapsed.TotalSeconds) seconds; Output=$outputFull"
 } catch {
