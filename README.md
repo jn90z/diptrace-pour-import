@@ -20,7 +20,7 @@ A Windows PowerShell GUI and command-line utility that converts DXF-derived shap
 
 ## Download and installation
 
-Download the [latest published release](https://github.com/jn90z/diptrace-pour-import/releases/latest) or the [current main branch ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) for v1.2.1 testing, extract the source ZIP and keep both PowerShell scripts together. Windows PowerShell 5.1 and DipTrace PCB Layout are required; no separate geometry library is needed.
+Download the [latest published release](https://github.com/jn90z/diptrace-pour-import/releases/latest) or the [current main branch ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) for v1.2.1 testing. Extract the source ZIP and keep both PowerShell scripts together. Windows PowerShell 5.1 and DipTrace PCB Layout are required; no separate geometry library is needed.
 
 ## Quick start
 
@@ -38,7 +38,15 @@ Check coordinate alignment before merging. Translation can be corrected explicit
 
 ## Geometric Evidence Net Assignment v2.0
 
-The weighted engine evaluates candidate nets using shared geometric evidence. The legacy decision engine runs alongside it for comparison, but the weighted engine determines the exported assignment.
+The Geometric Evidence Net Assignment (GENA) algorithm is independently versioned: weighted v2.0 is authoritative, while legacy v1.0.0 runs alongside it for comparison. Application releases and algorithm versions are separate.
+
+Decision workflow:
+
+1. Collect geometric evidence from eligible pads, ratlines and traces within each pour.
+2. Group evidence by candidate net and normalize each scoring factor.
+3. Calculate weighted scores and evaluate eligibility, minimum score and winning margin.
+4. Apply the documented boundary-depth exception where applicable.
+5. Assign the selected net or leave the pour unresolved; flag uncertain assignments and legacy disagreements for review.
 
 | Evidence | Weight |
 |---|---:|
@@ -73,6 +81,15 @@ These are geometric heuristics, not proof of electrical or thermal intent.
 Auto Net Assignment is enabled by default in the GUI and optional in the CLI. It analyzes newly imported top-layer pours only; existing pours are not reassigned. No net names or component designators are hardcoded.
 
 See [NET-ASSIGNMENT.md](NET-ASSIGNMENT.md) for the detailed methodology, legacy rules, thresholds, limitations and attribution.
+
+## Selective copper pouring (v1.2.1)
+
+| Newly imported pour | Initial state in DipTrace |
+|---|---|
+| Assigned to a net (including review-flagged assignments) | Poured |
+| Unassigned or automatic assignment disabled | Unpoured |
+
+Existing destination pours retain their original state. The exporter sets and verifies both `Poured` and `RegionsDone` attributes. This provides a visual check on first open, not a substitute for electrical verification.
 
 ## Coordinate alignment
 
