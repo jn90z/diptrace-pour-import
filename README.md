@@ -27,12 +27,7 @@ Download [v1.2.0 from GitHub Releases](https://github.com/jn90z/diptrace-pour-im
 2. In a **new blank DipTrace PCB Layout**, choose **File > Import > DXF**. Select the correct units, **Import Mode: Add**, **Convert to: Top**, **Fill closed areas** and **Embedded Polygons**.
 3. Inspect the imported shapes and export the temporary layout as DipTrace XML (for example, `source_shapes.dipxml`).
 4. Separately export your complete destination PCB as DipTrace XML (for example, `original_board.dipxml`).
-5. Extract the ZIP from a tagged GitHub release and launch the GUI from Windows PowerShell:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\Start-PourImporter.ps1
-```
-
+5. In File Explorer, open the extracted release folder, right-click `Start-PourImporter.ps1`, and select **Run with PowerShell**. On Windows 11, you may need to select **Show more options** first. Keep both PowerShell scripts in the same folder. If Windows blocks the downloaded script, check its Properties for an **Unblock** option and use it only if you trust the downloaded release. Follow any applicable organizational execution-policy restrictions.
 6. Select the destination board, source XML and a new output filename. Leave Source Type on Auto unless you need to override it. Layer ID 0 normally represents top copper; verify it for your board.
 7. Auto Net Assignment and sequential priorities are enabled by default in the GUI; disable either if desired. Configure settings, then click **Merge copper pours**. Analyze Only previews the merge without writing a PCB.
 8. Open the merged XML in DipTrace. Check alignment, nets, priorities and thermal settings, repour the copper, run DRC and connectivity checks, then save as a native .dip file.
