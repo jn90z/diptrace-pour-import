@@ -631,12 +631,13 @@ function Get-RouteEvidence($doc,$pads) {
 .SYNOPSIS
     Reject disjoint bounding boxes before clipping centerlines. Aggregate contained length, estimated strip area and internal endpoint counts by net.
 #>
-function Get-RouteMetrics($vertices,$routes,$xs,$ys) {
+function Get-RouteMetrics($vertices,$routes,$xs,$ys,$containedRoutes) {
   $metrics=@{}
   foreach ($route in $routes) {
     if ([Math]::Max($route.A.X,$route.B.X) -lt $xs.Minimum -or [Math]::Min($route.A.X,$route.B.X) -gt $xs.Maximum -or [Math]::Max($route.A.Y,$route.B.Y) -lt $ys.Minimum -or [Math]::Min($route.A.Y,$route.B.Y) -gt $ys.Maximum) {continue}
     $len=Get-InsideLength $vertices $route.A $route.B
     if ($len -le 0) {continue}
+    $containedRoutes.Add($route)
     if (!$metrics.ContainsKey($route.Net)) {$metrics[$route.Net]=[pscustomobject]@{Name=$route.Name;Net=$route.Net;TraceLength=0.0;Area=0.0;RatLength=0.0;InternalRat=0;InternalTrace=0;Ids=@()}}
     $entry=$metrics[$route.Net]
     $both=(Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)
@@ -775,7 +776,8 @@ function Get-SharedPourEvidence($pour,$evidence,$routes) {
   })
   $depths=@($depths | Sort-Object Depth -Descending)
   $padDetails+=@(foreach ($candidate in $depths) {"Boundary depth: $($candidate.Group.Group[0].Name); mean nearest-edge distance=$(Num $candidate.Depth)"})
-  $metrics=Get-RouteMetrics $vertices $routes $xs $ys
+  $containedRoutes=New-Object 'System.Collections.Generic.List[object]'
+  $metrics=Get-RouteMetrics $vertices $routes $xs $ys $containedRoutes
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
     "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
   })
@@ -801,11 +803,11 @@ function Get-SharedPourEvidence($pour,$evidence,$routes) {
     if ($cg.Count -lt 2 -or -not $metrics.ContainsKey($cg.Name)) {continue}
     if (@($cg.Group | Where-Object {$_.Fraction -ge 0.70}).Count -eq 0) {continue}
     $keys=@($cg.Group | ForEach-Object {$_.Pad.Key})
-    $direct=@($routes | Where-Object {
+    $direct=@($containedRoutes | Where-Object {
       $_.Net -eq $cg.Name -and $_.PSObject.Properties['PadA'] -and $_.PadA -in $keys -and $_.PadB -in $keys -and $_.PadA -ne $_.PadB
     })
-    $rat=@($direct | Where-Object {$_.Kind -eq 'Ratline' -and (Get-InsideLength $vertices $_.A $_.B) -gt 0})
-    $trace=@($direct | Where-Object {$_.Kind -eq 'Trace' -and (Get-InsideLength $vertices $_.A $_.B) -gt 0})
+    $rat=@($direct | Where-Object {$_.Kind -eq 'Ratline'})
+    $trace=@($direct | Where-Object {$_.Kind -eq 'Trace'})
     if ($rat.Count -gt 0 -or $trace.Count -gt 0) {
       [pscustomobject]@{Group=$cg;Rat=$rat;Trace=$trace}
     }
