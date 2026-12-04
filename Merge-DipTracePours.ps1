@@ -123,6 +123,20 @@ function Assert-PourPolygon([System.Xml.XmlElement]$Pour) {
     $area+=($a.X-$xy[0].X)*($b.Y-$xy[0].Y)-($b.X-$xy[0].X)*($a.Y-$xy[0].Y)
   }
   if ($area -eq 0 -or [double]::IsNaN($area) -or [double]::IsInfinity($area)) {throw 'Invalid polygon signed area'}
+  # Nonadjacent edges may not cross or touch, including collinear overlap.
+  for ($i=0;$i -lt $xy.Count;$i++) {
+    $a=$xy[$i];$b=$xy[($i+1)%$xy.Count]
+    for ($j=$i+2;$j -lt $xy.Count;$j++) {
+      if ($i -eq 0 -and $j -eq $xy.Count-1) {continue}
+      $c=$xy[$j];$d=$xy[($j+1)%$xy.Count]
+      if ([Math]::Max($a.X,$b.X) -lt [Math]::Min($c.X,$d.X) -or [Math]::Max($c.X,$d.X) -lt [Math]::Min($a.X,$b.X) -or [Math]::Max($a.Y,$b.Y) -lt [Math]::Min($c.Y,$d.Y) -or [Math]::Max($c.Y,$d.Y) -lt [Math]::Min($a.Y,$b.Y)) {continue}
+      $o1=($b.X-$a.X)*($c.Y-$a.Y)-($b.Y-$a.Y)*($c.X-$a.X)
+      $o2=($b.X-$a.X)*($d.Y-$a.Y)-($b.Y-$a.Y)*($d.X-$a.X)
+      $o3=($d.X-$c.X)*($a.Y-$c.Y)-($d.Y-$c.Y)*($a.X-$c.X)
+      $o4=($d.X-$c.X)*($b.Y-$c.Y)-($d.Y-$c.Y)*($b.X-$c.X)
+      if ((($o1 -le 0 -and $o2 -ge 0) -or ($o1 -ge 0 -and $o2 -le 0)) -and (($o3 -le 0 -and $o4 -ge 0) -or ($o3 -ge 0 -and $o4 -le 0))) {throw "Intersecting polygon edges $i and $j"}
+    }
+  }
 }
 function Get-PolygonSignature([System.Xml.XmlElement]$Pour) {
   $points = @($Pour.SelectNodes('./Points/Point'))
@@ -166,6 +180,7 @@ function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Do
   $type = $Shape.GetAttribute('Type')
   if ($type -notin @('Polygon','FillRect','9','3')) { throw "Unsupported shape type '$type'. Only Polygon and FillRect are accepted." }
   $pts = @($Shape.SelectNodes('./Points/Point | ./Points/Item'))
+  foreach ($pt in $pts) {if ($pt.GetAttribute('Arc') -eq 'Y') {throw 'Curved source shapes require explicit arc support.'}}
   if ($type -in @('FillRect','3')) {
     if ($pts.Count -ne 2) { throw 'FillRect requires exactly 2 points.' }
     $x1=[double]::Parse($pts[0].GetAttribute('X'),$culture);
@@ -850,6 +865,8 @@ $Clearance*=$settingFactor;
 $LineWidth*=$settingFactor;
 $LineSpacing*=$settingFactor;
 $SpokeWidth*=$settingFactor
+$BoardClearance*=$settingFactor
+$MinimumArea*=($settingFactor*$settingFactor)
 foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 -or [double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid pour dimension'}}
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
 $evidence=@{};
