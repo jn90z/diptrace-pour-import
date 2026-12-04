@@ -82,7 +82,7 @@ function Read-DipXml([string]$Path) {
 .SYNOPSIS
     Normalize the document unit identifier; reject unsupported units.
 #>
-function Get-Units([System.Xml.XmlDocument]$Doc) {
+function Get-DocumentUnit([System.Xml.XmlDocument]$Doc) {
   $u = $Doc.DocumentElement.GetAttribute('Units').ToLowerInvariant()
   if ($u -eq 'in') { $u = 'inch' }
   if ($u -notin @('mm','inch','mil')) { throw "Unsupported or missing Units='$u'" }
@@ -178,7 +178,7 @@ function Get-PolygonSignature([System.Xml.XmlElement]$Pour) {
 .SYNOPSIS
     Validate dense existing pour IDs before appending; never renumber existing pours.
 #>
-function Check-Ids([System.Xml.XmlElement]$Pours) {
+function Test-PourIdSequence([System.Xml.XmlElement]$Pours) {
   $i=0
   foreach ($p in @($Pours.SelectNodes('./CopperPour'))) {
     $id = -1
@@ -211,6 +211,7 @@ function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Do
   $settings=[ordered]@{
     NetId='-1';
     Lay=[string]$Lay;
+    # The public Priority parameter supplies the default for converted shapes.
     Priority=[string]$Priority;
     Type='Solid';
     Clearance=(Num $Clearance);
@@ -773,7 +774,7 @@ function Get-RatlineEndpoint($ratline,[int]$endpoint,$pad) {
 }
 function Get-RouteEvidence($doc,$pads) {
   $routes=New-Object 'System.Collections.Generic.List[object]'
-  $tolerance=0.001*(Get-Factor 'mm' (Get-Units $doc))
+  $tolerance=0.001*(Get-Factor 'mm' (Get-DocumentUnit $doc))
   foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {
     foreach ($tr in $n.SelectNodes('./Traces/Trace')) {
       $points=@($tr.SelectNodes('./Points/Point'))
@@ -841,7 +842,7 @@ function Get-RouteEvidence($doc,$pads) {
 .SYNOPSIS
     Reject disjoint bounding boxes before clipping centerlines. Aggregate contained length, estimated strip area and internal endpoint counts by net.
 #>
-function Get-RouteMetrics($vertices,$routes,$xs,$ys,$containedRoutes) {
+function Get-RouteMetric($vertices,$routes,$xs,$ys,$containedRoutes) {
   $metrics=@{}
   foreach ($route in $routes) {
     if ([Math]::Max($route.A.X,$route.B.X) -lt $xs.Minimum -or [Math]::Min($route.A.X,$route.B.X) -gt $xs.Maximum -or [Math]::Max($route.A.Y,$route.B.Y) -lt $ys.Minimum -or [Math]::Min($route.A.Y,$route.B.Y) -gt $ys.Maximum) {continue}
@@ -1032,7 +1033,7 @@ function Get-SharedPourEvidence($pour) {
   $depths=@($depths | Sort-Object Depth -Descending)
   $padDetails+=@(foreach ($candidate in $depths) {"Boundary depth: $($candidate.Group.Group[0].Name); mean nearest-edge distance=$(Num $candidate.Depth)"})
   $containedRoutes=New-Object 'System.Collections.Generic.List[object]'
-  $metrics=Get-RouteMetrics $vertices $routes $xs $ys $containedRoutes
+  $metrics=Get-RouteMetric $vertices $routes $xs $ys $containedRoutes
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
     "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
   })
@@ -1415,8 +1416,8 @@ foreach ($layer in $target.SelectNodes('/Source/Board/CopperLayers/Lay')) {
   [void]$targetLayerIds.Add($layer.GetAttribute('Id'))
 }
 if ($targetLayerIds.Count -eq 0) {throw 'Destination has no documented copper layer definitions.'}
-$targetUnit=Get-Units $target
-$sourceUnit=Get-Units $source
+$targetUnit=Get-DocumentUnit $target
+$sourceUnit=Get-DocumentUnit $source
 $factor=Get-Factor $sourceUnit $targetUnit
 $settingFactor=if ($SettingsUnits -eq 'target') {1.0} else {Get-Factor $SettingsUnits $targetUnit}
 $Clearance*=$settingFactor;
@@ -1476,7 +1477,7 @@ Report "Coordinate alignment: $CoordinateAlignment; applied offset ($targetUnit)
 # Prepare destination pour container and duplicate index.
 $targetPours=$target.SelectSingleNode('/Source/Board/CopperPours')
 if ($null -eq $targetPours) { $targetPours=$target.CreateElement('CopperPours'); [void]$target.SelectSingleNode('/Source/Board').AppendChild($targetPours) }
-$nextId=Check-Ids $targetPours
+$nextId=Test-PourIdSequence $targetPours
 $existing=New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
 foreach ($p in @($targetPours.SelectNodes('./CopperPour'))) { [void]$existing.Add((Get-PolygonSignature $p)) }
 $sourcePours=@($source.SelectNodes('/Source/Board/CopperPours/CopperPour'))
