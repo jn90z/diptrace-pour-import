@@ -1788,6 +1788,10 @@ if ($invalid -gt 0) { throw "Merge aborted: $invalid source items failed. No out
 if ($added -eq 0) { throw "Nothing to merge (duplicates=$skipped; unsupported=$invalid). No output created." }
 $folder=[System.IO.Path]::GetDirectoryName($outputFull)
 if (-not (Test-Path -LiteralPath $folder)) { throw "Output folder does not exist: $folder" }
+# Source geometry is no longer needed after conversion and priority reporting.
+# Drop references before export/reparse so the GC can reclaim the source DOM.
+$source=$null; $sourcePours=$null; $sourceShapes=$null; $items=$null
+$item=$null; $so=$null; $sourceOrigin=$null; $candidate=$null; $group=$null
 # Export and verify that existing pours and non-pour content are retained.
 $writeSettings=New-Object System.Xml.XmlWriterSettings
 $writeSettings.Indent=$true
