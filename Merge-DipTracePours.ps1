@@ -781,6 +781,9 @@ function Get-RatlineEndpoint($ratline,[int]$endpoint,$pad) {
 function Get-RouteEvidence($doc,$pads) {
   $routes=New-Object 'System.Collections.Generic.List[object]'
   $tolerance=0.001*(Get-Factor 'mm' (Get-DocumentUnit $doc))
+  $routeTimer=[Diagnostics.Stopwatch]::StartNew()
+  $straightCount=0; $arcCount=0; $chordCount=0; $ratCount=0
+  $arcTicks=0L
   foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {
     foreach ($tr in $n.SelectNodes('./Traces/Trace')) {
       $points=@($tr.SelectNodes('./Points/Point'))
@@ -819,12 +822,17 @@ function Get-RouteEvidence($doc,$pads) {
           }
           if (-not $consistent -or -not $script:compiledGeometry) {Report "WARNING trace $traceId arc omitted: unsupported attributes or geometry fallback";continue}
           if ($q.GetAttribute('Lay') -ne '0' -or $q.GetAttribute('Jumper') -notin @('','0')) {continue}
+          $arcStart=[Diagnostics.Stopwatch]::GetTimestamp()
           try {
             $coords=[PourGeometryV2]::SubdivideArc($ax,$ay,$bx,$by,[double]::Parse($endPoint.GetAttribute('X'),$culture),[double]::Parse($endPoint.GetAttribute('Y'),$culture),$tolerance)
           } catch {Report "WARNING trace $traceId arc omitted: $($_.Exception.Message)";continue}
+          finally {$arcTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$arcStart)}
+          $arcCount++
+          $chordCount+=($coords.Length/2-1)
         } else {
           if ($q.GetAttribute('Lay') -ne '0' -or $q.GetAttribute('Jumper') -notin @('','0')) {continue}
           $coords=[double[]]@($ax,$ay,$bx,$by)
+          $straightCount++
         }
         $width=[double]::Parse($q.GetAttribute('Width'),$culture)
         # Adjacent chords share an immutable endpoint instead of allocating it twice.
@@ -844,8 +852,12 @@ function Get-RouteEvidence($doc,$pads) {
     $a=$pads[$k1];
     $b=$pads[$k2]
     if ($a.Net -ne $b.Net) {continue}
+    $ratCount++
     $routes.Add([pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');PadA=$k1;PadB=$k2;A=(Get-RatlineEndpoint $rl 1 $a);B=(Get-RatlineEndpoint $rl 2 $b);Width=0.0})
   }
+  $routeTimer.Stop()
+  $arcMs=1000.0*$arcTicks/[Diagnostics.Stopwatch]::Frequency
+  Report ('Route evidence profile: straight={0}; arcs={1}; arcChords={2}; ratlines={3}; buildMs={4:F1}; subdivisionMs={5:F1}' -f $straightCount,$arcCount,$chordCount,$ratCount,$routeTimer.Elapsed.TotalMilliseconds,$arcMs)
   return $routes
 }
 <#
