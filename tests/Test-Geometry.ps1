@@ -29,4 +29,28 @@ foreach ($middle in @(1.0,-1.0)) {
   }
   Write-Host 'PASS: Arc direction and sagitta'
 }
+# Independent expected sample counts and coordinate checks.
+foreach ($shape in @('Rectangle','Ellipse','Obround')) {
+  $local=[PourGeometryV2]::LocalSamples(2,1,$shape,0)
+  $snapshot=[double[]]$local.Clone()
+  Assert-True ($local.Length -gt 0 -and $local.Length -le 512 -and $local.Length%2 -eq 0) "Valid sample count: $shape"
+  if ($shape -eq 'Rectangle') {Assert-True ($local.Length -eq 512) 'Rectangle has 256 samples'}
+  foreach ($angle in @(0.0,([Math]::PI/2),(-[Math]::PI/4))) {
+    $world=[PourGeometryV2]::TransformSamples($local,3,4,$angle)
+    Assert-True ($world.Length -eq $local.Length) "Transform preserves sample count: $shape"
+    for ($i=0;$i -lt $local.Length;$i+=2) {
+      $ex=3+$snapshot[$i]*[Math]::Cos($angle)-$snapshot[$i+1]*[Math]::Sin($angle)
+      $ey=4+$snapshot[$i]*[Math]::Sin($angle)+$snapshot[$i+1]*[Math]::Cos($angle)
+      if ([Math]::Abs($world[$i]-$ex) -gt 1e-12 -or [Math]::Abs($world[$i+1]-$ey) -gt 1e-12) {throw 'Incorrect sample transformation'}
+      if ($local[$i] -ne $snapshot[$i] -or $local[$i+1] -ne $snapshot[$i+1]) {throw 'Shared sample template mutated'}
+    }
+    $full=[double[]]@(0,0,8,0,8,8,0,8)
+    $empty=[double[]]@(10,10,12,10,12,12,10,12)
+    Assert-True ([PourGeometryV2]::Coverage($full,$world) -eq 1) 'Full coverage'
+    Assert-True ([PourGeometryV2]::Coverage($empty,$world) -eq 0) 'Zero coverage'
+  }
+}
+$rect=[PourGeometryV2]::LocalSamples(2,2,'Rectangle',0)
+$half=[double[]]@(-2,-2,0,-2,0,2,-2,2)
+Assert-True ([PourGeometryV2]::Coverage($half,$rect) -eq 0.5) 'Half coverage'
 Write-Host 'All geometry regression checks passed.'
