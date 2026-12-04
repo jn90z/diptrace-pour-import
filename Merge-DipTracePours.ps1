@@ -1800,7 +1800,8 @@ $writeSettings.CloseOutput=$true
 $writer=[System.Xml.XmlWriter]::Create($outputFull,$writeSettings)
 try { $target.Save($writer) } finally { $writer.Dispose() }
 $check=Read-DipXml $outputFull
-$finalCount=@($check.SelectNodes('/Source/Board/CopperPours/CopperPour')).Count
+$newPours=$check.SelectNodes('/Source/Board/CopperPours/CopperPour')
+$finalCount=$newPours.Count
 if ($finalCount -ne $nextId) { Remove-Item -LiteralPath $outputFull -Force;throw "Verification failed: expected $nextId pours, found $finalCount." }
 # Compare non-pour XML and existing pour nodes after normalizing formatting.
 <#
@@ -1809,7 +1810,6 @@ if ($finalCount -ne $nextId) { Remove-Item -LiteralPath $outputFull -Force;throw
 #>
 
 try {
-  $newPours=@($check.SelectNodes('/Source/Board/CopperPours/CopperPour'))
   for($i=0;$i -lt $oldPours.Count;$i++) {
     if ($oldPours[$i] -cne (Canonical $newPours[$i])) { throw "Existing pour $i changed" }
   }
