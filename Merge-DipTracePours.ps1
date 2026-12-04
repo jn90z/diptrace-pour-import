@@ -280,7 +280,7 @@ function Get-PadEvidence($doc) {
           if ($stack -and $stack.HasAttribute('Width') -and $stack.HasAttribute('Height')) {
             $shape=$stack.GetAttribute('Shape')
             $shape=switch ($shape) {'0' {'Ellipse'} '1' {'Obround'} '2' {'Rectangle'} '3' {'Polygon'} '4' {'D-shape'} '20' {'Fiducial'} default {$shape}}
-            $template=[pscustomobject]@{Shape=$shape;W=[double]::Parse($stack.GetAttribute('Width'),$culture);H=[double]::Parse($stack.GetAttribute('Height'),$culture);Stack=$stack}
+            $template=[pscustomobject]@{Shape=$shape;W=[double]::Parse($stack.GetAttribute('Width'),$culture);H=[double]::Parse($stack.GetAttribute('Height'),$culture);Stack=$stack;HasTerminals=($null -ne $styles[$styleKey].SelectSingleNode('./Terminals/* | ./MainStack/Terminals/*'))}
           }
         }
         $surfaceTemplates[$styleKey]=$template
@@ -288,7 +288,7 @@ function Get-PadEvidence($doc) {
       $template=$surfaceTemplates[$styleKey]
       if ($template -and $template.Shape -eq 'Polygon' -and -not $template.PSObject.Properties['PolygonSamples']) {
         $samples=$null
-        if ($script:compiledGeometry -and -not $template.Stack.SelectSingleNode('./Terminals/*')) {
+        if ($script:compiledGeometry -and -not $template.HasTerminals) {
           try {
             $ring=New-Object 'System.Collections.Generic.List[double]'
             foreach ($point in $template.Stack.SelectNodes('./Points/Point')) {
@@ -755,6 +755,8 @@ function Get-PadEdgeDepth($vertices,$pad) {
 # Unsupported shapes retain center-only evidence; supported offsets affect copper coverage only.
 function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   $p=$pad.Surface
+  # Do not estimate partial copper geometry for compound pads until all terminals are supported.
+  if ($p -and $p.CoverageTemplate.HasTerminals) {return -1.0}
   if ($p -and $p.Shape -eq 'Polygon') {
     $ct=$p.CoverageTemplate
     if (-not $script:compiledGeometry -or -not $ct.PolygonSamples) {return -1.0}
@@ -888,7 +890,7 @@ function Get-SharedPourEvidence($pour,$evidence,$routes) {
     if ($pad.Lay -ne $lay) {continue}
     $fraction=Get-PadCoverage $vertices $pad $xs $ys
     if ($fraction -lt 0) {
-      $shape=if ($pad.Surface) {$pad.Surface.Shape} else {'missing stack'}
+      $shape=if ($pad.Surface) {if ($pad.Surface.CoverageTemplate.HasTerminals) {'compound terminal geometry'} else {$pad.Surface.Shape}} else {'missing stack'}
       $unsupportedCoverage.Add("Coverage unavailable: $($pad.RefDes) padId=$($pad.PadId) $($pad.Name); shape=$shape")
     }
     if ($fraction -ge 0.15) {
