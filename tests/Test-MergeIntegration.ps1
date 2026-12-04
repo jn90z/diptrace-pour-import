@@ -29,6 +29,19 @@ try {
   [void]$new.ParentNode.RemoveChild($new)
   if ($before.DocumentElement.OuterXml -cne $after.DocumentElement.OuterXml) {throw 'Non-pour XML changed'}
   Write-Host 'PASS: full synthetic merge and input immutability'
+  # Negative paths must never overwrite inputs or an existing output.
+  $outputHash=(Get-FileHash $output).Hash
+  foreach ($protectedPath in @($target,$source,$output)) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $protectedPath -SourceMode Shapes 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) {throw 'Protected output path unexpectedly accepted'}
+    if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash -or (Get-FileHash $output).Hash -ne $outputHash) {throw 'Protected file changed'}
+  }
+  $previewOutput=Join-Path $dir 'preview.dipxml'
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $previewOutput -SourceMode Shapes -AnalyzeOnly
+  if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $previewOutput)) {throw 'AnalyzeOnly exported PCB or failed'}
+  if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'AnalyzeOnly changed input'}
+  Write-Host 'PASS: protected output paths and AnalyzeOnly immutability'
+
   # Two connected pads inside the incoming polygon; a competing net outside.
   $targetXml=$targetXml.Replace('<Library/>','<Library><PadStyle Name="S"><MainStack Shape="Rectangle" Width="0.1" Height="0.1"/></PadStyle><Pattern PatternStyle="P"><Pads><Pad Id="1" Side="Top" Style="S" X="0" Y="0"/></Pads></Pattern></Library>')
   $targetXml=$targetXml.Replace('<Components/>','<Components><Component Id="0" PatternStyle="P" Side="Top" X="1.2" Y="1.5"><RefDes>A1</RefDes><Pads><Pad Id="1" NetId="0"/></Pads></Component><Component Id="1" PatternStyle="P" Side="Top" X="1.8" Y="1.5"><RefDes>A2</RefDes><Pads><Pad Id="1" NetId="0"/></Pads></Component><Component Id="2" PatternStyle="P" Side="Top" X="3" Y="3"><RefDes>B1</RefDes><Pads><Pad Id="1" NetId="1"/></Pads></Component></Components>')
