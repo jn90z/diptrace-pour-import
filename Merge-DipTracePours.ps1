@@ -1454,13 +1454,22 @@ function Get-NonPourFingerprint([System.Xml.XmlDocument]$doc) {
     if ($node) {[void]$parent.InsertBefore($node,$next)}
   }
 }
+$initStage=[Diagnostics.Stopwatch]::StartNew()
 try {Initialize-XmlFingerprintEngine} catch {Report "WARNING compiled XML fingerprint unavailable; using PowerShell fallback: $($_.Exception.Message)"}
+$fingerprintCompileMs=$initStage.Elapsed.TotalMilliseconds
+$initStage.Restart()
 $target=Read-DipXml $targetFull
+$targetLoadMs=$initStage.Elapsed.TotalMilliseconds
+$initStage.Restart()
 $baselineFingerprint=Get-NonPourFingerprint $target
 $oldPours=@($target.SelectNodes('/Source/Board/CopperPours/CopperPour') | ForEach-Object {Canonical $_})
 $existingPriorities=@{}
 foreach ($old in $target.SelectNodes('/Source/Board/CopperPours/CopperPour')) {$existingPriorities[$old.GetAttribute('Priority')]=$true}
+$baselineMs=$initStage.Elapsed.TotalMilliseconds
+$initStage.Restart()
 $source=Read-DipXml $sourceFull
+$sourceLoadMs=$initStage.Elapsed.TotalMilliseconds
+$padBuildMs=0.0; $routeBuildMs=0.0
 $targetLayerIds=New-Object 'System.Collections.Generic.HashSet[string]'
 foreach ($layer in $target.SelectNodes('/Source/Board/CopperLayers/Lay')) {
   [void]$targetLayerIds.Add($layer.GetAttribute('Id'))
@@ -1489,9 +1498,13 @@ $evidence=@{};
 $routes=@()
 if ($AutoAssignNet) {
   Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative; legacy comparison)"
+  $initStage.Restart()
   $evidence=Get-PadEvidence $target
+  $padBuildMs=$initStage.Elapsed.TotalMilliseconds
   Report "Footprint pad evidence count: $($evidence.Count)"
+  $initStage.Restart()
   $routes=@(Get-RouteEvidence $target $evidence)
+  $routeBuildMs=$initStage.Elapsed.TotalMilliseconds
   Report "Route evidence records: $($routes.Count)"
 }
 $assigned=0;
@@ -1540,10 +1553,17 @@ foreach ($group in @($sourceShapes | Group-Object -Property { $_.GetAttribute('T
 $initialCount=$nextId
 if ($items.Count -eq 0) { throw "No $SourceMode found in source XML." }
 # Preflight compares actual top-pad containment, without changing source XML.
-if (-not $AutoAssignNet) {$evidence=Get-PadEvidence $target}
+if (-not $AutoAssignNet) {
+  $initStage.Restart()
+  $evidence=Get-PadEvidence $target
+  $padBuildMs=$initStage.Elapsed.TotalMilliseconds
+}
+$initStage.Restart()
 $script:padIndex=New-EvidenceIndex @($evidence.Values)
 if ($AutoAssignNet) {$script:routeIndex=New-EvidenceIndex $routes -Routes}
+$indexBuildMs=$initStage.Elapsed.TotalMilliseconds
 Report "Spatial bounds index active: $script:compiledGeometry"
+$initStage.Restart()
 $checks=@([pscustomobject]@{Name='Preserve';X=0.0;Y=0.0})
 if ($hasOrigins -and ($originDx -ne 0 -or $originDy -ne 0)) {$checks+= [pscustomobject]@{Name='Origins';X=$originDx;Y=$originDy}}
 if ($CoordinateAlignment -eq 'Manual') {$checks+= [pscustomobject]@{Name='Manual';X=$dx;Y=$dy}}
@@ -1586,6 +1606,8 @@ $invalid=0;
 $processed=0;
 $converted=0
 $priorityCandidates=New-Object 'System.Collections.Generic.List[object]'
+$preflightMs=$initStage.Elapsed.TotalMilliseconds
+Report ('Initialization profile: fingerprintCompileMs={0:F1}; targetLoadMs={1:F1}; baselineMs={2:F1}; sourceLoadMs={3:F1}; padBuildMs={4:F1}; routeBuildMs={5:F1}; indexBuildMs={6:F1}; preflightMs={7:F1}' -f $fingerprintCompileMs,$targetLoadMs,$baselineMs,$sourceLoadMs,$padBuildMs,$routeBuildMs,$indexBuildMs,$preflightMs)
 Report ('PERF initialization ms={0:F1}' -f $phase.Elapsed.TotalMilliseconds)
 $phase.Restart()
 foreach ($item in $items) {
