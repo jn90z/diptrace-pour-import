@@ -592,6 +592,17 @@ public static class PourGeometryV2 {
   public static double[] Samples(double x,double y,double w,double h,double angle,string shape,double corner) {
     return TransformSamples(LocalSamples(w,h,shape,corner),x,y,angle);
   }
+  // Transform shared local samples on demand, without allocating a per-pad array.
+  public static double CoverageTransformed(double[] xy,double[] local,double x,double y,double angle) {
+    if(local.Length==0) return -1;
+    double c=Math.Cos(angle),sn=Math.Sin(angle);
+    int inside=0;
+    for(int i=0;i<local.Length;i+=2) {
+      double u=local[i],v=local[i+1];
+      if(Inside(xy,x+u*c-v*sn,y+u*sn+v*c)) inside++;
+    }
+    return inside/(double)(local.Length/2);
+  }
   public static double Coverage(double[] xy,double[] samples) {
     if(samples.Length==0) return -1;
     int inside=0;
@@ -846,10 +857,7 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
     $radius=$ct.CompoundRadius
     if ($pad.X+$radius -lt $xs.Minimum -or $pad.X-$radius -gt $xs.Maximum -or $pad.Y+$radius -lt $ys.Minimum -or $pad.Y-$radius -gt $ys.Maximum) {return 0.0}
     Update-PolygonCache $vertices
-    if (-not $pad.PSObject.Properties['CompiledSamples']) {
-      $pad | Add-Member -NotePropertyName CompiledSamples -NotePropertyValue ([PourGeometryV2]::TransformSamples($ct.CompoundSamples,$pad.X,$pad.Y,$p.Angle))
-    }
-    return [PourGeometryV2]::Coverage($script:lastXY,$pad.CompiledSamples)
+    return [PourGeometryV2]::CoverageTransformed($script:lastXY,$ct.CompoundSamples,$pad.X,$pad.Y,$p.Angle)
   }
   if ($p -and $p.Shape -eq 'Polygon') {
     $ct=$p.CoverageTemplate
@@ -858,10 +866,7 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
     $radius=$ct.PolygonRadius
     if ($cx+$radius -lt $xs.Minimum -or $cx-$radius -gt $xs.Maximum -or $cy+$radius -lt $ys.Minimum -or $cy-$radius -gt $ys.Maximum) {return 0.0}
     Update-PolygonCache $vertices
-    if (-not $pad.PSObject.Properties['CompiledSamples']) {
-      $pad | Add-Member -NotePropertyName CompiledSamples -NotePropertyValue ([PourGeometryV2]::TransformSamples($ct.PolygonSamples,$cx,$cy,$p.Angle))
-    }
-    return [PourGeometryV2]::Coverage($script:lastXY,$pad.CompiledSamples)
+    return [PourGeometryV2]::CoverageTransformed($script:lastXY,$ct.PolygonSamples,$cx,$cy,$p.Angle)
   }
   if (-not $p -or $p.W -le 0 -or $p.H -le 0 -or $p.Shape -notin @('Rectangle','Ellipse','Obround')) {return -1.0}
   if (-not $p.PSObject.Properties['CoverageTemplate']) {throw 'Missing shared coverage template'}
