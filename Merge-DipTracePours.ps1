@@ -1071,8 +1071,36 @@ function Get-NonPourFingerprint([System.Xml.XmlDocument]$doc) {
   }
   $sha=[System.Security.Cryptography.SHA256]::Create()
   try {
-    $normalized=Canonical $doc.DocumentElement
-    return [Convert]::ToBase64String($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($normalized)))
+    $settings=New-Object System.Xml.XmlWriterSettings
+    $settings.Encoding=New-Object System.Text.UTF8Encoding($false)
+    $settings.OmitXmlDeclaration=$true
+    $settings.Indent=$false
+    $settings.CloseOutput=$false
+    $stream=New-Object System.Security.Cryptography.CryptoStream([System.IO.Stream]::Null,$sha,[System.Security.Cryptography.CryptoStreamMode]::Write)
+    try {
+      $reader=New-Object System.Xml.XmlNodeReader($doc.DocumentElement)
+      try {
+        $writer=[System.Xml.XmlWriter]::Create($stream,$settings)
+        try {
+          while (-not $reader.EOF) {
+            if ($reader.ReadState -eq [System.Xml.ReadState]::Initial) {[void]$reader.Read();continue}
+            if ($reader.NodeType -eq [System.Xml.XmlNodeType]::Whitespace) {[void]$reader.Read();continue}
+            switch ($reader.NodeType) {
+              ([System.Xml.XmlNodeType]::Element) {
+                $writer.WriteStartElement($reader.Prefix,$reader.LocalName,$reader.NamespaceURI)
+                $writer.WriteAttributes($reader,$true)
+                if ($reader.IsEmptyElement) {$writer.WriteEndElement()}
+                [void]$reader.Read()
+              }
+              ([System.Xml.XmlNodeType]::EndElement) {$writer.WriteFullEndElement();[void]$reader.Read()}
+              default {$writer.WriteNode($reader,$true)}
+            }
+          }
+        } finally {$writer.Dispose()}
+      } finally {$reader.Dispose()}
+      $stream.FlushFinalBlock()
+      return [Convert]::ToBase64String($sha.Hash)
+    } finally {$stream.Dispose()}
   } finally {
     $sha.Dispose()
     if ($node) {[void]$parent.InsertBefore($node,$next)}
