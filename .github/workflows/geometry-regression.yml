@@ -21,3 +21,19 @@ jobs:
       - name: End-to-end merge and input immutability
         shell: powershell
         run: .\tests\Test-MergeIntegration.ps1
+      - name: PowerShell static analysis
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force -Repository PSGallery
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
+          $findings = @(foreach ($path in @('Merge-DipTracePours.ps1','Start-PourImporter.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path), [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+            Invoke-ScriptAnalyzer -Path $path
+          })
+          $findings | Format-Table Severity, RuleName, ScriptName, Line, Message -Wrap
+          Write-Host "Static analysis findings: $($findings.Count)"
+          if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
