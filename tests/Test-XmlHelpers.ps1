@@ -6,7 +6,7 @@ $path=Join-Path (Split-Path $PSScriptRoot -Parent) 'Merge-DipTracePours.ps1'
 $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
 if ($errors.Count) {throw ($errors | Out-String)}
-foreach ($name in @('Get-Units','Get-Factor','Get-RatlineEndpoint','Canonical','Get-NonPourFingerprint')) {
+foreach ($name in @('Get-Units','Get-Factor','Get-RatlineEndpoint','Canonical','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
   $nodes=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true))
   if ($nodes.Count -ne 1) {throw "Expected exactly one function: $name"}
   . ([scriptblock]::Create($nodes[0].Extent.Text))
@@ -59,4 +59,30 @@ $formatted=New-Object System.Xml.XmlDocument
 $formatted.PreserveWhitespace=$true
 $formatted.LoadXml("<Source>  <Board>  <Nets/>  </Board>  </Source>")
 Assert-True ((Get-NonPourFingerprint $plain) -ceq (Get-NonPourFingerprint $formatted)) 'Insignificant formatting ignored'
+# Compute fallback fingerprints before loading the compiled type.
+$fixtures=@(
+  '<Source><Board><Nets/></Board></Source>',
+  '<Source><Board><Nets></Nets></Board></Source>',
+  '<Source xmlns:p="urn:test"><Board><p:Item p:Id="1"/></Board></Source>',
+  '<Source><Board><Name>&#x03A9; &#x4E2D;</Name></Board></Source>',
+  '<Source><Board><Name xml:space="preserve">  </Name></Board></Source>',
+  '<Source><Board><!--comment--><Name><![CDATA[a<b]]></Name></Board></Source>',
+  '<Source><Board><CopperPours><CopperPour Id="0"/></CopperPours><Nets/></Board></Source>'
+)
+$cases=@(foreach ($fixture in $fixtures) {
+  $d=New-Object System.Xml.XmlDocument
+  $d.PreserveWhitespace=$true
+  $d.LoadXml($fixture)
+  [pscustomobject]@{Document=$d;Original=$d.OuterXml;Fallback=(Get-NonPourFingerprint $d)}
+})
+Initialize-XmlFingerprintEngine
+Assert-True ($null -ne ('PourXmlFingerprint' -as [type])) 'Compiled fingerprint type loaded'
+for ($i=0;$i -lt $cases.Count;$i++) {
+  $case=$cases[$i]
+  Assert-True ((Get-NonPourFingerprint $case.Document) -ceq $case.Fallback) "Compiled and fallback parity: fixture $i"
+  Assert-True ($case.Document.OuterXml -ceq $case.Original) "Document unchanged: fixture $i"
+}
+Assert-True ($cases[0].Fallback -ceq $cases[1].Fallback) 'Empty element syntax equivalent'
+$changed=[xml]'<Source><Board><Name xml:space="preserve"> </Name></Board></Source>'
+Assert-True ((Get-NonPourFingerprint $changed) -cne $cases[4].Fallback) 'Significant whitespace change detected'
 Write-Host 'All XML helper regression checks passed.'
