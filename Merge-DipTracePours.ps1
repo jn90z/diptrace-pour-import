@@ -663,14 +663,20 @@ public static class PourGeometryV2 {
   public static double Length(double[] xy,double ax,double ay,double bx,double by) {
     double dx=bx-ax,dy=by-ay,length=Math.Sqrt(dx*dx+dy*dy);
     if(length==0) return 0;
-    var cuts=new List<double>(); cuts.Add(0);cuts.Add(1);
+    // Most short chords do not cross a polygon edge. Allocate cuts only on demand.
+    List<double> cuts=null;
     for(int i=0;i<xy.Length;i+=2) {
       int j=(i+2)%xy.Length;
       double ex=xy[j]-xy[i],ey=xy[j+1]-xy[i+1],den=dx*ey-dy*ex;
       if(Math.Abs(den)<ParallelCrossProductTolerance) continue;
       double ux=xy[i]-ax,uy=xy[i+1]-ay,t=(ux*ey-uy*ex)/den,s=(ux*dy-uy*dx)/den;
-      if(t>0 && t<1 && s>=0 && s<=1) cuts.Add(t);
+      if(t>0 && t<1 && s>=0 && s<=1) {
+        if(cuts==null) {cuts=new List<double>();cuts.Add(0);cuts.Add(1);}
+        cuts.Add(t);
+      }
     }
+    // Same midpoint and full interval length as the original [0,1] cut list.
+    if(cuts==null) return Inside(xy,ax+0.5*dx,ay+0.5*dy) ? length : 0;
     cuts.Sort(); double result=0,prev=cuts[0];
     for(int i=1;i<cuts.Count;i++) {
       double next=cuts[i]; if(next==prev) continue;
