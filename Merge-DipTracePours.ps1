@@ -425,11 +425,18 @@ try {
   Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
+// Geometry operates on interleaved X/Y doubles in destination document units.
+// Angles are radians. These routines produce evidence, not exported copper boundaries.
 public static class PourGeometryV2 {
+  // Preserve historical absolute tolerances; these are not unit-normalized.
+  private const double BoundaryDistanceSquared = 1e-14;
+  private const double ParallelCrossProductTolerance = 1e-15;
+  private const double CoincidentVertexTolerance = 1e-12;
   // Three-point circular arc, traversed from A through M to B.
   // Tolerance is maximum chord sagitta in document units.
   public static double[] SubdivideArc(double ax,double ay,double mx,double my,double bx,double by,double tolerance) {
     if(!(tolerance>0) || double.IsInfinity(tolerance)) throw new ArgumentException("Invalid arc tolerance");
+    // Solve the circumcenter relative to A to reduce cancellation from large offsets.
     double ux=mx-ax,uy=my-ay,vx=bx-ax,vy=by-ay;
     double det=2*(ux*vy-uy*vx);
     if(det==0 || double.IsNaN(det) || double.IsInfinity(det)) throw new ArgumentException("Degenerate arc");
@@ -440,7 +447,9 @@ public static class PourGeometryV2 {
     double start=Math.Atan2(-cy,-cx),mid=Math.Atan2(uy-cy,ux-cx),end=Math.Atan2(vy-cy,vx-cx);
     double turn=2*Math.PI;
     double sweep=(end-start+turn)%turn, middle=(mid-start+turn)%turn;
+    // Select the signed sweep that actually passes through the middle point.
     if(middle>sweep) sweep-=turn;
+    // Invert the chord sagitta formula; cap the angular step independently.
     double step=4*Math.Asin(Math.Sqrt(Math.Min(1,tolerance/(2*radius))));
     step=Math.Min(step,Math.PI/2);
     double count=Math.Ceiling(Math.Abs(sweep)/step);
@@ -494,6 +503,8 @@ public static class PourGeometryV2 {
     return (a<=0 && b>=0)||(a>=0 && b<=0);
   }
 
+  // Strict interior test: points within the historical boundary tolerance are excluded.
+  // The half-open ray crossing rule avoids counting a shared vertex twice.
   public static bool Inside(double[] xy, double x, double y) {
     bool inside=false;
     int n=xy.Length/2;
@@ -503,7 +514,7 @@ public static class PourGeometryV2 {
       double dx=bx-ax, dy=by-ay, len2=dx*dx+dy*dy;
       if(len2>0) {
         double t=Math.Max(0,Math.Min(1,((x-ax)*dx+(y-ay)*dy)/len2));
-        if(Math.Pow(x-ax-t*dx,2)+Math.Pow(y-ay-t*dy,2)<1e-14) return false;
+        if(Math.Pow(x-ax-t*dx,2)+Math.Pow(y-ay-t*dy,2)<BoundaryDistanceSquared) return false;
       }
       if((ay>y)!=(by>y) && x<(bx-ax)*(y-ay)/(by-ay)+ax) inside=!inside;
     }
@@ -528,6 +539,7 @@ public static class PourGeometryV2 {
       hits.Sort(); return hits.ToArray();
     }
   }
+  // Deterministic 16 x 16 cell-center samples in pad-local coordinates.
   public static double[] LocalSamples(double w,double h,string shape,double corner) {
     var samples=new List<double>(512);
     double rr=Math.Min(w,h)/2;
@@ -546,9 +558,8 @@ public static class PourGeometryV2 {
     }
     return samples.ToArray();
   }
-  // Sample the union of simple polygon rings on a common, bounded grid.
-  // Each cell contributes once, even when multiple copper surfaces overlap.
   // Polygonal approximation of supported primitive copper shapes.
+  // Ellipses use 64 vertices; rounded corners use 16 intervals per quadrant.
   public static double[] PrimitiveRing(double w,double h,string shape,double corner) {
     if(!(w>0)||!(h>0)||double.IsInfinity(w)||double.IsInfinity(h))
       throw new ArgumentException("Invalid primitive dimensions");
@@ -570,14 +581,16 @@ public static class PourGeometryV2 {
         double a=(q+i/16.0)*Math.PI/2;
         double x=cx+r*Math.Cos(a),y=cy+r*Math.Sin(a);
         int n=ring.Count;
-        if(n>=2 && Math.Abs(x-ring[n-2])<=1e-12 && Math.Abs(y-ring[n-1])<=1e-12) continue;
+        if(n>=2 && Math.Abs(x-ring[n-2])<=CoincidentVertexTolerance && Math.Abs(y-ring[n-1])<=CoincidentVertexTolerance) continue;
         ring.Add(x);ring.Add(y);
       }
     }
     int count=ring.Count;
-    if(Math.Abs(ring[0]-ring[count-2])<=1e-12 && Math.Abs(ring[1]-ring[count-1])<=1e-12) ring.RemoveRange(count-2,2);
+    if(Math.Abs(ring[0]-ring[count-2])<=CoincidentVertexTolerance && Math.Abs(ring[1]-ring[count-1])<=CoincidentVertexTolerance) ring.RemoveRange(count-2,2);
     return ring.ToArray();
   }
+  // Sample the union of simple polygon rings on a common, bounded grid.
+  // Count each cell once, even where copper surfaces overlap. This is not Boolean polygon union.
   public static double[] UnionSamples(double[][] rings, int resolution) {
     if(rings==null || rings.Length==0 || resolution<1 || resolution>256)
       throw new ArgumentException("Invalid union sampling input");
@@ -632,6 +645,7 @@ public static class PourGeometryV2 {
     for(int i=0;i<samples.Length;i+=2) if(Inside(xy,samples[i],samples[i+1])) inside++;
     return inside/(double)(samples.Length/2);
   }
+  // Minimum Euclidean distance to a finite polygon edge, using clamped projection.
   public static double Depth(double[] xy,double x,double y) {
     double nearest=double.PositiveInfinity;
     for(int i=0;i<xy.Length;i+=2) {
@@ -643,6 +657,8 @@ public static class PourGeometryV2 {
     }
     return nearest;
   }
+  // Clip a segment by splitting at edge intersections and testing interval midpoints.
+  // Returned length measures the centerline, not exact copper contact area.
   public static double Length(double[] xy,double ax,double ay,double bx,double by) {
     double dx=bx-ax,dy=by-ay,length=Math.Sqrt(dx*dx+dy*dy);
     if(length==0) return 0;
@@ -650,7 +666,7 @@ public static class PourGeometryV2 {
     for(int i=0;i<xy.Length;i+=2) {
       int j=(i+2)%xy.Length;
       double ex=xy[j]-xy[i],ey=xy[j+1]-xy[i+1],den=dx*ey-dy*ex;
-      if(Math.Abs(den)<1e-15) continue;
+      if(Math.Abs(den)<ParallelCrossProductTolerance) continue;
       double ux=xy[i]-ax,uy=xy[i+1]-ay,t=(ux*ey-uy*ex)/den,s=(ux*dy-uy*dx)/den;
       if(t>0 && t<1 && s>=0 && s<=1) cuts.Add(t);
     }
