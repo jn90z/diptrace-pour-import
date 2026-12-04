@@ -229,6 +229,7 @@ function Get-PadEvidence($doc) {
   $result=@{}
   $patternPadIndex=@{}
   $surfaceTemplates=@{}
+  $localPadTemplates=@{}
   foreach ($c in $doc.SelectNodes('/Source/Board/Components/Component')) {
     if ($c.GetAttribute('Side') -ne 'Top') {continue}
     $style=$c.GetAttribute('PatternStyle')
@@ -250,6 +251,12 @@ function Get-PadEvidence($doc) {
     $sinAngle = [Math]::Sin($a)
     $x=[double]::Parse($c.GetAttribute('X'),$culture);
     $y=[double]::Parse($c.GetAttribute('Y'),$culture)
+    $ref=$c.SelectSingleNode('./RefDes')
+    $refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
+    if (-not $localPadTemplates.ContainsKey($style)) {
+      $localPadTemplates[$style]=New-Object 'System.Collections.Generic.Dictionary[string,object]' ([System.StringComparer]::Ordinal)
+    }
+    $localPads=$localPadTemplates[$style]
     foreach ($p in $c.SelectNodes('./Pads/Pad')) {
       $id=$p.GetAttribute('NetId')
       if (!$nets.ContainsKey($id)) {continue}
@@ -257,11 +264,13 @@ function Get-PadEvidence($doc) {
       if (-not $footprintPads.ContainsKey($padId)) {throw "Missing footprint pad $style/$padId"}
       $f=$footprintPads[$padId]
       if ($f.GetAttribute('Side') -ne 'Top') {continue}
-      $u=[double]::Parse($f.GetAttribute('X'),$culture);
-      $v=[double]::Parse($f.GetAttribute('Y'),$culture)
+      if (-not $localPads.ContainsKey($padId)) {
+        $localPads.Add($padId,[pscustomobject]@{X=[double]::Parse($f.GetAttribute('X'),$culture);Y=[double]::Parse($f.GetAttribute('Y'),$culture)})
+      }
+      $local=$localPads[$padId]
+      $u=$local.X
+      $v=$local.Y
       $key=$c.GetAttribute('Id')+':'+$padId
-      $ref=$c.SelectSingleNode('./RefDes');
-      $refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
       $surface=$null
       $styleKey=$f.GetAttribute('Style')
       if (-not $surfaceTemplates.ContainsKey($styleKey)) {
@@ -279,7 +288,12 @@ function Get-PadEvidence($doc) {
       $template=$surfaceTemplates[$styleKey]
       if ($null -ne $template) {
         $pa=$a
-        if ($f.HasAttribute('Angle')) {$pa+=[double]::Parse($f.GetAttribute('Angle'),$culture)}
+        if (-not $local.PSObject.Properties['Angle']) {
+          $localAngle=0.0
+          if ($f.HasAttribute('Angle')) {$localAngle=[double]::Parse($f.GetAttribute('Angle'),$culture)}
+          $local | Add-Member -NotePropertyName Angle -NotePropertyValue $localAngle
+        }
+        $pa+=$local.Angle
         $surface=[pscustomobject]@{Shape=$template.Shape;W=$template.W;H=$template.H;Angle=$pa;Stack=$template.Stack}
       }
       $result[$key]=[pscustomobject]@{Surface=$surface;RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
