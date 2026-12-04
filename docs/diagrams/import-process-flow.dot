@@ -1,0 +1,31 @@
+digraph G {
+ graph [rankdir=TB,bgcolor=white,pad=.3, nodesep=.3,ranksep=.4,fontname="DejaVu Sans",label="DipTrace Pour Import | End-to-end process",labelloc=t,fontsize=22];
+ node [shape=box,style="rounded,filled",fillcolor="#eaf2fa",color="#365675",fontname="DejaVu Sans",fontsize=11]; edge [fontname="DejaVu Sans",fontsize=10];
+ start [shape=oval,label="Start: source and destination DIPXML + options",fillcolor="#d9f0df"];
+ init [label="Validate new output path; load XML and clone baseline\nValidate dimensions, units and conversion permission\nCheck existing pour IDs; build duplicate index\nAuto source mode: existing source pours preferred, else shapes\nCompile geometry helpers (PowerShell fallback); index evidence"];
+ align [label="Explicit alignment selection\nPreserve (default): zero offset\nOrigins: destination origin − scaled source origin\nManual: supplied X/Y in destination units\nTransform = source × unit factor + offset"];
+ pre [label="Preflight: compare top-pad containment and stored outline bounds\nPreserve vs available Origins; Manual if selected\nWarn if Origins improves or selected mode has no pad hits"];
+ bad [shape=diamond,style=filled,fillcolor="#fff0c2",label="Selected Origins reduces containment\nor required inputs invalid?"];
+ fail [label="Abort; log failure",fillcolor="#fbe0df"];
+ more [shape=diamond,style=filled,fillcolor="#fff0c2",label="More source items?"];
+ convert [label="Convert supported signal/plane polygon or filled rectangle\nor clone source pour, reset net and remove generated regions\nRequire ≥3 vertices; transform coordinates; compute signature"];
+ valid [shape=diamond,style=filled,fillcolor="#fff0c2",label="Item preparation succeeds?"];
+ invalid [label="Count invalid; log warning",fillcolor="#fbe0df"];
+ dup [shape=diamond,style=filled,fillcolor="#fff0c2",label="Duplicate signature AND Skip mode?"];
+ skip [label="Count skipped duplicate"];
+ defaults [label="Apply local clearance, width, spacing and spoke defaults to top pours"];
+ auto [shape=diamond,style=filled,fillcolor="#fff0c2",label="Auto assignment enabled AND top layer?"];
+ net [label="Run weighted decision flow + legacy comparison\nSee companion net-assignment-flow diagram",fillcolor="#d9e7ff"];
+ none [label="Leave imported net unassigned"];
+ append [label="Set pour state from assigned net ID; append new pour\nRecord priority candidate if enabled; preserve existing pours"];
+ priority [label="If sequential priorities enabled: sort new pours\nLeft/right by X then Y; angular by angle then radius;\nradial by band then angle/radius; ID tie-break\nCenter from outline or origin; start angle and rotation options\nCheck Int32 range; warn on existing priority collisions"];
+ summary [label="Log counts, targeted reviews and timing"];
+ analyze [shape=diamond,style=filled,fillcolor="#fff0c2",label="Analyze Only?"];
+ done [shape=oval,label="Analysis complete; no export",fillcolor="#d9f0df"];
+ gate [shape=diamond,style=filled,fillcolor="#fff0c2",label="Invalid items >0 OR nothing added\nOR output folder missing?"];
+ export [label="Write new XML; reload and verify\nPour count, existing pours unchanged, new pour states,\nnon-pour XML unchanged (format-normalized comparison)"];
+ verified [shape=diamond,style=filled,fillcolor="#fff0c2",label="Verification passes?"];
+ remove [label="Delete output on count/integrity mismatch; log failure\nOther I/O failures may leave a partial output",fillcolor="#fbe0df"];
+ finish [shape=oval,label="Success or success with warnings; log resource telemetry\nOpen in DipTrace, inspect nets, repour, DRC/connectivity, save DIP",fillcolor="#d9f0df"];
+ start->init->align->pre->bad; bad->fail [label="Yes"]; bad->more [label="No"]; more->convert [label="Yes"]; convert->valid; valid->invalid [label="No"]; invalid->more; valid->dup [label="Yes"]; dup->skip [label="Yes"]; skip->more; dup->defaults [label="No"]; defaults->auto; auto->net [label="Yes"]; auto->none [label="No"]; net->append; none->append; append->more; more->priority [label="No"]; priority->summary->analyze; analyze->done [label="Yes"]; analyze->gate [label="No"]; gate->fail [label="Yes"]; gate->export [label="No"]; export->verified; verified->remove [label="No"]; verified->finish [label="Yes"];
+}
