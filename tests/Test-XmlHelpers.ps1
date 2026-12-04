@@ -6,7 +6,7 @@ $path=Join-Path (Split-Path $PSScriptRoot -Parent) 'Merge-DipTracePours.ps1'
 $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
 if ($errors.Count) {throw ($errors | Out-String)}
-foreach ($name in @('Get-Units','Get-Factor','Get-RatlineEndpoint','Canonical','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
+foreach ($name in @('Num','Invoke-WeightedNetAssignment','Get-Units','Get-Factor','Get-RatlineEndpoint','Canonical','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
   $nodes=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true))
   if ($nodes.Count -ne 1) {throw "Expected exactly one function: $name"}
   . ([scriptblock]::Create($nodes[0].Extent.Text))
@@ -86,3 +86,42 @@ Assert-True ($cases[0].Fallback -ceq $cases[1].Fallback) 'Empty element syntax e
 $changed=[xml]'<Source><Board><Name xml:space="preserve"> </Name></Board></Source>'
 Assert-True ((Get-NonPourFingerprint $changed) -cne $cases[4].Fallback) 'Significant whitespace change detected'
 Write-Host 'All XML helper regression checks passed.'
+
+# Isolated weighted scoring fixtures (no production data).
+function New-ScoringFixture {
+  [pscustomobject]@{
+    vertices=@(); xs=[pscustomobject]@{Minimum=0;Maximum=10}; ys=[pscustomobject]@{Minimum=0;Maximum=10}
+    lay='0'; hits=@(); groups=@(); details=@(); location='synthetic'; padDetails=@()
+    depths=@(); metrics=@{}; routeDetails=@(); coverage=@(); coverageGroups=@(); connected=@()
+  }
+}
+function New-TestGroup([string]$id,[int]$count) {
+  [pscustomobject]@{Name=$id;Count=$count;Group=@([pscustomobject]@{Name="TEST_$id"})}
+}
+$fixture=New-ScoringFixture
+$result=Invoke-WeightedNetAssignment $fixture
+Assert-True ($result.Id -eq '-1' -and $result.Competing) 'GENA: no evidence remains unassigned'
+$fixture.groups=@((New-TestGroup '0' 2))
+$fixture.coverage=@(
+  [pscustomobject]@{Net='0';Fraction=1.0;Pad=[pscustomobject]@{Name='TEST_0'}}
+  [pscustomobject]@{Net='0';Fraction=1.0;Pad=[pscustomobject]@{Name='TEST_0'}}
+)
+$fixture.connected=@([pscustomobject]@{Group=$fixture.groups[0];Rat=@(1);Trace=@()})
+$result=Invoke-WeightedNetAssignment $fixture
+Assert-True ($result.Id -eq '0' -and -not $result.Competing) 'GENA: clear ratline winner'
+Assert-True (($result.PadDetails -join ' ') -match 'score=80;.*rat=35;.*coverage=25;.*centers=20;') 'GENA: exact 80-point ratline score'
+$fixture.connected=@([pscustomobject]@{Group=$fixture.groups[0];Rat=@();Trace=@(1)})
+$result=Invoke-WeightedNetAssignment $fixture
+Assert-True ($result.Id -eq '0' -and -not $result.Competing) 'GENA: clear trace winner'
+Assert-True (($result.PadDetails -join ' ') -match 'score=55;.*rat=0;.*directTrace=10;') 'GENA: exact 55-point trace score'
+$fixture.connected=@()
+$fixture.groups+= (New-TestGroup '1' 2)
+$fixture.coverage+= @(
+  [pscustomobject]@{Net='1';Fraction=1.0;Pad=[pscustomobject]@{Name='TEST_1'}}
+  [pscustomobject]@{Net='1';Fraction=1.0;Pad=[pscustomobject]@{Name='TEST_1'}}
+)
+$result=Invoke-WeightedNetAssignment $fixture
+Assert-True ($result.Id -eq '-1' -and $result.Competing) 'GENA: equal candidates rejected'
+$fixture.connected=@([pscustomobject]@{Group=$fixture.groups[0];Rat=@(1);Trace=@()})
+$result=Invoke-WeightedNetAssignment $fixture
+Assert-True ($result.Id -eq '0' -and $result.Competing) 'GENA: winner with meaningful competitor requires review'
