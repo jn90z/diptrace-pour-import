@@ -1170,7 +1170,7 @@ function Invoke-WeightedNetAssignment($shared) {
   # All candidates are evaluated before selecting a winner.
   $ids=@(@($groups | ForEach-Object {$_.Name})+@($coverage | ForEach-Object {$_.Net})+@($metrics.Keys) | Sort-Object -Unique)
   $maxCenters=1.0
-  foreach ($g in $groups) {$maxCenters=[Math]::Max($maxCenters,$g.Count)}
+  foreach ($padGroup in $groups) {$maxCenters=[Math]::Max($maxCenters,$padGroup.Count)}
   $maxCoverage=1.0
   $coverageSums=@{}
   $coverageFirst=@{}
@@ -1185,39 +1185,39 @@ function Invoke-WeightedNetAssignment($shared) {
   }
   foreach ($sum in $coverageSums.Values) {$maxCoverage=[Math]::Max($maxCoverage,$sum)}
   $maxLength=0.0; $maxArea=0.0; $maxDepth=0.0
-  foreach ($m in $metrics.Values) {$maxLength=[Math]::Max($maxLength,$m.TraceLength);$maxArea=[Math]::Max($maxArea,$m.Area)}
-  foreach ($d in $depths) {$maxDepth=[Math]::Max($maxDepth,$d.Depth)}
+  foreach ($routeMetric in $metrics.Values) {$maxLength=[Math]::Max($maxLength,$routeMetric.TraceLength);$maxArea=[Math]::Max($maxArea,$routeMetric.Area)}
+  foreach ($depthRecord in $depths) {$maxDepth=[Math]::Max($maxDepth,$depthRecord.Depth)}
   # Index each evidence category once; retain the first match as in the original scans.
   $groupByNet=@{}
   $connectionByNet=@{}
   $depthByNet=@{}
-  foreach ($g in $groups) {if (-not $groupByNet.ContainsKey($g.Name)) {$groupByNet[$g.Name]=$g}}
-  foreach ($cn in $connected) {if (-not $connectionByNet.ContainsKey($cn.Group.Name)) {$connectionByNet[$cn.Group.Name]=$cn}}
-  foreach ($d in $depths) {if (-not $depthByNet.ContainsKey($d.Group.Name)) {$depthByNet[$d.Group.Name]=$d}}
+  foreach ($padGroup in $groups) {if (-not $groupByNet.ContainsKey($padGroup.Name)) {$groupByNet[$padGroup.Name]=$padGroup}}
+  foreach ($connection in $connected) {if (-not $connectionByNet.ContainsKey($connection.Group.Name)) {$connectionByNet[$connection.Group.Name]=$connection}}
+  foreach ($depthRecord in $depths) {if (-not $depthByNet.ContainsKey($depthRecord.Group.Name)) {$depthByNet[$depthRecord.Group.Name]=$depthRecord}}
   $ranked=@(foreach ($id in $ids) {
-    $g=$groupByNet[$id]
-    $cp=$coverageFirst[$id]
-    $cn=$connectionByNet[$id]
-    $d=$depthByNet[$id]
-    $m=$metrics[$id]
+    $padGroup=$groupByNet[$id]
+    $firstCoverage=$coverageFirst[$id]
+    $connection=$connectionByNet[$id]
+    $depthRecord=$depthByNet[$id]
+    $routeMetric=$metrics[$id]
     $count=0; $sum=0.0; $rat=0.0; $trace=0.0; $copper=0.0; $depth=0.0
-    if ($null -ne $g) {$count=$g.Count}
+    if ($null -ne $padGroup) {$count=$padGroup.Count}
     if ($coverageSums.ContainsKey($id)) {$sum=$coverageSums[$id]}
-    if ($null -ne $cn) {
-      if ($cn.Rat.Count) {$rat=1.0}
-      if ($cn.Trace.Count) {$trace=1.0}
+    if ($null -ne $connection) {
+      if ($connection.Rat.Count) {$rat=1.0}
+      if ($connection.Trace.Count) {$trace=1.0}
     }
-    if ($m) {
-      if ($m.InternalRat -gt 0 -and $count -ge 2) {$rat=1.0}
-      if ($maxLength -gt 0 -and $maxArea -gt 0) {$copper=0.5*($m.TraceLength/$maxLength+$m.Area/$maxArea)}
+    if ($routeMetric) {
+      if ($routeMetric.InternalRat -gt 0 -and $count -ge 2) {$rat=1.0}
+      if ($maxLength -gt 0 -and $maxArea -gt 0) {$copper=0.5*($routeMetric.TraceLength/$maxLength+$routeMetric.Area/$maxArea)}
     }
-    if ($null -ne $d -and $maxDepth -gt 0) {$depth=$d.Depth/$maxDepth}
+    if ($null -ne $depthRecord -and $maxDepth -gt 0) {$depth=$depthRecord.Depth/$maxDepth}
     $center=$count/$maxCenters
     $surface=$sum/$maxCoverage
     # Correlated pad features share a fixed 45-point budget.
     $score=35*$rat+25*$surface+20*$center+10*$trace+7*$copper+3*$depth
-    $eligible=($count -ge 2 -or $rat -gt 0 -or $trace -gt 0 -or ($count -eq 1 -and $m -and $m.TraceLength -gt 0))
-    $name=if ($null -ne $g) {$g.Group[0].Name} elseif ($null -ne $cp) {$cp.Pad.Name} elseif ($m) {$m.Name} else {[string]$id}
+    $eligible=($count -ge 2 -or $rat -gt 0 -or $trace -gt 0 -or ($count -eq 1 -and $routeMetric -and $routeMetric.TraceLength -gt 0))
+    $name=if ($null -ne $padGroup) {$padGroup.Group[0].Name} elseif ($null -ne $firstCoverage) {$firstCoverage.Pad.Name} elseif ($routeMetric) {$routeMetric.Name} else {[string]$id}
     [pscustomobject]@{Id=[string]$id;Name=$name;Score=$score;Eligible=$eligible;Centers=$count;Rat=$rat;Surface=$surface;Center=$center;Trace=$trace;Copper=$copper;Depth=$depth}
   })
   $ranked=@($ranked | Sort-Object @{Expression='Score';Descending=$true},Id)
