@@ -125,4 +125,25 @@ try {
   }
   if ($compoundExpected.DocumentElement.OuterXml -cne $compoundResult.DocumentElement.OuterXml) {throw 'Compound merge changed existing geometry'}
   Write-Host 'PASS: compound union coverage and original PCB preservation'
+  # A vertical terminal rotated 90 degrees must reproduce the previous union.
+  $rotatedXml=$compoundXml.Replace('Angle="0" Width="0.4" Height="0.2"','Angle="1.5707963267948966" Width="0.2" Height="0.4"')
+  if ($rotatedXml -ceq $compoundXml) {throw 'Rotated fixture was not modified'}
+  [IO.File]::WriteAllText($target,$rotatedXml)
+  $targetHash=(Get-FileHash $target).Hash
+  $output6=Join-Path $dir 'compound-rotated.dipxml'
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $output6 -SourceMode Shapes -AutoAssignNet -Verbose
+  if ($LASTEXITCODE -ne 0) {throw 'Rotated compound merge failed'}
+  $logs=@(Get-ChildItem -LiteralPath $dir -Filter 'compound-rotated.dipxml.*.log')
+  if ($logs.Count -ne 1) {throw 'Expected one rotated compound log'}
+  $log=Get-Content -LiteralPath $logs[0].FullName -Raw
+  if ($log -notmatch 'Estimated pad coverage: A1 padId=1 TEST_A: 75%') {throw 'Expected 75 percent rotated compound coverage'}
+  [xml]$rotatedResult=Get-Content -LiteralPath $output6 -Raw
+  [xml]$rotatedExpected=$rotatedXml
+  if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Rotated compound merge changed input'}
+  foreach ($d in @($rotatedExpected,$rotatedResult)) {
+    $container=$d.SelectSingleNode('/Source/Board/CopperPours')
+    [void]$container.ParentNode.RemoveChild($container)
+  }
+  if ($rotatedExpected.DocumentElement.OuterXml -cne $rotatedResult.DocumentElement.OuterXml) {throw 'Rotated compound merge changed existing geometry'}
+  Write-Host 'PASS: rotated terminal coverage and original PCB preservation'
 } finally {Remove-Item -LiteralPath $dir -Recurse -Force}
