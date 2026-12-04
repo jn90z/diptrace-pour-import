@@ -444,18 +444,25 @@ function Get-RatlineEndpoint($ratline,[int]$endpoint,$pad) {
   return [pscustomobject]@{X=$x;Y=$y}
 }
 function Get-RouteEvidence($doc,$pads) {
-  $routes=@(foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {
+  $routes=New-Object 'System.Collections.Generic.List[object]'
+  foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {
     foreach ($tr in $n.SelectNodes('./Traces/Trace')) {
       $points=@($tr.SelectNodes('./Points/Point'))
+      # Until arc reconstruction is validated, omit curved traces rather than
+      # presenting chord geometry as measured copper evidence.
+      if (@($points | Where-Object {$_.GetAttribute('Arc') -eq 'Y'}).Count -gt 0) {
+        Report "WARNING trace $($tr.GetAttribute('Id')) on net $($n.GetAttribute('Id')) contains arcs; excluded from routed evidence pending arc support."
+        continue
+      }
       for ($i=1;$i -lt $points.Count;$i++) {
         $p=$points[$i-1];
         $q=$points[$i]
         if ($q.GetAttribute('Lay') -ne '0') {continue}
         if ($q.GetAttribute('Jumper') -notin @('', '0')) {continue}
-        [pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');PadA=$(if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''});PadB=$(if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''});A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($q.GetAttribute('Width'),$culture)}
+        $routes.Add([pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');PadA=$(if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''});PadB=$(if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''});A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($q.GetAttribute('Width'),$culture)})
       }
     }
-  })
+  }
   foreach ($rl in $doc.SelectNodes('/Source/Board/Ratlines/Ratline')) {
     $k1=$rl.GetAttribute('Comp1')+':'+$rl.GetAttribute('Pad1');
     $k2=$rl.GetAttribute('Comp2')+':'+$rl.GetAttribute('Pad2')
@@ -463,7 +470,7 @@ function Get-RouteEvidence($doc,$pads) {
     $a=$pads[$k1];
     $b=$pads[$k2]
     if ($a.Net -ne $b.Net) {continue}
-    $routes+=[pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');PadA=$k1;PadB=$k2;A=(Get-RatlineEndpoint $rl 1 $a);B=(Get-RatlineEndpoint $rl 2 $b);Width=0.0}
+    $routes.Add([pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');PadA=$k1;PadB=$k2;A=(Get-RatlineEndpoint $rl 1 $a);B=(Get-RatlineEndpoint $rl 2 $b);Width=0.0})
   }
   return $routes
 }
