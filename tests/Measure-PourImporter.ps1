@@ -26,7 +26,8 @@ function Read-EngineMetric([string]$Content,[string]$Name) {
   return $null
 }
 function Get-EngineLogText([string]$Output) {
-  $logs=@(Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($Output)) -Filter ([IO.Path]::GetFileName($Output)+'.*.log') -File)
+  $logs=@(Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($Output)) -Filter ([IO.Path]::GetFileName($Output)+'.*.log') -File |
+    Where-Object { $_.Name -ne ([IO.Path]::GetFileName($Output)+'.console.log') })
   if ($logs.Count -ne 1) {throw "Expected exactly one engine log for $Output; found $($logs.Count)"}
   return [IO.File]::ReadAllText($logs[0].FullName)
 }
