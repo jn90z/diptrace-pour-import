@@ -730,8 +730,8 @@ function Get-RouteEvidence($doc,$pads) {
       $netId=$n.GetAttribute('Id')
       $netName=$n.SelectSingleNode('./Name').InnerText
       $traceId=$tr.GetAttribute('Id')
-      $padA=if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''}
-      $padB=if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''}
+      $padA=if ($tr.GetAttribute('Connected1') -in @('Pad','0')) {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''}
+      $padB=if ($tr.GetAttribute('Connected2') -in @('Pad','0')) {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''}
       # Direct connectivity requires both pad references to agree with the owning net.
       if ($padA -and $pads.ContainsKey($padA) -and $pads[$padA].Net -ne $netId) {
         Report "WARNING trace $traceId endpoint 1 conflicts with owning net; direct connectivity disabled"
