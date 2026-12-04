@@ -20,3 +20,12 @@ References: [PCB XML PDF (2023)](https://diptrace.com/books/DipTraceXML_Pcb_En.p
 Synthetic cases: first point with absent width/layer, varying widths, layer transitions, jumper segments, mm/inch/mil imported pours (including minimum area and non-top settings), older shape point spelling, malformed input. Then rerun previously validated boards and compare assignments, review flags, fill state, non-pour XML preservation, runtime and memory. Review changed assignments with designer; run DipTrace repour and DRC. No production merge until verified. No proprietary board data in repository.
 
 Current status: initial static fixes only; no Windows runtime or host tests performed.
+
+
+## Subsequent implementation
+- 6d4a986: stored ratline endpoint coordinates with fallback only when both attributes absent; destination layer ID membership check (CopperLayers/Lay, must verify against real exports); finite polygon coordinates, signed area, zero-length edges and curved outline rejection.
+- 622b8e0: nonadjacent edge crossing/touch detection, default board clearance and minimum area scaling, curved source shape rejection. Intersection check is quadratic and does not fully validate adjacent overlapping edges.
+- f44e0b0: generic route list rather than array concatenation; exclude entire traces containing arc markers with warning until correct reconstruction is available. This may reduce evidence and change decisions.
+
+## Additional regression requirements
+Verify layer container and ID representation in actual 5.3 files before enabling production use; test missing/default segment attributes and jumper enums against current serializer. Verify ratline coordinate attribute names. Compare straight trace records and scores against baseline, test arc exclusion and warning, malformed polygons, repeated closing vertex, collinear overlaps and valid concave polygons. Check both shape and pour import paths. No changes to score weights. No runtime tests yet.
