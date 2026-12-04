@@ -531,18 +531,42 @@ function Get-RouteEvidence($doc,$pads) {
   foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {
     foreach ($tr in $n.SelectNodes('./Traces/Trace')) {
       $points=@($tr.SelectNodes('./Points/Point'))
-      # Until arc reconstruction is validated, omit curved traces rather than
-      # presenting chord geometry as measured copper evidence.
-      if (@($points | Where-Object {$_.GetAttribute('Arc') -eq 'Y'}).Count -gt 0) {
-        Report "WARNING trace $($tr.GetAttribute('Id')) on net $($n.GetAttribute('Id')) contains arcs; excluded from routed evidence pending arc support."
-        continue
-      }
+      $netId=$n.GetAttribute('Id')
+      $netName=$n.SelectSingleNode('./Name').InnerText
+      $traceId=$tr.GetAttribute('Id')
+      $padA=if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''}
+      $padB=if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''}
+      $tolerance=0.001*(Get-Factor 'mm' (Get-Units $doc))
       for ($i=1;$i -lt $points.Count;$i++) {
-        $p=$points[$i-1];
+        $p=$points[$i-1]
         $q=$points[$i]
-        if ($q.GetAttribute('Lay') -ne '0') {continue}
-        if ($q.GetAttribute('Jumper') -notin @('', '0')) {continue}
-        $routes.Add([pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');PadA=$(if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''});PadB=$(if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''});A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($q.GetAttribute('Width'),$culture)})
+        $ax=[double]::Parse($p.GetAttribute('X'),$culture)
+        $ay=[double]::Parse($p.GetAttribute('Y'),$culture)
+        $bx=[double]::Parse($q.GetAttribute('X'),$culture)
+        $by=[double]::Parse($q.GetAttribute('Y'),$culture)
+        $isArc=$q.GetAttribute('Arc') -eq 'Y'
+        if ($isArc) {
+          if ($i+1 -ge $points.Count) {Report "WARNING trace $traceId has incomplete arc";break}
+          $endPoint=$points[$i+1]
+          $i++
+          # Only reconstruct arcs with consistent segment attributes.
+          $consistent=$endPoint.GetAttribute('Arc') -ne 'Y'
+          foreach ($attr in @('Lay','Width','Jumper')) {
+            if ($q.GetAttribute($attr) -ne $endPoint.GetAttribute($attr)) {$consistent=$false}
+          }
+          if (-not $consistent -or -not $script:compiledGeometry) {Report "WARNING trace $traceId arc omitted: unsupported attributes or geometry fallback";continue}
+          if ($q.GetAttribute('Lay') -ne '0' -or $q.GetAttribute('Jumper') -notin @('','0')) {continue}
+          try {
+            $coords=[PourGeometryV2]::SubdivideArc($ax,$ay,$bx,$by,[double]::Parse($endPoint.GetAttribute('X'),$culture),[double]::Parse($endPoint.GetAttribute('Y'),$culture),$tolerance)
+          } catch {Report "WARNING trace $traceId arc omitted: $($_.Exception.Message)";continue}
+        } else {
+          if ($q.GetAttribute('Lay') -ne '0' -or $q.GetAttribute('Jumper') -notin @('','0')) {continue}
+          $coords=[double[]]@($ax,$ay,$bx,$by)
+        }
+        $width=[double]::Parse($q.GetAttribute('Width'),$culture)
+        for ($j=2;$j -lt $coords.Length;$j+=2) {
+          $routes.Add([pscustomobject]@{Net=$netId;Name=$netName;Kind='Trace';Id=$traceId;PadA=$padA;PadB=$padB;A=[pscustomobject]@{X=$coords[$j-2];Y=$coords[$j-1]};B=[pscustomobject]@{X=$coords[$j];Y=$coords[$j+1]};Width=$width})
+        }
       }
     }
   }
