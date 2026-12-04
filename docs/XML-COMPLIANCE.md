@@ -29,3 +29,8 @@ Current status: initial static fixes only; no Windows runtime or host tests perf
 
 ## Additional regression requirements
 Verify layer container and ID representation in actual 5.3 files before enabling production use; test missing/default segment attributes and jumper enums against current serializer. Verify ratline coordinate attribute names. Compare straight trace records and scores against baseline, test arc exclusion and warning, malformed polygons, repeated closing vertex, collinear overlaps and valid concave polygons. Check both shape and pour import paths. No changes to score weights. No runtime tests yet.
+
+
+## Performance checkpoint
+
+Windows regression workflow [run 47260792932](https://github.com/jn90z/diptrace-pour-import/actions/runs/47260792932) completed successfully at commit `797e4d3`. Shared footprint and pad-style caches, local sample reuse, route clipping reuse, and streaming fingerprint verification are implemented. The GUI and separate output XML workflow remain unchanged. Helper tests do not establish full import/export compatibility or production performance. Before expanding geometry support, add synthetic end-to-end import fixtures and validate layer definitions and trace attributes against actual DipTrace exports. Production designs and logs must remain private.
