@@ -80,4 +80,27 @@ try {
   Write-Host 'PASS: offset assignment and original electrical geometry preservation'
 
 
+  # A concave custom pad with known fully covered copper.
+  $polygonXml=$targetXml.Replace('<MainStack Shape="Rectangle" Width="0.1" Height="0.1"/>','<MainStack Shape="Polygon" Width="0.1" Height="0.1"><Points><Point X="-0.05" Y="-0.05"/><Point X="0.05" Y="-0.05"/><Point X="0.05" Y="0"/><Point X="0" Y="0"/><Point X="0" Y="0.05"/><Point X="-0.05" Y="0.05"/></Points></MainStack>')
+  [IO.File]::WriteAllText($target,$polygonXml)
+  $targetHash=(Get-FileHash $target).Hash
+  $output4=Join-Path $dir 'polygon.dipxml'
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $output4 -SourceMode Shapes -AutoAssignNet -Verbose
+  if ($LASTEXITCODE -ne 0) {throw 'Custom polygon merge failed'}
+  $logs=@(Get-ChildItem -LiteralPath $dir -Filter 'polygon.dipxml.*.log')
+  if ($logs.Count -ne 1) {throw 'Expected one polygon log'}
+  $log=Get-Content -LiteralPath $logs[0].FullName -Raw
+  foreach ($ref in @('A1','A2')) {
+    if ($log -notmatch "Estimated pad coverage: $ref padId=1 TEST_A: 100%") {throw "Missing full custom polygon coverage for $ref"}
+  }
+  [xml]$polygonResult=Get-Content -LiteralPath $output4 -Raw
+  if ($polygonResult.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]').GetAttribute('NetId') -ne '0') {throw 'Custom polygon assignment failed'}
+  if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Polygon merge changed input'}
+  [xml]$polygonExpected=$polygonXml
+  foreach ($d in @($polygonExpected,$polygonResult)) {
+    $container=$d.SelectSingleNode('/Source/Board/CopperPours')
+    [void]$container.ParentNode.RemoveChild($container)
+  }
+  if ($polygonExpected.DocumentElement.OuterXml -cne $polygonResult.DocumentElement.OuterXml) {throw 'Polygon merge changed existing geometry'}
+  Write-Host 'PASS: custom polygon coverage and original PCB preservation'
 } finally {Remove-Item -LiteralPath $dir -Recurse -Force}
