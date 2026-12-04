@@ -848,22 +848,33 @@ function Get-RouteEvidence($doc,$pads) {
 #>
 function Get-RouteMetric($vertices,$routes,$xs,$ys,$containedRoutes) {
   $metrics=@{}
+  # All segments in this evaluation use the same immutable polygon.
+  $compiled=$script:compiledGeometry
+  if ($compiled) {Update-PolygonCache $vertices; $xy=$script:lastXY}
   foreach ($route in $routes) {
     if ([Math]::Max($route.A.X,$route.B.X) -lt $xs.Minimum -or [Math]::Min($route.A.X,$route.B.X) -gt $xs.Maximum -or [Math]::Max($route.A.Y,$route.B.Y) -lt $ys.Minimum -or [Math]::Min($route.A.Y,$route.B.Y) -gt $ys.Maximum) {continue}
-    $len=Get-InsideLength $vertices $route.A $route.B
+    $len=if ($compiled) {[PourGeometryV2]::Length($xy,$route.A.X,$route.A.Y,$route.B.X,$route.B.Y)} else {Get-InsideLength $vertices $route.A $route.B}
     if ($len -le 0) {continue}
     $containedRoutes.Add($route)
     if (!$metrics.ContainsKey($route.Net)) {$metrics[$route.Net]=[pscustomobject]@{Name=$route.Name;Net=$route.Net;TraceLength=0.0;Area=0.0;RatLength=0.0;InternalRat=0;InternalTrace=0;Ids=(New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))}}
     $entry=$metrics[$route.Net]
     # Subdivision endpoints are artificial and never count as internal trace endpoints.
     # Avoid two point-in-polygon tests per arc segment when their result cannot contribute.
+    $both=$false
+    if ($route.Kind -ne 'Trace' -or -not $route.ArcSubdivision) {
+      $both=if ($compiled) {
+        [PourGeometryV2]::Inside($xy,$route.A.X,$route.A.Y) -and [PourGeometryV2]::Inside($xy,$route.B.X,$route.B.Y)
+      } else {
+        (Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)
+      }
+    }
     if ($route.Kind -eq 'Trace') {
       $entry.TraceLength+=$len
       $entry.Area+=$len*$route.Width
-      if (-not $route.ArcSubdivision -and (Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)) {$entry.InternalTrace++}
+      if ($both) {$entry.InternalTrace++}
     } else {
       $entry.RatLength+=$len
-      if ((Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)) {$entry.InternalRat++}
+      if ($both) {$entry.InternalRat++}
     }
     $routeKey=$route.Kind+':'+$route.Id
     [void]$entry.Ids.Add($routeKey)
