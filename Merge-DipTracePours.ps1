@@ -471,6 +471,36 @@ public static class PourGeometryV2 {
   }
   // Sample the union of simple polygon rings on a common, bounded grid.
   // Each cell contributes once, even when multiple copper surfaces overlap.
+  // Polygonal approximation of supported primitive copper shapes.
+  public static double[] PrimitiveRing(double w,double h,string shape,double corner) {
+    if(!(w>0)||!(h>0)||double.IsInfinity(w)||double.IsInfinity(h))
+      throw new ArgumentException("Invalid primitive dimensions");
+    if(shape=="Ellipse") {
+      var ellipse=new double[128];
+      for(int i=0;i<64;i++) {
+        double a=2*Math.PI*i/64;
+        ellipse[2*i]=w/2*Math.Cos(a);ellipse[2*i+1]=h/2*Math.Sin(a);
+      }
+      return ellipse;
+    }
+    if(shape!="Rectangle" && shape!="Obround") throw new ArgumentException("Unsupported primitive");
+    double r=shape=="Obround"?Math.Min(w,h)/2:Math.Max(0,Math.Min(corner,Math.Min(w,h)/2));
+    if(r==0) return new double[]{-w/2,-h/2,w/2,-h/2,w/2,h/2,-w/2,h/2};
+    var ring=new List<double>();
+    for(int q=0;q<4;q++) {
+      double cx=(q==0||q==3?1:-1)*(w/2-r),cy=(q<2?1:-1)*(h/2-r);
+      for(int i=0;i<=16;i++) {
+        double a=(q+i/16.0)*Math.PI/2;
+        double x=cx+r*Math.Cos(a),y=cy+r*Math.Sin(a);
+        int n=ring.Count;
+        if(n>=2 && Math.Abs(x-ring[n-2])<=1e-12 && Math.Abs(y-ring[n-1])<=1e-12) continue;
+        ring.Add(x);ring.Add(y);
+      }
+    }
+    int count=ring.Count;
+    if(Math.Abs(ring[0]-ring[count-2])<=1e-12 && Math.Abs(ring[1]-ring[count-1])<=1e-12) ring.RemoveRange(count-2,2);
+    return ring.ToArray();
+  }
   public static double[] UnionSamples(double[][] rings, int resolution) {
     if(rings==null || rings.Length==0 || resolution<1 || resolution>256)
       throw new ArgumentException("Invalid union sampling input");
