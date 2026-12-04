@@ -227,11 +227,21 @@ function Get-PadEvidence($doc) {
   $nets=@{}
   foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {$nets[$n.GetAttribute('Id')]=$n.SelectSingleNode('./Name').InnerText}
   $result=@{}
+  $patternPadIndex=@{}
   foreach ($c in $doc.SelectNodes('/Source/Board/Components/Component')) {
     if ($c.GetAttribute('Side') -ne 'Top') {continue}
     $style=$c.GetAttribute('PatternStyle')
     if (!$patterns.ContainsKey($style)) {throw "Missing pattern $style"}
     $pattern=$patterns[$style]
+    if (-not $patternPadIndex.ContainsKey($style)) {
+      $byId=New-Object 'System.Collections.Generic.Dictionary[string,System.Xml.XmlElement]' ([System.StringComparer]::Ordinal)
+      foreach ($definition in $pattern.SelectNodes('./Pads/Pad')) {
+        $definitionId=$definition.GetAttribute('Id')
+        if (-not $byId.ContainsKey($definitionId)) {$byId.Add($definitionId,$definition)}
+      }
+      $patternPadIndex[$style]=$byId
+    }
+    $footprintPads=$patternPadIndex[$style]
     $a=0.0
     if ($c.HasAttribute('Angle')) {$a=[double]::Parse($c.GetAttribute('Angle'),$culture)}
     # Rotation is constant for all pads on this component.
@@ -243,8 +253,8 @@ function Get-PadEvidence($doc) {
       $id=$p.GetAttribute('NetId')
       if (!$nets.ContainsKey($id)) {continue}
       $padId=$p.GetAttribute('Id')
-      $f=$pattern.SelectSingleNode("./Pads/Pad[@Id='$padId']")
-      if (!$f) {throw "Missing footprint pad $style/$padId"}
+      if (-not $footprintPads.ContainsKey($padId)) {throw "Missing footprint pad $style/$padId"}
+      $f=$footprintPads[$padId]
       if ($f.GetAttribute('Side') -ne 'Top') {continue}
       $u=[double]::Parse($f.GetAttribute('X'),$culture);
       $v=[double]::Parse($f.GetAttribute('Y'),$culture)
