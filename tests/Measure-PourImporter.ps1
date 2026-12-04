@@ -19,7 +19,7 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 
 function Read-EngineMetric([string]$Content,[string]$Name) {
-  $match=[regex]::Match($Content,'(?m)(?:^|[;\\s])'+[regex]::Escape($Name)+'=(?<value>-?[0-9]+(?:\\.[0-9]+)?)')
+  $match=[regex]::Match($Content,'(?m)(?:^|[;\s])'+[regex]::Escape($Name)+'=(?<value>-?[0-9]+(?:\.[0-9]+)?)')
   if ($match.Success) {
     return [double]::Parse($match.Groups['value'].Value,[Globalization.CultureInfo]::InvariantCulture)
   }
@@ -80,7 +80,7 @@ foreach ($run in 1..$Runs) {
       foreach ($metric in $numericMetrics) {
         # PERF phases contain a unit after their names; other fields use key=value.
         if ($metric -in @('initialization','conversion','priority','summary')) {
-          $match=[regex]::Match($log,'PERF '+$metric+' ms=(?<value>[0-9]+(?:\\.[0-9]+)?)')
+          $match=[regex]::Match($log,'PERF '+$metric+' ms=(?<value>[0-9]+(?:\.[0-9]+)?)')
           if ($match.Success) {$metrics[$metric]=[double]::Parse($match.Groups['value'].Value,[Globalization.CultureInfo]::InvariantCulture)}
         } else {$metrics[$metric]=Read-EngineMetric $log $metric}
       }
