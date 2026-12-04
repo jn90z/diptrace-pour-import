@@ -54,7 +54,7 @@ $sourceHash=(Get-FileHash -LiteralPath $source).Hash
 $root=Join-Path $ResultsDirectory ('benchmark-'+[guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $root)
 $records=New-Object 'System.Collections.Generic.List[object]'
-$numericMetrics=@('initialization','conversion','priority','summary','fingerprintCompileMs','targetLoadMs','baselineMs','sourceLoadMs','padBuildMs','routeBuildMs','indexBuildMs','preflightMs','peakWorkingMB','privateMB','assigned','unresolved','plannedPoured','plannedUnpoured','existingPreserved')
+$numericMetrics=@('initialization','conversion','priority','summary','export and verification','fingerprintCompileMs','targetLoadMs','baselineMs','sourceLoadMs','padBuildMs','routeBuildMs','indexBuildMs','preflightMs','peakWorkingMB','privateMB','assigned','unresolved','plannedPoured','plannedUnpoured','existingPreserved')
 foreach ($run in 1..$Runs) {
   # Alternate execution order to reduce systematic warm-cache bias.
   $order=if ($run % 2) {@('Stable','Development')} else {@('Development','Stable')}
@@ -79,7 +79,7 @@ foreach ($run in 1..$Runs) {
       $log=Get-EngineLogText $output
       foreach ($metric in $numericMetrics) {
         # PERF phases contain a unit after their names; other fields use key=value.
-        if ($metric -in @('initialization','conversion','priority','summary')) {
+        if ($metric -in @('initialization','conversion','priority','summary','export and verification')) {
           $match=[regex]::Match($log,'PERF '+$metric+' ms=(?<value>[0-9]+(?:\.[0-9]+)?)')
           if ($match.Success) {$metrics[$metric]=[double]::Parse($match.Groups['value'].Value,[Globalization.CultureInfo]::InvariantCulture)}
         } else {$metrics[$metric]=Read-EngineMetric $log $metric}
