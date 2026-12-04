@@ -29,6 +29,28 @@ try {
   [void]$new.ParentNode.RemoveChild($new)
   if ($before.DocumentElement.OuterXml -cne $after.DocumentElement.OuterXml) {throw 'Non-pour XML changed'}
   Write-Host 'PASS: full synthetic merge and input immutability'
+  # Legacy default board clearance is in destination units; explicit settings scale.
+  foreach ($unitCase in @(@{Unit='inch';Factor=1.0},@{Unit='mm';Factor=25.4},@{Unit='mil';Factor=1000.0})) {
+    $unitTarget=Join-Path $dir ("target-"+$unitCase.Unit+".dipxml")
+    $unitSource=Join-Path $dir ("source-"+$unitCase.Unit+".dipxml")
+    [IO.File]::WriteAllText($unitTarget,$targetXml.Replace('Units="inch"',('Units="'+$unitCase.Unit+'"')))
+    [IO.File]::WriteAllText($unitSource,$sourceXml.Replace('Units="inch"',('Units="'+$unitCase.Unit+'"')))
+    foreach ($explicit in @($false,$true)) {
+      $unitOutput=Join-Path $dir ("units-"+$unitCase.Unit+"-"+$explicit+".dipxml")
+      $options=@{}
+      if ($explicit) {$options.BoardClearance=0.013; $options.MinimumArea=0.01}
+      & $engine -TargetPath $unitTarget -SourcePath $unitSource -OutputPath $unitOutput -SourceMode Shapes -SettingsUnits inch @options
+      [xml]$unitResult=Get-Content -LiteralPath $unitOutput -Raw
+      $unitPour=$unitResult.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]')
+      $expected=if ($explicit) {0.013*$unitCase.Factor} else {0.33}
+      $expectedArea=if ($explicit) {0.01*$unitCase.Factor*$unitCase.Factor} else {0}
+      foreach ($check in @(@{Name='BoardClearance';Value=$expected},@{Name='MinimumArea';Value=$expectedArea},@{Name='Clearance';Value=0.020*$unitCase.Factor})) {
+        $actual=[double]::Parse($unitPour.GetAttribute($check.Name),[Globalization.CultureInfo]::InvariantCulture)
+        if ([math]::Abs($actual-$check.Value) -gt 1e-8) {throw "Incorrect $($check.Name) in $($unitCase.Unit): $actual expected $($check.Value)"}
+      }
+    }
+  }
+  Write-Host 'PASS: inch/mm/mil default and explicit clearance conversion'
   # Smoke-test the local benchmark using the same engine on both sides.
   $benchmark=Join-Path $PSScriptRoot 'Measure-PourImporter.ps1'
   & $benchmark -StableEngine $engine -DevelopmentEngine $engine -TargetPath $target -SourcePath $source -ResultsDirectory $dir -Runs 1 -MergeOptions @('-SourceMode','Shapes')
