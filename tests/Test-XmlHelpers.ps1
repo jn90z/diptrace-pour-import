@@ -6,7 +6,7 @@ $path=Join-Path (Split-Path $PSScriptRoot -Parent) 'Merge-DipTracePours.ps1'
 $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
 if ($errors.Count) {throw ($errors | Out-String)}
-foreach ($name in @('Num','Invoke-WeightedNetAssignment','Get-Units','Get-Factor','Get-RatlineEndpoint','Canonical','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
+foreach ($name in @('Num','Invoke-WeightedNetAssignment','Get-DocumentUnit','Get-Factor','Get-RatlineEndpoint','Canonical','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
   $nodes=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true))
   if ($nodes.Count -ne 1) {throw "Expected exactly one function: $name"}
   . ([scriptblock]::Create($nodes[0].Extent.Text))
@@ -23,10 +23,10 @@ function Assert-Throws([scriptblock]$action,[string]$name) {
 foreach ($unit in @('mm','inch','mil','in','MM')) {
   $doc=[xml]("<Source Units='"+$unit+"'/>")
   $expected=if ($unit -eq 'in') {'inch'} else {$unit.ToLowerInvariant()}
-  Assert-True ((Get-Units $doc) -eq $expected) "Units: $unit"
+  Assert-True ((Get-DocumentUnit $doc) -eq $expected) "Units: $unit"
 }
-Assert-Throws {Get-Units ([xml]'<Source/>')} 'Missing units rejected'
-Assert-Throws {Get-Units ([xml]'<Source Units="cm"/>')} 'Unsupported units rejected'
+Assert-Throws {Get-DocumentUnit ([xml]'<Source/>')} 'Missing units rejected'
+Assert-Throws {Get-DocumentUnit ([xml]'<Source Units="cm"/>')} 'Unsupported units rejected'
 Assert-True ([Math]::Abs((Get-Factor 'inch' 'mm')-25.4) -lt 1e-12) 'Inches to mm'
 Assert-True ([Math]::Abs((Get-Factor 'mil' 'inch')-0.001) -lt 1e-12) 'Mils to inches'
 Assert-True ([Math]::Abs((Get-Factor 'mm' 'inch')*(Get-Factor 'inch' 'mm')-1) -lt 1e-12) 'Round trip'
