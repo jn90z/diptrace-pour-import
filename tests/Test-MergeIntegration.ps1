@@ -29,4 +29,26 @@ try {
   [void]$new.ParentNode.RemoveChild($new)
   if ($before.DocumentElement.OuterXml -cne $after.DocumentElement.OuterXml) {throw 'Non-pour XML changed'}
   Write-Host 'PASS: full synthetic merge and input immutability'
+  # Two connected pads inside the incoming polygon; a competing net outside.
+  $targetXml=$targetXml.Replace('<Library/>','<Library><PadStyle Name="S"><MainStack Shape="Rectangle" Width="0.1" Height="0.1"/></PadStyle><Pattern PatternStyle="P"><Pads><Pad Id="1" Side="Top" Style="S" X="0" Y="0"/></Pads></Pattern></Library>')
+  $targetXml=$targetXml.Replace('<Components/>','<Components><Component Id="0" PatternStyle="P" Side="Top" X="1.2" Y="1.5"><RefDes>A1</RefDes><Pads><Pad Id="1" NetId="0"/></Pads></Component><Component Id="1" PatternStyle="P" Side="Top" X="1.8" Y="1.5"><RefDes>A2</RefDes><Pads><Pad Id="1" NetId="0"/></Pads></Component><Component Id="2" PatternStyle="P" Side="Top" X="3" Y="3"><RefDes>B1</RefDes><Pads><Pad Id="1" NetId="1"/></Pads></Component></Components>')
+  $targetXml=$targetXml.Replace('<Nets/>','<Nets><Net Id="0"><Name>TEST_A</Name><Traces/></Net><Net Id="1"><Name>TEST_B</Name><Traces/></Net></Nets>')
+  [IO.File]::WriteAllText($target,$targetXml)
+  $targetHash=(Get-FileHash $target).Hash
+  $output2=Join-Path $dir 'assigned.dipxml'
+  # A fresh process avoids reusing compiled types and script state.
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $output2 -SourceMode Shapes -AutoAssignNet
+  if ($LASTEXITCODE -ne 0) {throw 'Automatic assignment merge failed'}
+  [xml]$assigned=Get-Content -LiteralPath $output2 -Raw
+  $assignedPour=$assigned.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]')
+  if ($assignedPour.GetAttribute('NetId') -ne '0' -or $assignedPour.GetAttribute('Poured') -ne 'Y' -or $assignedPour.GetAttribute('RegionsDone') -ne 'Y') {throw 'Expected assigned and poured TEST_A'}
+  if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Automatic assignment changed input'}
+  [xml]$expected=$targetXml
+  foreach ($d in @($expected,$assigned)) {
+    $container=$d.SelectSingleNode('/Source/Board/CopperPours')
+    [void]$container.ParentNode.RemoveChild($container)
+  }
+  if ($expected.DocumentElement.OuterXml -cne $assigned.DocumentElement.OuterXml) {throw 'Automatic assignment changed non-pour XML'}
+  Write-Host 'PASS: automatic assignment and populated PCB immutability'
+
 } finally {Remove-Item -LiteralPath $dir -Recurse -Force}
