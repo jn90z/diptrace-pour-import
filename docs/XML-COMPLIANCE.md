@@ -50,3 +50,6 @@ Reviewed the official PCB and Pattern Editor HTML specifications (serializer rev
 - https://diptrace.com/support/tutorials/xml_specs_PattEdit_html/ sections 9–9.2: numeric pad type and shape enums, through-pad offsets, center-relative polygon points and secondary terminal coordinates/angles.
 - Remaining validation: exact Corner conversion, arc point grouping, mirrored placement and layer restrictions. Do not treat synthetic fixtures as proof of these conventions. Production export validation remains required.
 - Pad NetId is authoritative; preserve all existing net membership and routing.
+
+### Deferred fix: unit-normalized numerical tolerances
+The geometry engine currently uses absolute document-unit tolerances: squared boundary distance 1e-14, parallel cross-product magnitude 1e-15, and coincident vertex coordinate distance 1e-12. Their physical meaning changes with inch/mm/mil units. Preserve current behavior until production validation is complete. Future work: define physical length tolerances, scale squared quantities quadratically, evaluate a scale-aware parallelism predicate, and keep compiled and PowerShell fallback behavior consistent. Add equivalent inch/mm/mil fixtures for boundary containment, near-parallel clipping, duplicate vertices, arcs and GENA decisions. Compare against existing production baselines before enabling changes.
