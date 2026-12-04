@@ -1142,30 +1142,34 @@ function Invoke-WeightedNetAssignment($shared) {
   $maxLength=0.0; $maxArea=0.0; $maxDepth=0.0
   foreach ($m in $metrics.Values) {$maxLength=[Math]::Max($maxLength,$m.TraceLength);$maxArea=[Math]::Max($maxArea,$m.Area)}
   foreach ($d in $depths) {$maxDepth=[Math]::Max($maxDepth,$d.Depth)}
+  $groupByNet=@{}; $connectionByNet=@{}; $depthByNet=@{}
+  foreach ($g in $groups) {if (-not $groupByNet.ContainsKey($g.Name)) {$groupByNet[$g.Name]=$g}}
+  foreach ($cn in $connected) {if (-not $connectionByNet.ContainsKey($cn.Group.Name)) {$connectionByNet[$cn.Group.Name]=$cn}}
+  foreach ($d in $depths) {if (-not $depthByNet.ContainsKey($d.Group.Name)) {$depthByNet[$d.Group.Name]=$d}}
   $ranked=@(foreach ($id in $ids) {
-    $g=@($groups | Where-Object {$_.Name -eq $id})
+    $g=$groupByNet[$id]
     $cp=$coverageFirst[$id]
-    $cn=@($connected | Where-Object {$_.Group.Name -eq $id})
-    $d=@($depths | Where-Object {$_.Group.Name -eq $id})
+    $cn=$connectionByNet[$id]
+    $d=$depthByNet[$id]
     $m=$metrics[$id]
     $count=0; $sum=0.0; $rat=0.0; $trace=0.0; $copper=0.0; $depth=0.0
-    if ($g.Count) {$count=$g[0].Count}
+    if ($null -ne $g) {$count=$g.Count}
     if ($coverageSums.ContainsKey($id)) {$sum=$coverageSums[$id]}
-    if ($cn.Count) {
-      if ($cn[0].Rat.Count) {$rat=1.0}
-      if ($cn[0].Trace.Count) {$trace=1.0}
+    if ($null -ne $cn) {
+      if ($cn.Rat.Count) {$rat=1.0}
+      if ($cn.Trace.Count) {$trace=1.0}
     }
     if ($m) {
       if ($m.InternalRat -gt 0 -and $count -ge 2) {$rat=1.0}
       if ($maxLength -gt 0 -and $maxArea -gt 0) {$copper=0.5*($m.TraceLength/$maxLength+$m.Area/$maxArea)}
     }
-    if ($d.Count -and $maxDepth -gt 0) {$depth=$d[0].Depth/$maxDepth}
+    if ($null -ne $d -and $maxDepth -gt 0) {$depth=$d.Depth/$maxDepth}
     $center=$count/$maxCenters
     $surface=$sum/$maxCoverage
     # Correlated pad features share a fixed 45-point budget.
     $score=35*$rat+25*$surface+20*$center+10*$trace+7*$copper+3*$depth
     $eligible=($count -ge 2 -or $rat -gt 0 -or $trace -gt 0 -or ($count -eq 1 -and $m -and $m.TraceLength -gt 0))
-    $name=if ($g.Count) {$g[0].Group[0].Name} elseif ($null -ne $cp) {$cp.Pad.Name} elseif ($m) {$m.Name} else {[string]$id}
+    $name=if ($null -ne $g) {$g.Group[0].Name} elseif ($null -ne $cp) {$cp.Pad.Name} elseif ($m) {$m.Name} else {[string]$id}
     [pscustomobject]@{Id=[string]$id;Name=$name;Score=$score;Eligible=$eligible;Centers=$count;Rat=$rat;Surface=$surface;Center=$center;Trace=$trace;Copper=$copper;Depth=$depth}
   })
   $ranked=@($ranked | Sort-Object @{Expression='Score';Descending=$true},Id)
