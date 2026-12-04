@@ -173,4 +173,27 @@ try {
     if ($fixture.DocumentElement.OuterXml -cne $layerResult.DocumentElement.OuterXml) {throw 'Layer merge changed existing geometry'}
     Write-Host "PASS: layer filtering $($case.Name)"
   }
+  # Numeric endpoint encoding must preserve direct trace evidence.
+  $numericXml=$targetXml.Replace('Connected1="Pad"','Connected1="0"').Replace('Connected2="Pad"','Connected2="0"')
+  if ($numericXml -ceq $targetXml) {throw 'Numeric fixture not modified'}
+  [xml]$numericFixture=$numericXml
+  foreach ($node in @($numericFixture.SelectNodes('/Source/Board/Ratlines/Ratline'))) {[void]$node.ParentNode.RemoveChild($node)}
+  [IO.File]::WriteAllText($target,$numericFixture.OuterXml)
+  $targetHash=(Get-FileHash $target).Hash
+  $numericOutput=Join-Path $dir 'numeric-endpoints.dipxml'
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $numericOutput -SourceMode Shapes -AutoAssignNet -Verbose
+  if ($LASTEXITCODE -ne 0) {throw 'Numeric endpoint merge failed'}
+  $logs=@(Get-ChildItem -LiteralPath $dir -Filter 'numeric-endpoints.dipxml.*.log')
+  if ($logs.Count -ne 1) {throw 'Expected one numeric endpoint log'}
+  $log=Get-Content -LiteralPath $logs[0].FullName -Raw
+  if ($log -notmatch 'directTrace=1(?:[;\s]|$)') {throw 'Numeric endpoints lost direct trace evidence'}
+  [xml]$numericResult=Get-Content -LiteralPath $numericOutput -Raw
+  if ($numericResult.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]').GetAttribute('NetId') -ne '0') {throw 'Numeric endpoint assignment failed'}
+  if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Numeric merge changed input'}
+  foreach ($d in @($numericFixture,$numericResult)) {
+    $container=$d.SelectSingleNode('/Source/Board/CopperPours')
+    [void]$container.ParentNode.RemoveChild($container)
+  }
+  if ($numericFixture.DocumentElement.OuterXml -cne $numericResult.DocumentElement.OuterXml) {throw 'Numeric merge changed existing geometry'}
+  Write-Host 'PASS: numeric trace endpoints and PCB preservation'
 } finally {Remove-Item -LiteralPath $dir -Recurse -Force}
