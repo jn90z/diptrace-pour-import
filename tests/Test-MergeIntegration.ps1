@@ -56,5 +56,28 @@ try {
   }
   if ($expected.DocumentElement.OuterXml -cne $assigned.DocumentElement.OuterXml) {throw 'Automatic assignment changed non-pour XML'}
   Write-Host 'PASS: automatic assignment and populated PCB immutability'
+  # Offset copper enters the pour while one electrical center stays outside.
+  # A 90-degree rotation maps local +X offset to global +Y.
+  $offsetXml=$targetXml.Replace('Width="0.1" Height="0.1"','Width="0.1" Height="0.1" XOff="0.3" YOff="0"')
+  $offsetXml=$offsetXml.Replace('X="1.2" Y="1.5"><RefDes>A1','X="0.9" Y="1.5"><RefDes>A1')
+  $offsetXml=$offsetXml.Replace('X="1.8" Y="1.5"><RefDes>A2','X="1.8" Y="1.2" Angle="1.5707963267948966"><RefDes>A2')
+  $offsetXml=$offsetXml.Replace('X1="1.2" Y1="1.5" X2="1.8" Y2="1.5"','X1="0.9" Y1="1.5" X2="1.8" Y2="1.2"')
+  $offsetXml=$offsetXml.Replace('<Point X="1.2" Y="1.5" Lay="0"','<Point X="0.9" Y="1.5" Lay="0"').Replace('<Point X="1.8" Y="1.5" Lay="0"','<Point X="1.8" Y="1.2" Lay="0"')
+  [IO.File]::WriteAllText($target,$offsetXml)
+  $targetHash=(Get-FileHash $target).Hash
+  $output3=Join-Path $dir 'offset.dipxml'
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $output3 -SourceMode Shapes -AutoAssignNet -Verbose
+  if ($LASTEXITCODE -ne 0) {throw 'Offset assignment merge failed'}
+  [xml]$offsetResult=Get-Content -LiteralPath $output3 -Raw
+  if ($offsetResult.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]').GetAttribute('NetId') -ne '0') {throw 'Offset copper net assignment failed'}
+  if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Offset merge changed input'}
+  [xml]$offsetExpected=$offsetXml
+  foreach ($d in @($offsetExpected,$offsetResult)) {
+    $container=$d.SelectSingleNode('/Source/Board/CopperPours')
+    [void]$container.ParentNode.RemoveChild($container)
+  }
+  if ($offsetExpected.DocumentElement.OuterXml -cne $offsetResult.DocumentElement.OuterXml) {throw 'Offset merge changed existing geometry'}
+  Write-Host 'PASS: offset assignment and original electrical geometry preservation'
+
 
 } finally {Remove-Item -LiteralPath $dir -Recurse -Force}
