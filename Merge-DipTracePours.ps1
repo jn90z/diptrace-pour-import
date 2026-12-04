@@ -107,6 +107,17 @@ function Num([double]$n) { return $n.ToString('G17',$culture) }
 #>
 function Assert-PourPolygon([System.Xml.XmlElement]$Pour) {
   $points=@($Pour.SelectNodes('./Points/Point'))
+  if ($script:compiledGeometry) {
+    $coords=New-Object 'double[]' ($points.Count*2)
+    for ($i=0;$i -lt $points.Count;$i++) {
+      if ($points[$i].GetAttribute('Arc') -eq 'Y') {throw 'Curved pour outlines require explicit arc support.'}
+      $coords[2*$i]=[double]::Parse($points[$i].GetAttribute('X'),$culture)
+      $coords[2*$i+1]=[double]::Parse($points[$i].GetAttribute('Y'),$culture)
+    }
+    $problem=[PourGeometryV2]::ValidateRing($coords)
+    if ($problem) {throw $problem}
+    return
+  }
   $xy=New-Object 'System.Collections.Generic.List[object]'
   foreach ($p in $points) {
     if ($p.GetAttribute('Arc') -eq 'Y') {throw 'Curved pour outlines require explicit arc support.'}
@@ -120,6 +131,10 @@ function Assert-PourPolygon([System.Xml.XmlElement]$Pour) {
   for ($i=0;$i -lt $xy.Count;$i++) {
     $a=$xy[$i];$b=$xy[($i+1)%$xy.Count]
     if ($a.X -eq $b.X -and $a.Y -eq $b.Y) {throw 'Zero-length polygon edge'}
+    $c=$xy[($i+2)%$xy.Count]
+    $cross=($b.X-$a.X)*($c.Y-$a.Y)-($b.Y-$a.Y)*($c.X-$a.X)
+    $dot=($a.X-$b.X)*($c.X-$b.X)+($a.Y-$b.Y)*($c.Y-$b.Y)
+    if ($cross -eq 0 -and $dot -gt 0) {throw 'Adjacent overlapping polygon edges'}
     $area+=($a.X-$xy[0].X)*($b.Y-$xy[0].Y)-($b.X-$xy[0].X)*($a.Y-$xy[0].Y)
   }
   if ($area -eq 0 -or [double]::IsNaN($area) -or [double]::IsInfinity($area)) {throw 'Invalid polygon signed area'}
@@ -262,6 +277,43 @@ try {
 using System;
 using System.Collections.Generic;
 public static class PourGeometryV2 {
+  // Validate a simple straight-edged ring; allow one repeated closing vertex.
+  public static string ValidateRing(double[] xy) {
+    int n=xy.Length/2;
+    if (n<3 || xy.Length%2!=0) return "Too few polygon vertices";
+    foreach(double v in xy) if(double.IsNaN(v)||double.IsInfinity(v)) return "Nonfinite polygon coordinate";
+    if(n>3 && xy[0]==xy[2*n-2] && xy[1]==xy[2*n-1]) n--;
+    double area=0;
+    for(int i=0;i<n;i++) {
+      int j=(i+1)%n, k=(i+2)%n;
+      double ax=xy[2*i], ay=xy[2*i+1], bx=xy[2*j], by=xy[2*j+1];
+      double cx=xy[2*k], cy=xy[2*k+1];
+      if(ax==bx && ay==by) return "Zero-length polygon edge";
+      if(Orient(ax,ay,bx,by,cx,cy)==0 && (ax-bx)*(cx-bx)+(ay-by)*(cy-by)>0) return "Adjacent overlapping polygon edges";
+      area+=(ax-xy[0])*(by-xy[1])-(bx-xy[0])*(ay-xy[1]);
+    }
+    if(area==0 || double.IsNaN(area)||double.IsInfinity(area)) return "Invalid polygon signed area";
+    for(int i=0;i<n;i++) {
+      int b=(i+1)%n;
+      double ax=xy[2*i],ay=xy[2*i+1],bx=xy[2*b],by=xy[2*b+1];
+      for(int j=i+2;j<n;j++) {
+        if(i==0 && j==n-1) continue;
+        int d=(j+1)%n;
+        double cx=xy[2*j],cy=xy[2*j+1],dx=xy[2*d],dy=xy[2*d+1];
+        if(Math.Max(ax,bx)<Math.Min(cx,dx)||Math.Max(cx,dx)<Math.Min(ax,bx)||Math.Max(ay,by)<Math.Min(cy,dy)||Math.Max(cy,dy)<Math.Min(ay,by)) continue;
+        double o1=Orient(ax,ay,bx,by,cx,cy),o2=Orient(ax,ay,bx,by,dx,dy),o3=Orient(cx,cy,dx,dy,ax,ay),o4=Orient(cx,cy,dx,dy,bx,by);
+        if(OppositeOrZero(o1,o2)&&OppositeOrZero(o3,o4)) return "Intersecting polygon edges "+i+" and "+j;
+      }
+    }
+    return null;
+  }
+  private static double Orient(double ax,double ay,double bx,double by,double cx,double cy) {
+    return (bx-ax)*(cy-ay)-(by-ay)*(cx-ax);
+  }
+  private static bool OppositeOrZero(double a,double b) {
+    return (a<=0 && b>=0)||(a>=0 && b<=0);
+  }
+
   public static bool Inside(double[] xy, double x, double y) {
     bool inside=false;
     int n=xy.Length/2;
