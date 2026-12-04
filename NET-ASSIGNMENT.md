@@ -1,6 +1,6 @@
 # Geometric Evidence Net Assignment
 
-Algorithm version 1.0.0 — named December 2, 2026.
+Current authoritative algorithm: weighted v2.0. Original legacy algorithm named December 2, 2026. Historical rules below are retained for comparison.
 
 Project maintainer: jn90z. Copyright notice and licensing: see [LICENSE](LICENSE) (MIT). This descriptive technical name is not a claim of trademark registration, patent protection, exclusive ownership of the method, or proven novelty. Development involved human direction, practical PCB testing and AI-assisted implementation. The repository history records implementation changes; the date above is the naming date, not a claimed first invention date.
 
@@ -14,7 +14,7 @@ The Geometric Evidence Net Assignment algorithm is an independently developed co
 
 For component position (x,y), local pad position (u,v), and rotation a in radians, the transformed pad center is (x + u cos(a) - v sin(a), y + u sin(a) + v cos(a)). Bounding boxes reject irrelevant candidates before strict polygon containment tests. Trace centerline segments are clipped to the polygon; contained length times width estimates strip area. Pad depth is the minimum Euclidean distance to a polygon edge.
 
-## How automatic net assignment works
+## Legacy decision methodology (historical)
 
 Auto Net Assignment is enabled by default in the GUI, optional in the CLI, and analyzes newly imported top-layer pours only. Existing pours are not reassigned.
 
@@ -48,7 +48,7 @@ These are conservative heuristics, not proof of electrical or thermal intent. Th
 Internal pad IDs may differ from displayed pin numbers. Trace strip area is an estimate, not exact copper surface intersection.
 
 
-## Pseudocode
+## Legacy pseudocode (historical)
 
 ```text
 collect enclosed pad centers grouped by destination net
@@ -81,13 +81,90 @@ The coverage fallback accepts a same-net ratline or direct trace connecting two 
 
 The v1.2.0 application exports weighted decisions and logs the legacy decision for comparison. All candidate nets are evaluated before selection. Weights: ratline endpoint connectivity 35, qualifying pad coverage 25, center count 20, direct trace connectivity 10, routed containment 7, boundary depth 3. Coverage sums (pads >=40%) and center counts are normalized by the maximum candidate sum/count with a floor of one; trace length and strip area use their respective maxima and equal shares; mean depth uses maximum candidate depth. Connectivity is binary, using the existing 40/70% endpoint rule or internal ratlines with two enclosed centers. A candidate must have two centers, qualifying connectivity, or one center with routed copper. Minimum score 20 and lead 5 points over all candidates; review if score below 45, lead below 15, competing candidates or legacy disagreement. Scores are not probabilities. These thresholds are retained for v2.0. No neighboring pour evidence. Both engines run during testing, so runtime may increase. Unsupported pad surfaces remain center-only. Final-build circular and offset-board regression tests remain outstanding.
 
+
+## Mathematical specification — weighted summation v2.0
+
+The authoritative engine is a constrained normalized weighted additive scoring model, not a probability model. For candidate net $n$:
+
+$
+S_n=\sum_{i=1}^{6}w_i E_{n,i}=35R_n+25P_n+20C_n+10T_n+7G_n+3D_n
+$
+
+Each evidence factor is in [0,1]; the theoretical score range is 0–100 points.
+
+| Symbol | Evidence | Weight | Normalization |
+|---|---|---:|---|
+| R | Ratline connectivity | 35 | Binary qualifying connectivity |
+| P | Pad surface coverage | 25 | Qualifying coverage sum / maximum candidate sum (floor 1) |
+| C | Enclosed pad centers | 20 | Center count / maximum candidate count (floor 1) |
+| T | Direct trace connectivity | 10 | Binary qualifying connectivity |
+| G | Routed copper containment | 7 | Mean of normalized contained length and strip area |
+| D | Boundary depth | 3 | Mean nearest-edge distance / maximum candidate mean depth |
+
+Candidate IDs are the union of enclosed-center groups, recorded coverage (at least 15%), and route metric keys. Let $p_{nj}$ be the estimated fraction of pad $j$ covered by the pour, $c_n$ the enclosed center count, $L_n$ the contained trace length, $A_n$ the estimated strip area, and $d_n$ the mean nearest-edge distance of enclosed centers.
+
+$
+q_n=\sum_{j:p_{nj}\ge0.40}p_{nj},\quad P_n=\frac{q_n}{\max(1,\max_k q_k)},\quad C_n=\frac{c_n}{\max(1,\max_k c_k)}
+$
+
+$
+G_n=\frac12\left(\frac{L_n}{\max_k L_k}+\frac{A_n}{\max_k A_k}\right),\qquad D_n=\frac{d_n}{\max_k d_k}
+$
+
+Set G to zero if either maximum is zero; set D to zero if no depth exists for the candidate or the maximum depth is zero. Strip area is the sum of contained segment length times width, not an exact union of copper surfaces.
+
+Direct connectivity requires a same-net group of at least two pads with coverage >=40%, at least one group pad with coverage >=70%, distinct route endpoint pad identities belonging to that group, and positive contained length of the connection. R is also 1 for an internal ratline on a candidate with at least two enclosed centers. Otherwise R and T are zero. Coverage uses the deterministic 16×16 sampling grid for supported pad surfaces.
+
+### Eligibility, ranking and final decision
+
+A candidate is eligible if any of the following holds: at least two enclosed centers; R=1; T=1; or exactly one enclosed center with positive contained trace length on its own net.
+
+Rank **all** candidates by descending score, then ascending string net ID. Do not discard ineligible candidates before ranking. Let the best candidate be $n^*$ and the runner-up score be zero when no runner-up exists.
+
+$
+n^*=\arg\max_n S_n,\qquad \Delta S=S_{n^*}-S_{runner}
+$
+
+Provisional assignment requires eligibility, score >=20 and margin >=5. If no candidate exists or any condition fails, provisionally leave unassigned; do not select the next eligible candidate.
+
+For a provisional assignment, flag review if score <45, margin <15, or another candidate has positive center count, qualifying surface coverage, ratline or direct trace evidence. Route-only competitors do not independently trigger review.
+
+After the provisional decision, evaluate the boundary-depth override **even if normal assignment succeeded**: exactly two enclosed-center groups with one pad each; exactly two depth records; no candidate with R or T positive; smaller bounding-box span positive; deeper depth >=1.8 times shallower depth; depth difference >=5% of smaller span; deeper candidate exists uniquely and is eligible. If all hold, select the deeper candidate regardless of provisional score or margin and require review. Otherwise retain the provisional decision. Raw scores are unchanged.
+
+Compare the final weighted net ID with the legacy engine's net ID. Any disagreement requires review; the weighted result remains authoritative. Unassigned pours always require HIGH review; assigned flagged pours require REVIEW.
+
+### Worked example
+
+Illustrative normalized evidence, not a production board or a geometry fixture:
+
+| Evidence | Net A factor | Net A points | Net B factor | Net B points |
+|---|---:|---:|---:|---:|
+| Ratline | 1 | 35 | 0 | 0 |
+| Coverage | 1 | 25 | 0.5 | 12.5 |
+| Centers | 1 | 20 | 0.5 | 10 |
+| Direct trace | 0 | 0 | 0 | 0 |
+| Copper | 0.7 | 4.9 | 1 | 7 |
+| Depth | 1 | 3 | 0.5 | 1.5 |
+| Total | | 87.9 | | 31 |
+
+Margin = 56.9 points. Assuming eligibility, Net A passes the normal thresholds but requires review because Net B has meaningful pad evidence. The example assumes no legacy disagreement; the ratline evidence prevents the depth override.
+
+Actual PowerShell summation:
+
+```powershell
+$score = 35*$rat + 25*$surface + 20*$center + 10*$trace + 7*$copper + 3*$depth
+```
+
+See the [decision flowchart](docs/diagrams/net-assignment-flow.svg) and [editable DOT source](docs/diagrams/net-assignment-flow.dot). The source of truth is `Invoke-WeightedNetAssignment($shared)` and `Get-SharedPourEvidence` in [Merge-DipTracePours.ps1](Merge-DipTracePours.ps1).
+
+
 ## Performance development branch
 
 Both decision engines consume one per-pour evidence snapshot. The point-in-polygon inner loop uses embedded C# when available, with the original PowerShell fallback and unchanged boundary tolerance. Only the most recent polygon coordinate array is cached. Resource telemetry reports process peak working set, current private memory, handles and GC counts at successful export. Weights, sampling resolution and thresholds are unchanged. Subsequent phases add pad sample precomputation and spatial indexing.
 
 ### Weighted regression correction
 
-After scoring all candidates, a validated boundary-depth constraint may select the deeper eligible net when exactly two nets each have one enclosed pad, no candidate has qualifying ratline or direct trace connectivity, depth ratio is at least 1.8 and depth advantage is at least 5% of minimum polygon span. Always flag this decision for review. Raw scores remain unchanged. Incidental route-only competitors no longer trigger review by their mere presence; score, margin, pad evidence and legacy disagreement checks remain. CL555A and CL725B regression retests required.
+After scoring all candidates, a validated boundary-depth constraint may select the deeper eligible net when exactly two nets each have one enclosed pad, no candidate has qualifying ratline or direct trace connectivity, depth ratio is at least 1.8 and depth advantage is at least 5% of minimum polygon span. Always flag this decision for review. Raw scores remain unchanged. Incidental route-only competitors no longer trigger review by their mere presence; score, margin, pad evidence and legacy disagreement checks remain. Sample 1 and Sample 2 regression retests required.
 
 ### Phase 2 geometry acceleration
 
