@@ -1718,17 +1718,17 @@ if ($SequentialPriority) {
   if ($PriorityDirection -in @('LeftToRight','RightToLeft') -or $priorityCandidates.Count -eq 0) {
   $ordered=@($priorityCandidates | Sort-Object @{Expression='X';Descending=$descending},@{Expression='Y';Descending=$false},@{Expression='PourId';Descending=$false})
   } else {
-    $origin=$target.SelectSingleNode('/Source/Board/Settings/Origin')
-    $sourceOrigin=$source.SelectSingleNode('/Source/Board/Settings/Origin')
+    $origin=$to
+    $sourceOrigin=$so
     if ($origin -and $sourceOrigin -and $origin.SelectSingleNode('X') -and $origin.SelectSingleNode('Y') -and $sourceOrigin.SelectSingleNode('X') -and $sourceOrigin.SelectSingleNode('Y')) {
       Report "Origin settings: destination=($($origin.X),$($origin.Y)); source=($($sourceOrigin.X),$($sourceOrigin.Y)); alignment=$CoordinateAlignment"
       if ($origin.X -ne $sourceOrigin.X -or $origin.Y -ne $sourceOrigin.Y) {Report 'WARNING displayed origins differ; verify geometry alignment using preflight results.'}
     }
-    $outline=@($target.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
+    $outline=$outlinePoints
     $boardRadius=0.0
     if ($outline.Count -gt 2) {
-      $bx=$outline | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)} | Measure-Object -Minimum -Maximum
-      $by=$outline | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)} | Measure-Object -Minimum -Maximum
+      $bx=$obx
+      $by=$oby
       $cx=($bx.Minimum+$bx.Maximum)/2;
       $cy=($by.Minimum+$by.Maximum)/2
       $boardRadius=[Math]::Max($bx.Maximum-$bx.Minimum,$by.Maximum-$by.Minimum)/2
