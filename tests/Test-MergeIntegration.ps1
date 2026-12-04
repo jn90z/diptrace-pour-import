@@ -146,4 +146,31 @@ try {
   }
   if ($rotatedExpected.DocumentElement.OuterXml -cne $rotatedResult.DocumentElement.OuterXml) {throw 'Rotated compound merge changed existing geometry'}
   Write-Host 'PASS: rotated terminal coverage and original PCB preservation'
+  # Exercise layer filtering without relying on trace or ratline assignment.
+  $layerBase=$targetXml.Replace('Side="Top" Style="S"','Side="Bottom" Style="S"')
+  foreach ($case in @(
+    @{Name='bottom-smd';Xml=$layerBase.Replace('Name="S"','Name="S" Type="Surface"');Expected='-1'},
+    @{Name='through';Xml=$layerBase.Replace('Name="S"','Name="S" Type="Through"');Expected='0'},
+    @{Name='restricted';Xml=$targetXml.Replace('<Pad Id="1" NetId="0"/>','<Pad Id="1" NetId="0"><BlockLayers/></Pad>');Expected='-1'}
+  )) {
+    [xml]$fixture=$case.Xml
+    foreach ($node in @($fixture.SelectNodes('/Source/Board/Nets/Net/Traces/Trace | /Source/Board/Ratlines/Ratline'))) {
+      [void]$node.ParentNode.RemoveChild($node)
+    }
+    [IO.File]::WriteAllText($target,$fixture.OuterXml)
+    $targetHash=(Get-FileHash $target).Hash
+    $layerOutput=Join-Path $dir ($case.Name+'.dipxml')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $layerOutput -SourceMode Shapes -AutoAssignNet
+    if ($LASTEXITCODE -ne 0) {throw "Layer fixture failed: $($case.Name)"}
+    [xml]$layerResult=Get-Content -LiteralPath $layerOutput -Raw
+    $actual=$layerResult.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]').GetAttribute('NetId')
+    if ($actual -ne $case.Expected) {throw "Layer fixture $($case.Name): expected $($case.Expected), got $actual"}
+    if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Layer merge changed input'}
+    foreach ($d in @($fixture,$layerResult)) {
+      $container=$d.SelectSingleNode('/Source/Board/CopperPours')
+      [void]$container.ParentNode.RemoveChild($container)
+    }
+    if ($fixture.DocumentElement.OuterXml -cne $layerResult.DocumentElement.OuterXml) {throw 'Layer merge changed existing geometry'}
+    Write-Host "PASS: layer filtering $($case.Name)"
+  }
 } finally {Remove-Item -LiteralPath $dir -Recurse -Force}
