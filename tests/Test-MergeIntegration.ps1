@@ -103,4 +103,26 @@ try {
   }
   if ($polygonExpected.DocumentElement.OuterXml -cne $polygonResult.DocumentElement.OuterXml) {throw 'Polygon merge changed existing geometry'}
   Write-Host 'PASS: custom polygon coverage and original PCB preservation'
+  # Main rectangle and overlapping terminal: union spans x=0.9..1.3
+  # for A1, of which 75 percent is inside the source pour (x=1..2).
+  $compoundXml=$targetXml.Replace('<MainStack Shape="Rectangle" Width="0.1" Height="0.1"/>','<MainStack Shape="Rectangle" Width="0.2" Height="0.2"/><Terminals><Terminal Shape="Rectangle" X="0.1" Y="0" Angle="0" Width="0.4" Height="0.2"/></Terminals>')
+  $compoundXml=$compoundXml.Replace('X="1.2" Y="1.5"><RefDes>A1','X="1" Y="1.5"><RefDes>A1')
+  [IO.File]::WriteAllText($target,$compoundXml)
+  $targetHash=(Get-FileHash $target).Hash
+  $output5=Join-Path $dir 'compound.dipxml'
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $output5 -SourceMode Shapes -AutoAssignNet -Verbose
+  if ($LASTEXITCODE -ne 0) {throw 'Compound merge failed'}
+  $logs=@(Get-ChildItem -LiteralPath $dir -Filter 'compound.dipxml.*.log')
+  if ($logs.Count -ne 1) {throw 'Expected one compound log'}
+  $log=Get-Content -LiteralPath $logs[0].FullName -Raw
+  if ($log -notmatch 'Estimated pad coverage: A1 padId=1 TEST_A: 75%') {throw 'Expected 75 percent compound union coverage for A1'}
+  [xml]$compoundResult=Get-Content -LiteralPath $output5 -Raw
+  if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Compound merge changed input'}
+  [xml]$compoundExpected=$compoundXml
+  foreach ($d in @($compoundExpected,$compoundResult)) {
+    $container=$d.SelectSingleNode('/Source/Board/CopperPours')
+    [void]$container.ParentNode.RemoveChild($container)
+  }
+  if ($compoundExpected.DocumentElement.OuterXml -cne $compoundResult.DocumentElement.OuterXml) {throw 'Compound merge changed existing geometry'}
+  Write-Host 'PASS: compound union coverage and original PCB preservation'
 } finally {Remove-Item -LiteralPath $dir -Recurse -Force}
