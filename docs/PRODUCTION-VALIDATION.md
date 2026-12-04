@@ -33,3 +33,15 @@ Do not approve for manufacturing solely on importer success. Stop on XML import 
 No input modification or existing-object changes; no unexplained DRC/connectivity regression; all intended assignments verified or manually resolved. Compare performance only after correctness checks. Synthetic tests do not prove full serializer compatibility. D-shaped pads, mirrored components and full multilayer inference remain outside validated scope. Exact arc and rounded-corner conventions require real export validation.
 
 Official PCB XML reference: https://diptrace.com/support/tutorials/xml_specs_PCB_html/
+
+## Local benchmark command
+
+Use separate stable and development checkouts. Run from the development checkout in Windows PowerShell:
+
+```powershell
+.\tests\Measure-PourImporter.ps1 -StableEngine 'C:\PourImporter\stable\Merge-DipTracePours.ps1' -DevelopmentEngine '.\Merge-DipTracePours.ps1' -TargetPath 'C:\Private\target.dipxml' -SourcePath 'C:\Private\source.dipxml' -ResultsDirectory 'C:\Private\Benchmarks' -Runs 3 -MergeOptions @('-AutoAssignNet','-SequentialPriority','-SourceMode','Shapes')
+```
+
+Adjust options to match the board, including alignment and priority ordering. The benchmark creates a unique subdirectory containing runs.csv, summary.csv, output boards and console/engine logs. It stops on failed runs or changed input hashes. Timing includes process startup and console capture. Memory and assignment statistics must currently be read from engine logs.
+
+Keep results outside public repositories. Synthetic tests do not establish real-world serializer compatibility or electrical correctness. Review assignments, existing geometry and DRC in DipTrace before production approval.
