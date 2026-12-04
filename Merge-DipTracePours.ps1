@@ -528,6 +528,7 @@ function Get-RatlineEndpoint($ratline,[int]$endpoint,$pad) {
 }
 function Get-RouteEvidence($doc,$pads) {
   $routes=New-Object 'System.Collections.Generic.List[object]'
+  $tolerance=0.001*(Get-Factor 'mm' (Get-Units $doc))
   foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {
     foreach ($tr in $n.SelectNodes('./Traces/Trace')) {
       $points=@($tr.SelectNodes('./Points/Point'))
@@ -536,7 +537,6 @@ function Get-RouteEvidence($doc,$pads) {
       $traceId=$tr.GetAttribute('Id')
       $padA=if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''}
       $padB=if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''}
-      $tolerance=0.001*(Get-Factor 'mm' (Get-Units $doc))
       for ($i=1;$i -lt $points.Count;$i++) {
         $p=$points[$i-1]
         $q=$points[$i]
@@ -565,7 +565,7 @@ function Get-RouteEvidence($doc,$pads) {
         }
         $width=[double]::Parse($q.GetAttribute('Width'),$culture)
         for ($j=2;$j -lt $coords.Length;$j+=2) {
-          $routes.Add([pscustomobject]@{Net=$netId;Name=$netName;Kind='Trace';Id=$traceId;PadA=$padA;PadB=$padB;A=[pscustomobject]@{X=$coords[$j-2];Y=$coords[$j-1]};B=[pscustomobject]@{X=$coords[$j];Y=$coords[$j+1]};Width=$width})
+          $routes.Add([pscustomobject]@{Net=$netId;Name=$netName;Kind='Trace';Id=$traceId;PadA=$padA;PadB=$padB;ArcSubdivision=$isArc;A=[pscustomobject]@{X=$coords[$j-2];Y=$coords[$j-1]};B=[pscustomobject]@{X=$coords[$j];Y=$coords[$j+1]};Width=$width})
         }
       }
     }
@@ -594,9 +594,10 @@ function Get-RouteMetrics($vertices,$routes,$xs,$ys) {
     if (!$metrics.ContainsKey($route.Net)) {$metrics[$route.Net]=[pscustomobject]@{Name=$route.Name;Net=$route.Net;TraceLength=0.0;Area=0.0;RatLength=0.0;InternalRat=0;InternalTrace=0;Ids=@()}}
     $entry=$metrics[$route.Net]
     $both=(Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)
-    if ($route.Kind -eq 'Trace') {$entry.TraceLength+=$len;$entry.Area+=$len*$route.Width;if ($both) {$entry.InternalTrace++}}
+    if ($route.Kind -eq 'Trace') {$entry.TraceLength+=$len;$entry.Area+=$len*$route.Width;if ($both -and -not $route.ArcSubdivision) {$entry.InternalTrace++}}
     else {$entry.RatLength+=$len;if ($both) {$entry.InternalRat++}}
-    $entry.Ids+=($route.Kind+':'+$route.Id)
+    $routeKey=$route.Kind+':'+$route.Id
+    if ($routeKey -notin $entry.Ids) {$entry.Ids+= $routeKey}
   }
   return $metrics
 }
