@@ -105,6 +105,25 @@ function Num([double]$n) { return $n.ToString('G17',$culture) }
 .SYNOPSIS
     Build a layer-specific signature invariant to cyclic vertex order and reversal. Round coordinates to six decimals; retain only the ordinal minimum candidate. This is not geometric equivalence.
 #>
+function Assert-PourPolygon([System.Xml.XmlElement]$Pour) {
+  $points=@($Pour.SelectNodes('./Points/Point'))
+  $xy=New-Object 'System.Collections.Generic.List[object]'
+  foreach ($p in $points) {
+    if ($p.GetAttribute('Arc') -eq 'Y') {throw 'Curved pour outlines require explicit arc support.'}
+    $x=[double]::Parse($p.GetAttribute('X'),$culture)
+    $y=[double]::Parse($p.GetAttribute('Y'),$culture)
+    if ([double]::IsNaN($x) -or [double]::IsInfinity($x) -or [double]::IsNaN($y) -or [double]::IsInfinity($y)) {throw 'Nonfinite polygon coordinate'}
+    $xy.Add([pscustomobject]@{X=$x;Y=$y})
+  }
+  if ($xy.Count -gt 3 -and $xy[0].X -eq $xy[$xy.Count-1].X -and $xy[0].Y -eq $xy[$xy.Count-1].Y) {$xy.RemoveAt($xy.Count-1)}
+  $area=0.0
+  for ($i=0;$i -lt $xy.Count;$i++) {
+    $a=$xy[$i];$b=$xy[($i+1)%$xy.Count]
+    if ($a.X -eq $b.X -and $a.Y -eq $b.Y) {throw 'Zero-length polygon edge'}
+    $area+=($a.X-$xy[0].X)*($b.Y-$xy[0].Y)-($b.X-$xy[0].X)*($a.Y-$xy[0].Y)
+  }
+  if ($area -eq 0 -or [double]::IsNaN($area) -or [double]::IsInfinity($area)) {throw 'Invalid polygon signed area'}
+}
 function Get-PolygonSignature([System.Xml.XmlElement]$Pour) {
   $points = @($Pour.SelectNodes('./Points/Point'))
   if ($points.Count -lt 3) { throw 'A pour has fewer than three vertices.' }
@@ -399,6 +418,16 @@ function Get-InsideLength($vertices,$a,$b) {
 .SYNOPSIS
     Collect top-layer trace segments and same-net ratlines with resolvable pad endpoints. Return evidence records with endpoints, width, net and route identity.
 #>
+function Get-RatlineEndpoint($ratline,[int]$endpoint,$pad) {
+  $xa="X$endpoint"
+  $ya="Y$endpoint"
+  if (-not $ratline.HasAttribute($xa) -and -not $ratline.HasAttribute($ya)) {return $pad}
+  if (-not $ratline.HasAttribute($xa) -or -not $ratline.HasAttribute($ya)) {throw "Incomplete ratline endpoint $endpoint"}
+  $x=[double]::Parse($ratline.GetAttribute($xa),$culture)
+  $y=[double]::Parse($ratline.GetAttribute($ya),$culture)
+  if ([double]::IsNaN($x) -or [double]::IsInfinity($x) -or [double]::IsNaN($y) -or [double]::IsInfinity($y)) {throw 'Nonfinite ratline endpoint'}
+  return [pscustomobject]@{X=$x;Y=$y}
+}
 function Get-RouteEvidence($doc,$pads) {
   $routes=@(foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {
     foreach ($tr in $n.SelectNodes('./Traces/Trace')) {
@@ -419,7 +448,7 @@ function Get-RouteEvidence($doc,$pads) {
     $a=$pads[$k1];
     $b=$pads[$k2]
     if ($a.Net -ne $b.Net) {continue}
-    $routes+=[pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');PadA=$k1;PadB=$k2;A=$a;B=$b;Width=0.0}
+    $routes+=[pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');PadA=$k1;PadB=$k2;A=(Get-RatlineEndpoint $rl 1 $a);B=(Get-RatlineEndpoint $rl 2 $b);Width=0.0}
   }
   return $routes
 }
@@ -808,6 +837,11 @@ Report "Log: $logPath"
 $target=Read-DipXml $targetFull
 $baseline=$target.CloneNode($true)
 $source=Read-DipXml $sourceFull
+$targetLayerIds=New-Object 'System.Collections.Generic.HashSet[string]'
+foreach ($layer in $target.SelectNodes('/Source/Board/CopperLayers/Lay')) {
+  [void]$targetLayerIds.Add($layer.GetAttribute('Id'))
+}
+if ($targetLayerIds.Count -eq 0) {throw 'Destination has no documented copper layer definitions.'}
 $targetUnit=Get-Units $target
 $sourceUnit=Get-Units $source
 $factor=Get-Factor $sourceUnit $targetUnit
@@ -954,6 +988,8 @@ foreach ($item in $items) {
       }
     }
   }
+  if (-not $targetLayerIds.Contains($new.GetAttribute('Lay'))) {throw "Invalid destination copper layer: $($new.GetAttribute('Lay'))"}
+  Assert-PourPolygon $new
   $new.SetAttribute('Id',[string]$nextId)
   $signature=Get-PolygonSignature $new
   $converted++
