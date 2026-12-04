@@ -43,3 +43,10 @@ Destination components, placements, footprint definitions, pad stacks, pad posit
 ### Future feature: overlapping imported pours
 
 `UnionSamples` estimates compound pad surface coverage; it does not perform polygon Boolean union or merge imported pours. Investigate optional exact polygon union for incoming pours on the same layer with independently confirmed matching net assignments and compatible settings. Keep different-net or unresolved overlaps separate and report them for review. Preserve holes, disconnected regions, and existing destination objects. Do not use sampled points as exported boundaries. Default behavior remains separate pours; no automatic consolidation is authorized by this note.
+
+### Serializer documentation checkpoint
+Reviewed the official PCB and Pattern Editor HTML specifications (serializer revision 7276) on 2026-12-04:
+- https://diptrace.com/support/tutorials/xml_specs_PCB_html/ sections 29.1–29.2: numeric Pad endpoint 0, entering-point segment attributes, integer Jumper flag.
+- https://diptrace.com/support/tutorials/xml_specs_PattEdit_html/ sections 9–9.2: numeric pad type and shape enums, through-pad offsets, center-relative polygon points and secondary terminal coordinates/angles.
+- Remaining validation: exact Corner conversion, arc point grouping, mirrored placement and layer restrictions. Do not treat synthetic fixtures as proof of these conventions. Production export validation remains required.
+- Pad NetId is authoritative; preserve all existing net membership and routing.
