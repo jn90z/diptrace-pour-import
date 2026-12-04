@@ -414,9 +414,9 @@ public static class PourGeometryV2 {
       hits.Sort(); return hits.ToArray();
     }
   }
-  public static double[] Samples(double x,double y,double w,double h,double angle,string shape,double corner) {
+  public static double[] LocalSamples(double w,double h,string shape,double corner) {
     var samples=new List<double>(512);
-    double c=Math.Cos(angle), sn=Math.Sin(angle), rr=Math.Min(w,h)/2;
+    double rr=Math.Min(w,h)/2;
     for(int i=0;i<16;i++) {
       double u=((i+0.5)/16-0.5)*w;
       for(int j=0;j<16;j++) {
@@ -427,10 +427,23 @@ public static class PourGeometryV2 {
           double ex=Math.Max(0,Math.Abs(u)-(w/2-radius)), ey=Math.Max(0,Math.Abs(v)-(h/2-radius));
           if(ex*ex+ey*ey>radius*radius) continue;
         }
-        samples.Add(x+u*c-v*sn); samples.Add(y+u*sn+v*c);
+        samples.Add(u); samples.Add(v);
       }
     }
     return samples.ToArray();
+  }
+  public static double[] TransformSamples(double[] local,double x,double y,double angle) {
+    double[] result=new double[local.Length];
+    double c=Math.Cos(angle),sn=Math.Sin(angle);
+    for(int i=0;i<local.Length;i+=2) {
+      double u=local[i],v=local[i+1];
+      result[i]=x+u*c-v*sn;
+      result[i+1]=y+u*sn+v*c;
+    }
+    return result;
+  }
+  public static double[] Samples(double x,double y,double w,double h,double angle,string shape,double corner) {
+    return TransformSamples(LocalSamples(w,h,shape,corner),x,y,angle);
   }
   public static double Coverage(double[] xy,double[] samples) {
     if(samples.Length==0) return -1;
@@ -705,7 +718,11 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   if ($script:compiledGeometry) {
     Update-PolygonCache $vertices
     if (-not $pad.PSObject.Properties['CompiledSamples']) {
-      $samples=[PourGeometryV2]::Samples($pad.X,$pad.Y,$p.W,$p.H,$p.Angle,$p.Shape,$corner)
+      if (-not $ct.PSObject.Properties['LocalSamples']) {
+        $localSamples=[PourGeometryV2]::LocalSamples($p.W,$p.H,$p.Shape,$corner)
+        $ct | Add-Member -NotePropertyName LocalSamples -NotePropertyValue $localSamples
+      }
+      $samples=[PourGeometryV2]::TransformSamples($ct.LocalSamples,$pad.X,$pad.Y,$p.Angle)
       $pad | Add-Member -NotePropertyName CompiledSamples -NotePropertyValue $samples
     }
     return [PourGeometryV2]::Coverage($script:lastXY,$pad.CompiledSamples)
