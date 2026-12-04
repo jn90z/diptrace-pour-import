@@ -53,4 +53,20 @@ foreach ($shape in @('Rectangle','Ellipse','Obround')) {
 $rect=[PourGeometryV2]::LocalSamples(2,2,'Rectangle',0)
 $half=[double[]]@(-2,-2,0,-2,0,2,-2,2)
 Assert-True ([PourGeometryV2]::Coverage($half,$rect) -eq 0.5) 'Half coverage'
+# Exact cell counts on aligned grids independently verify union area.
+$a=[double[]]@(0,0,2,0,2,2,0,2)
+$b=[double[]]@(1,0,3,0,3,2,1,2)
+$c=[double[]]@(4,0,6,0,6,2,4,2)
+$rings=[double[][]]@($a,$b)
+$union=[PourGeometryV2]::UnionSamples($rings,12)
+Assert-True ($union.Length -eq 288) 'Overlapping rectangles fill union bounds once'
+$left=[double[]]@(0,0,1,0,1,2,0,2)
+Assert-True ([Math]::Abs([PourGeometryV2]::Coverage($left,$union)-1.0/3) -lt 1e-12) 'Overlap union coverage fraction'
+$duplicate=[PourGeometryV2]::UnionSamples([double[][]]@($a,$a),12)
+Assert-True ($duplicate.Length -eq 288) 'Duplicate ring does not duplicate samples'
+$disjoint=[PourGeometryV2]::UnionSamples([double[][]]@($a,$c),12)
+Assert-True ($disjoint.Length -eq 192) 'Disjoint terminals exclude gap'
+$concave=[double[]]@(0,0,2,0,2,1,1,1,1,2,0,2)
+$l=[PourGeometryV2]::UnionSamples([double[][]]@(,$concave),12)
+Assert-True ($l.Length -eq 216) 'Concave polygon excludes missing quadrant'
 Write-Host 'All geometry regression checks passed.'
