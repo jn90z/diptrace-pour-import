@@ -1049,8 +1049,40 @@ Report "Source: $sourceFull"
 Report "Output: $outputFull"
 Report "Log: $logPath"
 # Load independent source and destination documents; preserve a verification baseline.
+function Canonical([System.Xml.XmlNode]$Node) {
+  $copy=New-Object System.Xml.XmlDocument
+  $copy.PreserveWhitespace=$false
+  $reader=New-Object System.Xml.XmlNodeReader($Node)
+  try {
+    $copy.Load($reader)
+    return $copy.DocumentElement.OuterXml
+  } finally {
+    $reader.Dispose()
+  }
+}
+function Get-NonPourFingerprint([System.Xml.XmlDocument]$doc) {
+  $node=$doc.SelectSingleNode('/Source/Board/CopperPours')
+  $parent=$null
+  $next=$null
+  if ($node) {
+    $parent=$node.ParentNode
+    $next=$node.NextSibling
+    [void]$parent.RemoveChild($node)
+  }
+  $sha=[System.Security.Cryptography.SHA256]::Create()
+  try {
+    $normalized=Canonical $doc.DocumentElement
+    return [Convert]::ToBase64String($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($normalized)))
+  } finally {
+    $sha.Dispose()
+    if ($node) {[void]$parent.InsertBefore($node,$next)}
+  }
+}
 $target=Read-DipXml $targetFull
-$baseline=$target.CloneNode($true)
+$baselineFingerprint=Get-NonPourFingerprint $target
+$oldPours=@($target.SelectNodes('/Source/Board/CopperPours/CopperPour') | ForEach-Object {Canonical $_})
+$existingPriorities=@{}
+foreach ($old in $target.SelectNodes('/Source/Board/CopperPours/CopperPour')) {$existingPriorities[$old.GetAttribute('Priority')]=$true}
 $source=Read-DipXml $sourceFull
 $targetLayerIds=New-Object 'System.Collections.Generic.HashSet[string]'
 foreach ($layer in $target.SelectNodes('/Source/Board/CopperLayers/Lay')) {
@@ -1272,13 +1304,13 @@ if ($SequentialPriority) {
   if ($PriorityDirection -in @('LeftToRight','RightToLeft') -or $priorityCandidates.Count -eq 0) {
   $ordered=@($priorityCandidates | Sort-Object @{Expression='X';Descending=$descending},@{Expression='Y';Descending=$false},@{Expression='PourId';Descending=$false})
   } else {
-    $origin=$baseline.SelectSingleNode('/Source/Board/Settings/Origin')
+    $origin=$target.SelectSingleNode('/Source/Board/Settings/Origin')
     $sourceOrigin=$source.SelectSingleNode('/Source/Board/Settings/Origin')
     if ($origin -and $sourceOrigin -and $origin.SelectSingleNode('X') -and $origin.SelectSingleNode('Y') -and $sourceOrigin.SelectSingleNode('X') -and $sourceOrigin.SelectSingleNode('Y')) {
       Report "Origin settings: destination=($($origin.X),$($origin.Y)); source=($($sourceOrigin.X),$($sourceOrigin.Y)); alignment=$CoordinateAlignment"
       if ($origin.X -ne $sourceOrigin.X -or $origin.Y -ne $sourceOrigin.Y) {Report 'WARNING displayed origins differ; verify geometry alignment using preflight results.'}
     }
-    $outline=@($baseline.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
+    $outline=@($target.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
     $boardRadius=0.0
     if ($outline.Count -gt 2) {
       $bx=$outline | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)} | Measure-Object -Minimum -Maximum
@@ -1316,8 +1348,7 @@ if ($SequentialPriority) {
       $ordered=@($polar | Sort-Object @{Expression='Band';Descending=($PriorityDirection -eq 'OutsideIn')},Angle,Radius,PourId)
     }
   }
-  $existingPriorities=@{}
-  foreach ($old in $baseline.SelectNodes('/Source/Board/CopperPours/CopperPour')) {$existingPriorities[$old.GetAttribute('Priority')]=$true}
+
   Report "Sequential priorities: start=$PriorityStart; direction=$PriorityDirection; new pours=$($ordered.Count)"
   if ([long]$PriorityStart + $ordered.Count - 1 -gt [int]::MaxValue) {throw 'Sequential priority range exceeds Int32 maximum.'}
   $sequence=[long]$PriorityStart
@@ -1358,33 +1389,18 @@ if ($finalCount -ne $nextId) { Remove-Item -LiteralPath $outputFull -Force;throw
 .SYNOPSIS
     Reparse a node without insignificant whitespace for integrity comparison. This is formatting normalization, not full XML canonicalization.
 #>
-function Canonical([System.Xml.XmlNode]$Node) {
-  $copy=New-Object System.Xml.XmlDocument
-  $copy.PreserveWhitespace=$false
-  $reader=New-Object System.Xml.XmlNodeReader($Node)
-  try {
-    $copy.Load($reader)
-    return $copy.DocumentElement.OuterXml
-  } finally {
-    $reader.Dispose()
-  }
-}
+
 try {
-  $oldPours=@($baseline.SelectNodes('/Source/Board/CopperPours/CopperPour'))
   $newPours=@($check.SelectNodes('/Source/Board/CopperPours/CopperPour'))
   for($i=0;$i -lt $oldPours.Count;$i++) {
-    if ((Canonical $oldPours[$i]) -cne (Canonical $newPours[$i])) { throw "Existing pour $i changed" }
+    if ($oldPours[$i] -cne (Canonical $newPours[$i])) { throw "Existing pour $i changed" }
   }
   for($i=$oldPours.Count;$i -lt $newPours.Count;$i++) {
     $node=$newPours[$i]
     $expected=if ($node.GetAttribute('NetId') -ne '-1' -and $node.GetAttribute('NetId') -ne '') {'Y'} else {'N'}
     if ($node.GetAttribute('Poured') -cne $expected -or $node.GetAttribute('RegionsDone') -cne $expected) {throw "New pour $i has incorrect pour state"}
   }
-  foreach ($doc in @($baseline,$check)) {
-    $node=$doc.SelectSingleNode('/Source/Board/CopperPours')
-    if ($node) { [void]$node.ParentNode.RemoveChild($node) }
-  }
-  if ((Canonical $baseline.DocumentElement) -cne (Canonical $check.DocumentElement)) { throw 'Non-pour XML changed' }
+  if ($baselineFingerprint -cne (Get-NonPourFingerprint $check)) { throw 'Non-pour XML changed' }
 } catch { Remove-Item -LiteralPath $outputFull -Force;throw }
 Report ('PERF export and verification ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
 $proc=[Diagnostics.Process]::GetCurrentProcess()
