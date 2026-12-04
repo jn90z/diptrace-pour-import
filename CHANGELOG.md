@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.3.0 (release candidate; not published)
+- Improve XML geometry, pad and routing evidence while retaining GENA v2 weights and existing-board preservation checks.
+- Add Windows geometry, XML helper and synthetic merge regressions.
+- Profile arc subdivision, route evaluation and initialization stages.
+- Capture initialization, resource and assignment telemetry in private stable/development CSV benchmarks.
+- Require production DipTrace 5.3 net, repour, GUI and DRC validation before merging or publishing.
+- Release not yet approved; actual performance and memory reductions remain unmeasured on production boards.
+
 ## v1.2.1
 - Export newly imported net-assigned copper pours with `Poured="Y"` and `RegionsDone="Y"`; leave unassigned pours unpoured.
 - Preserve existing destination pour states and verify new pour states after export.
