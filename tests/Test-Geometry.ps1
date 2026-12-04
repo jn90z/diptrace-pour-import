@@ -69,4 +69,34 @@ Assert-True ($disjoint.Length -eq 192) 'Disjoint terminals exclude gap'
 $concave=[double[]]@(0,0,2,0,2,1,1,1,1,2,0,2)
 $l=[PourGeometryV2]::UnionSamples([double[][]]@(,$concave),12)
 Assert-True ($l.Length -eq 216) 'Concave polygon excludes missing quadrant'
+# Compare primitive outlines with independently calculated analytic areas.
+function Get-RingArea([double[]]$ring) {
+  $area=0.0
+  for ($i=0;$i -lt $ring.Length;$i+=2) {
+    $j=($i+2)%$ring.Length
+    $area+=$ring[$i]*$ring[$j+1]-$ring[$j]*$ring[$i+1]
+  }
+  return [Math]::Abs($area)/2
+}
+$cases=@(
+  @{W=4.0;H=2.0;Shape='Rectangle';Corner=0.0;Area=8.0},
+  @{W=4.0;H=2.0;Shape='Ellipse';Corner=0.0;Area=2*[Math]::PI},
+  @{W=2.0;H=2.0;Shape='Ellipse';Corner=0.0;Area=[Math]::PI},
+  @{W=4.0;H=2.0;Shape='Obround';Corner=0.0;Area=4+[Math]::PI},
+  @{W=2.0;H=4.0;Shape='Obround';Corner=0.0;Area=4+[Math]::PI},
+  @{W=2.0;H=2.0;Shape='Obround';Corner=0.0;Area=[Math]::PI},
+  @{W=4.0;H=2.0;Shape='Rectangle';Corner=0.5;Area=7+[Math]::PI/4}
+)
+foreach ($case in $cases) {
+  $ring=[PourGeometryV2]::PrimitiveRing($case.W,$case.H,$case.Shape,$case.Corner)
+  $name="$($case.Shape) $($case.W)x$($case.H) corner=$($case.Corner)"
+  Assert-True ($null -eq [PourGeometryV2]::ValidateRing($ring)) "Valid primitive: $name"
+  $area=Get-RingArea $ring
+  Assert-True ([Math]::Abs($area-$case.Area)/$case.Area -lt 0.002) "Primitive area within 0.2 percent: $name"
+  $xx=@(for ($i=0;$i -lt $ring.Length;$i+=2) {$ring[$i]})
+  $yy=@(for ($i=1;$i -lt $ring.Length;$i+=2) {$ring[$i]})
+  $xb=$xx | Measure-Object -Minimum -Maximum
+  $yb=$yy | Measure-Object -Minimum -Maximum
+  Assert-True ([Math]::Abs($xb.Maximum-$case.W/2) -lt 1e-10 -and [Math]::Abs($xb.Minimum+$case.W/2) -lt 1e-10 -and [Math]::Abs($yb.Maximum-$case.H/2) -lt 1e-10 -and [Math]::Abs($yb.Minimum+$case.H/2) -lt 1e-10) "Primitive bounds: $name"
+}
 Write-Host 'All geometry regression checks passed.'
