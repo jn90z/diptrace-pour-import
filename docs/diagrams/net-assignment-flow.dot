@@ -1,0 +1,27 @@
+digraph G {
+ graph [rankdir=TB, bgcolor="white", pad=.3, nodesep=.35, ranksep=.45, fontname="DejaVu Sans", label="Geometric Evidence Net Assignment v2.0 | Weighted decision flow", labelloc=t, fontsize=22];
+ node [shape=box, style="rounded,filled", fillcolor="#eaf2fa", color="#365675", fontname="DejaVu Sans", fontsize=11, margin=".16,.10"];
+ edge [fontname="DejaVu Sans", fontsize=10, color="#42566a"];
+ start [label="Top-layer pour; automatic assignment enabled",shape=oval,fillcolor="#d9f0df"];
+ evidence [label="Collect shared geometric evidence\nSpatial bounds query; strict enclosed pad centers by net\n16 × 16 pad sampling; unsupported geometry: center-only\nLog coverage ≥15%; qualify coverage ≥40%\nClip trace and ratline centerlines to polygon\nMean nearest-edge distance of enclosed centers per net"];
+ connect [label="Qualifying direct connectivity\nSame-net distinct endpoint pads each ≥40% covered;\nnet group has ≥2 qualifying pads and ≥1 pad ≥70%;\nroute metrics exist and contained segment length >0"];
+ score [label="Rank union of center, coverage and route-metric net IDs\nScore = 35R + 25S + 20C + 10T + 7U + 3D\nR = qualifying ratline OR internal ratline with ≥2 centers\nT = qualifying direct trace (R,T binary)\nS = sum of coverage fractions ≥40% / max(1, largest sum)\nC = center count / max(1, largest count)\nU = ½(length/max length + strip area/max area)\nD = mean depth / maximum mean depth\nUnavailable terms = 0; U = 0 if either maximum is zero\nSort descending score, then net ID"];
+ eligible [label="Eligibility per candidate:\n≥2 centers OR R=1 OR T=1 OR\nexactly 1 center with positive own trace length",fillcolor="#f0f4fa"];
+ normal [shape=diamond,style=filled,fillcolor="#fff0c2",label="Candidate exists AND\ntop-ranked candidate eligible AND\nscore ≥20 AND margin ≥5?\nMargin = top − runner-up (0 if absent)"];
+ assign [label="Provisional assignment: top candidate\nReview if score <45 OR margin <15 OR\nother net has centers, qualifying coverage,\nratline or direct trace evidence",fillcolor="#d9f0df"];
+ reject [label="Provisional unassigned (NetId −1)\nReview required",fillcolor="#fbe0df"];
+ depth [shape=diamond,style=filled,fillcolor="#fff0c2",label="Depth override applies?\nExactly 2 center groups, 1 pad each; 2 depth records\nNo ranked candidate has R or T >0\nSmaller bounding-box span >0\nDeeper depth ≥1.8 × shallower depth\nDepth difference ≥5% of smaller span\nExactly one ranked deeper candidate, eligible"];
+ override [label="Override provisional result with deeper net\nAlways review (even if normal thresholds failed)",fillcolor="#fff0c2"];
+ retain [label="Retain provisional result"];
+ compare [label="Compare final weighted ID with independent legacy result\nAny disagreement forces review; weighted remains authoritative"];
+ result [shape=diamond,style=filled,fillcolor="#fff0c2",label="Assigned?"];
+ high [label="Unassigned: HIGH review\nKeep pour with NetId −1",fillcolor="#fbe0df"];
+ review [shape=diamond,style=filled,fillcolor="#fff0c2",label="Review required?"];
+ flagged [label="Assigned + REVIEW",fillcolor="#fff0c2"];
+ clear [label="Assigned without targeted review",fillcolor="#d9f0df"];
+ end [label="Log result; append pour; continue import\nRepour and validate in DipTrace",shape=oval,fillcolor="#d9f0df"];
+ start->evidence->connect->score->eligible->normal;
+ normal->assign [label="Yes"]; normal->reject [label="No"]; assign->depth; reject->depth;
+ depth->override [label="Yes"]; depth->retain [label="No"]; override->compare; retain->compare; compare->result;
+ result->high [label="No"]; result->review [label="Yes"]; review->flagged [label="Yes"]; review->clear [label="No"]; high->end; flagged->end; clear->end;
+}
