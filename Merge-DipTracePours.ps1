@@ -1060,6 +1060,48 @@ function Canonical([System.Xml.XmlNode]$Node) {
     $reader.Dispose()
   }
 }
+function Initialize-XmlFingerprintEngine {
+  if ('PourXmlFingerprint' -as [type]) {return}
+  Add-Type -ReferencedAssemblies @('System.dll','System.Xml.dll') -TypeDefinition @'
+using System;
+using System.IO;
+using System.Xml;
+using System.Text;
+using System.Security.Cryptography;
+public static class PourXmlFingerprint {
+  public static string Compute(XmlNode root) {
+    var settings = new XmlWriterSettings {
+      Encoding = new UTF8Encoding(false), OmitXmlDeclaration = true,
+      Indent = false, CloseOutput = false
+    };
+    using (var sha = SHA256.Create())
+    using (var stream = new CryptoStream(Stream.Null, sha, CryptoStreamMode.Write)) {
+      using (var reader = new XmlNodeReader(root))
+      using (var writer = XmlWriter.Create(stream, settings)) {
+        reader.Read();
+        while (!reader.EOF) {
+          switch (reader.NodeType) {
+            case XmlNodeType.Whitespace:
+              reader.Read(); break;
+            case XmlNodeType.Element:
+              writer.WriteStartElement(reader.Prefix, reader.LocalName, reader.NamespaceURI);
+              writer.WriteAttributes(reader, true);
+              if (reader.IsEmptyElement) writer.WriteEndElement();
+              reader.Read(); break;
+            case XmlNodeType.EndElement:
+              writer.WriteEndElement(); reader.Read(); break;
+            default:
+              writer.WriteNode(reader, true); break;
+          }
+        }
+      }
+      stream.FlushFinalBlock();
+      return Convert.ToBase64String(sha.Hash);
+    }
+  }
+}
+'@
+}
 function Get-NonPourFingerprint([System.Xml.XmlDocument]$doc) {
   $node=$doc.SelectSingleNode('/Source/Board/CopperPours')
   $parent=$null
@@ -1069,8 +1111,10 @@ function Get-NonPourFingerprint([System.Xml.XmlDocument]$doc) {
     $next=$node.NextSibling
     [void]$parent.RemoveChild($node)
   }
-  $sha=[System.Security.Cryptography.SHA256]::Create()
+  $sha=$null
   try {
+    if ('PourXmlFingerprint' -as [type]) {return [PourXmlFingerprint]::Compute($doc.DocumentElement)}
+    $sha=[System.Security.Cryptography.SHA256]::Create()
     $settings=New-Object System.Xml.XmlWriterSettings
     $settings.Encoding=New-Object System.Text.UTF8Encoding($false)
     $settings.OmitXmlDeclaration=$true
@@ -1092,7 +1136,7 @@ function Get-NonPourFingerprint([System.Xml.XmlDocument]$doc) {
                 if ($reader.IsEmptyElement) {$writer.WriteEndElement()}
                 [void]$reader.Read()
               }
-              ([System.Xml.XmlNodeType]::EndElement) {$writer.WriteFullEndElement();[void]$reader.Read()}
+              ([System.Xml.XmlNodeType]::EndElement) {$writer.WriteEndElement();[void]$reader.Read()}
               default {$writer.WriteNode($reader,$true)}
             }
           }
@@ -1102,10 +1146,11 @@ function Get-NonPourFingerprint([System.Xml.XmlDocument]$doc) {
       return [Convert]::ToBase64String($sha.Hash)
     } finally {$stream.Dispose()}
   } finally {
-    $sha.Dispose()
+    if ($sha) {$sha.Dispose()}
     if ($node) {[void]$parent.InsertBefore($node,$next)}
   }
 }
+try {Initialize-XmlFingerprintEngine} catch {Report "WARNING compiled XML fingerprint unavailable; using PowerShell fallback: $($_.Exception.Message)"}
 $target=Read-DipXml $targetFull
 $baselineFingerprint=Get-NonPourFingerprint $target
 $oldPours=@($target.SelectNodes('/Source/Board/CopperPours/CopperPour') | ForEach-Object {Canonical $_})
