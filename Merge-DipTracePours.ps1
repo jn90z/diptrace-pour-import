@@ -992,7 +992,7 @@ function Get-NearbyEvidence($index,$xs,$ys) {
     lengths and estimated copper area. Connected contains qualifying endpoint evidence.
     Neither classifier may modify destination PCB objects.
 #>
-function Get-SharedPourEvidence($pour,$evidence,$routes) {
+function Get-SharedPourEvidence($pour) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
   $ys=$vertices | Measure-Object Y -Minimum -Maximum
@@ -1059,10 +1059,8 @@ function Get-SharedPourEvidence($pour,$evidence,$routes) {
     Evaluate the legacy rule-based GENA classifier for diagnostic comparison.
 #>
 function Invoke-GeometricEvidenceNetAssignment($shared) {
-  $vertices=$shared.vertices
   $xs=$shared.xs
   $ys=$shared.ys
-  $lay=$shared.lay
   $hits=$shared.hits
   $groups=$shared.groups
   $details=$shared.details
@@ -1071,8 +1069,6 @@ function Invoke-GeometricEvidenceNetAssignment($shared) {
   $depths=$shared.depths
   $metrics=$shared.metrics
   $routeDetails=$shared.routeDetails
-  $coverage=$shared.coverage
-  $coverageGroups=$shared.coverageGroups
   $connected=$shared.connected
   # Require two distinct pad centers and a 2:1 lead over the next candidate.
   if ($groups.Count -gt 0 -and $groups[0].Count -ge 2 -and ($groups.Count -eq 1 -or $groups[0].Count -ge 2*$groups[1].Count)) {
@@ -1152,11 +1148,8 @@ function Invoke-GeometricEvidenceNetAssignment($shared) {
     The legacy classifier is diagnostic only.
 #>
 function Invoke-WeightedNetAssignment($shared) {
-  $vertices=$shared.vertices
   $xs=$shared.xs
   $ys=$shared.ys
-  $lay=$shared.lay
-  $hits=$shared.hits
   $groups=$shared.groups
   $details=$shared.details
   $location=$shared.location
@@ -1165,7 +1158,6 @@ function Invoke-WeightedNetAssignment($shared) {
   $metrics=$shared.metrics
   $routeDetails=$shared.routeDetails
   $coverage=$shared.coverage
-  $coverageGroups=$shared.coverageGroups
   $connected=$shared.connected
   # All candidates are evaluated before selecting a winner.
   $ids=@(@($groups | ForEach-Object {$_.Name})+@($coverage | ForEach-Object {$_.Net})+@($metrics.Keys) | Sort-Object -Unique)
@@ -1577,7 +1569,7 @@ foreach ($item in $items) {
   }
   if ($AutoAssignNet -and $new.GetAttribute('Lay') -eq '0') {
     $netTimer=[Diagnostics.Stopwatch]::StartNew()
-    $shared=Get-SharedPourEvidence $new $evidence $routes
+    $shared=Get-SharedPourEvidence $new
     $legacyChoice=Invoke-GeometricEvidenceNetAssignment $shared
     $choice=Invoke-WeightedNetAssignment $shared
     Report "Algorithm comparison: legacy=$($legacyChoice.Name) (NetId=$($legacyChoice.Id)); weighted=$($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
