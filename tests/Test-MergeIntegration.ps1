@@ -186,7 +186,7 @@ try {
   $logs=@(Get-ChildItem -LiteralPath $dir -Filter 'numeric-endpoints.dipxml.*.log')
   if ($logs.Count -ne 1) {throw 'Expected one numeric endpoint log'}
   $log=Get-Content -LiteralPath $logs[0].FullName -Raw
-  if ($log -notmatch 'directTrace=1(?:[;\s]|$)') {throw 'Numeric endpoints lost direct trace evidence'}
+  if ($log -notmatch 'directTrace=10(?:[;\s]|$)') {throw 'Numeric endpoints lost direct trace evidence'}
   [xml]$numericResult=Get-Content -LiteralPath $numericOutput -Raw
   if ($numericResult.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]').GetAttribute('NetId') -ne '0') {throw 'Numeric endpoint assignment failed'}
   if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Numeric merge changed input'}
@@ -196,4 +196,25 @@ try {
   }
   if ($numericFixture.DocumentElement.OuterXml -cne $numericResult.DocumentElement.OuterXml) {throw 'Numeric merge changed existing geometry'}
   Write-Host 'PASS: numeric trace endpoints and PCB preservation'
+  # Unrouted PCB: ratlines must independently contribute their full weight.
+  [xml]$ratFixture=$targetXml
+  foreach ($node in @($ratFixture.SelectNodes('/Source/Board/Nets/Net/Traces/Trace'))) {[void]$node.ParentNode.RemoveChild($node)}
+  [IO.File]::WriteAllText($target,$ratFixture.OuterXml)
+  $targetHash=(Get-FileHash $target).Hash
+  $ratOutput=Join-Path $dir 'ratline-only.dipxml'
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $ratOutput -SourceMode Shapes -AutoAssignNet -Verbose
+  if ($LASTEXITCODE -ne 0) {throw 'Ratline-only merge failed'}
+  $logs=@(Get-ChildItem -LiteralPath $dir -Filter 'ratline-only.dipxml.*.log')
+  if ($logs.Count -ne 1) {throw 'Expected one ratline-only log'}
+  $log=Get-Content -LiteralPath $logs[0].FullName -Raw
+  if ($log -notmatch 'Route evidence records: 1\b' -or $log -notmatch 'Weighted evidence: TEST_A[^\r\n]*rat=35;' -or $log -notmatch 'Weighted evidence: TEST_A[^\r\n]*directTrace=0;') {throw 'Ratline-only evidence incorrect'}
+  [xml]$ratResult=Get-Content -LiteralPath $ratOutput -Raw
+  if ($ratResult.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]').GetAttribute('NetId') -ne '0') {throw 'Ratline-only assignment failed'}
+  if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Ratline merge changed input'}
+  foreach ($d in @($ratFixture,$ratResult)) {
+    $container=$d.SelectSingleNode('/Source/Board/CopperPours')
+    [void]$container.ParentNode.RemoveChild($container)
+  }
+  if ($ratFixture.DocumentElement.OuterXml -cne $ratResult.DocumentElement.OuterXml) {throw 'Ratline merge changed existing geometry'}
+  Write-Host 'PASS: ratline-only connectivity and PCB preservation'
 } finally {Remove-Item -LiteralPath $dir -Recurse -Force}
