@@ -1361,8 +1361,13 @@ if ($finalCount -ne $nextId) { Remove-Item -LiteralPath $outputFull -Force;throw
 function Canonical([System.Xml.XmlNode]$Node) {
   $copy=New-Object System.Xml.XmlDocument
   $copy.PreserveWhitespace=$false
-  $copy.LoadXml($Node.OuterXml)
-  return $copy.DocumentElement.OuterXml
+  $reader=New-Object System.Xml.XmlNodeReader($Node)
+  try {
+    $copy.Load($reader)
+    return $copy.DocumentElement.OuterXml
+  } finally {
+    $reader.Dispose()
+  }
 }
 try {
   $oldPours=@($baseline.SelectNodes('/Source/Board/CopperPours/CopperPour'))
