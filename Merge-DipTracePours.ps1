@@ -1425,7 +1425,13 @@ $LineSpacing*=$settingFactor;
 $SpokeWidth*=$settingFactor
 $BoardClearance*=$settingFactor
 $MinimumArea*=($settingFactor*$settingFactor)
-foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 -or [double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid pour dimension'}}
+$dimensions=[ordered]@{Clearance=$Clearance;LineWidth=$LineWidth;LineSpacing=$LineSpacing;SpokeWidth=$SpokeWidth}
+foreach ($dimension in $dimensions.GetEnumerator()) {
+  $v=$dimension.Value
+  if ($v -le 0 -or [double]::IsNaN($v) -or [double]::IsInfinity($v)) {
+    throw "Invalid pour dimension $($dimension.Key)=$(Num $v) ($targetUnit): expected a finite positive value."
+  }
+}
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
 $evidence=@{};
 $routes=@()
@@ -1501,6 +1507,7 @@ foreach ($check in $checks) {
   foreach ($item in $items) {
     if ($SourceMode -eq 'Shapes') {
       if ($item.GetAttribute('Layer') -notin @('Signal/Plane','3')) {continue}
+      # Preflight is advisory; the actual conversion pass reports invalid items.
       try {$candidate=Convert-Shape $item $target $TargetLayer} catch {continue}
     } else {$candidate=$item}
     if ($candidate.GetAttribute('Lay') -ne '0') {continue}
@@ -1554,10 +1561,8 @@ foreach ($item in $items) {
     }
     foreach ($n in @($new.SelectNodes('./Lines|./Polygons|./SpokeLine|./Regions'))) { [void]$new.RemoveChild($n) }
   } else {
-    try {
-      if ($item.GetAttribute('Layer') -notin @('Signal/Plane','3')) { throw 'Not a signal-plane shape' }
-      $new=Convert-Shape $item $target $TargetLayer
-    } catch { throw }
+    if ($item.GetAttribute('Layer') -notin @('Signal/Plane','3')) { throw "Not a signal-plane shape: Layer=$($item.GetAttribute('Layer'))" }
+    $new=Convert-Shape $item $target $TargetLayer
   }
   $pts=@($new.SelectNodes('./Points/Point'))
   if ($pts.Count -lt 3) { throw 'Fewer than three vertices' }
@@ -1716,7 +1721,7 @@ $writer=[System.Xml.XmlWriter]::Create($outputFull,$writeSettings)
 try { $target.Save($writer) } finally { $writer.Dispose() }
 $check=Read-DipXml $outputFull
 $finalCount=@($check.SelectNodes('/Source/Board/CopperPours/CopperPour')).Count
-if ($finalCount -ne $nextId) { Remove-Item -LiteralPath $outputFull -Force;throw 'Verification failed: output pour count mismatch.' }
+if ($finalCount -ne $nextId) { Remove-Item -LiteralPath $outputFull -Force;throw "Verification failed: expected $nextId pours, found $finalCount." }
 # Compare non-pour XML and existing pour nodes after normalizing formatting.
 <#
 .SYNOPSIS
@@ -1746,6 +1751,7 @@ $status=if ($invalid -gt 0 -or $skipped -gt 0 -or $unassigned -gt 0 -or $reviewC
 Report "$status : Merged=$added; ExportedTotal=$finalCount; Elapsed=$($timer.Elapsed.TotalSeconds) seconds; Output=$outputFull"
 } catch {
   Report "FAILED: $($_.Exception.Message); elapsed=$($timer.Elapsed.TotalSeconds) seconds"
+  Report "Failure location: script line $($_.InvocationInfo.ScriptLineNumber); error ID=$($_.FullyQualifiedErrorId)"
   throw
 } finally {
   if ($logWriter) {$logWriter.Dispose()}
