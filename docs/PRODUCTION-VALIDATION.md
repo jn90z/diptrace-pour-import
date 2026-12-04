@@ -45,3 +45,37 @@ Use separate stable and development checkouts. Run from the development checkout
 Adjust options to match the board, including alignment and priority ordering. The benchmark creates a unique subdirectory containing runs.csv, summary.csv, output boards and console/engine logs. It stops on failed runs or changed input hashes. Timing includes process startup and console capture. Memory and assignment statistics must currently be read from engine logs.
 
 Keep results outside public repositories. Synthetic tests do not establish real-world serializer compatibility or electrical correctness. Review assignments, existing geometry and DRC in DipTrace before production approval.
+
+
+## v1.3.0 release-candidate benchmark reporting
+
+The development benchmark now writes numeric initialization stages, peak working set,
+end-of-run private memory, assignment and planned pour-state counts into `runs.csv`.
+`summary.csv` includes medians for each available metric. Empty fields on the
+v1.2.1 baseline mean that the old engine did not emit that metric, **not zero**.
+Do not compare missing values as measured improvements.
+
+For a production retest, compare the two engines with three or more runs of each,
+fresh output filenames, identical options and inputs. Inspect the per-output
+engine log and console log for warnings, changed decisions and review flags.
+Require `PreservationVerified=True` for every successful benchmark row.
+Do not treat identical output hashes or a passing XML fingerprint as a
+substitute for visual examination, net confirmation and DipTrace DRC.
+
+Record local release sign-off for every representative board:
+
+| Test item | Result | Reviewer / evidence kept locally |
+|---|---|---|
+| Branch commit SHA and passing Windows CI | Pending | |
+| Input SHA-256 unchanged | Pending | |
+| New pour counts, poured/unpoured and duplicate handling | Pending | |
+| Existing board objects and pours unchanged | Pending | |
+| Correct intended net for every newly assigned pour | Pending | |
+| Offset/rotation/arc geometries and units checked | Pending | |
+| GUI startup, progress, Analyze Only and failure recovery | Pending | |
+| DipTrace 5.3 opens output and repours successfully | Pending | |
+| DRC and connectivity differences reviewed | Pending | |
+| Performance and memory comparison documented | Pending | |
+
+Mark all rows with actual evidence before merging `feature/xml-specification-compliance`
+into `main`. Do not publish v1.3.0 solely because automated tests pass.
