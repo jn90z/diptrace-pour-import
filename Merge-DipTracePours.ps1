@@ -228,6 +228,7 @@ function Get-PadEvidence($doc) {
   foreach ($n in $doc.SelectNodes('/Source/Board/Nets/Net')) {$nets[$n.GetAttribute('Id')]=$n.SelectSingleNode('./Name').InnerText}
   $result=@{}
   $patternPadIndex=@{}
+  $surfaceTemplates=@{}
   foreach ($c in $doc.SelectNodes('/Source/Board/Components/Component')) {
     if ($c.GetAttribute('Side') -ne 'Top') {continue}
     $style=$c.GetAttribute('PatternStyle')
@@ -263,15 +264,23 @@ function Get-PadEvidence($doc) {
       $refName=if ($ref -and $ref.InnerText) {$ref.InnerText} else {'ComponentId='+$c.GetAttribute('Id')}
       $surface=$null
       $styleKey=$f.GetAttribute('Style')
-      if ($styles.ContainsKey($styleKey)) {
-        $stack=$styles[$styleKey].SelectSingleNode('./MainStack')
-        if ($stack -and $stack.HasAttribute('Width') -and $stack.HasAttribute('Height')) {
-          $pa=$a
-          if ($f.HasAttribute('Angle')) {$pa+=[double]::Parse($f.GetAttribute('Angle'),$culture)}
-          $shape=$stack.GetAttribute('Shape')
-          $shape=switch ($shape) {'0' {'Ellipse'} '1' {'Obround'} '2' {'Rectangle'} '3' {'Polygon'} '4' {'D-shape'} '20' {'Fiducial'} default {$shape}}
-          $surface=[pscustomobject]@{Shape=$shape;W=[double]::Parse($stack.GetAttribute('Width'),$culture);H=[double]::Parse($stack.GetAttribute('Height'),$culture);Angle=$pa;Stack=$stack}
+      if (-not $surfaceTemplates.ContainsKey($styleKey)) {
+        $template=$null
+        if ($styles.ContainsKey($styleKey)) {
+          $stack=$styles[$styleKey].SelectSingleNode('./MainStack')
+          if ($stack -and $stack.HasAttribute('Width') -and $stack.HasAttribute('Height')) {
+            $shape=$stack.GetAttribute('Shape')
+            $shape=switch ($shape) {'0' {'Ellipse'} '1' {'Obround'} '2' {'Rectangle'} '3' {'Polygon'} '4' {'D-shape'} '20' {'Fiducial'} default {$shape}}
+            $template=[pscustomobject]@{Shape=$shape;W=[double]::Parse($stack.GetAttribute('Width'),$culture);H=[double]::Parse($stack.GetAttribute('Height'),$culture);Stack=$stack}
+          }
         }
+        $surfaceTemplates[$styleKey]=$template
+      }
+      $template=$surfaceTemplates[$styleKey]
+      if ($null -ne $template) {
+        $pa=$a
+        if ($f.HasAttribute('Angle')) {$pa+=[double]::Parse($f.GetAttribute('Angle'),$culture)}
+        $surface=[pscustomobject]@{Shape=$template.Shape;W=$template.W;H=$template.H;Angle=$pa;Stack=$template.Stack}
       }
       $result[$key]=[pscustomobject]@{Surface=$surface;RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
     }
