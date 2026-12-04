@@ -2,7 +2,7 @@
 
 **Development branch:** `feature/xml-specification-compliance`  
 **Comparison baseline:** [v1.2.1](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.2.1), commit `0b96c240` (main)  
-**Validated development snapshot:** `08ab19d` — 77 commits ahead of baseline before this README replacement.
+**Release candidate:** v1.3.0 (unpublished; full production verification pending).
 
 [![Regression workflow](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml/badge.svg?branch=feature%2Fxml-specification-compliance)](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -10,6 +10,23 @@
 This branch extends the Windows PowerShell 5.1 importer for DipTrace PCB Layout XML. Its goals are more faithful geometric evidence, safer handling of unsupported XML, lower computational and memory overhead, stronger destination preservation, and reproducible validation. It is a development candidate, not a new published release.
 
 **Status:** Synthetic Windows regression tests and the benchmark smoke test pass. Production DipTrace 5.3 export compatibility, assignment accuracy, GUI behavior and performance gains remain to be validated. No production designs or logs are included.
+
+## v1.3.0 release-candidate verification status (2026-12-04)
+
+The initialization stage is instrumented with per-stage timings (fingerprint
+compilation, destination load, baseline hash/snapshots, source load, pad
+evidence, route evidence, spatial index and alignment preflight).
+The private benchmark utility records those stage values alongside the
+process peak working set, private memory, assignments and planned pour states.
+Its CSV output includes per-version medians and a required PCB preservation
+verification status. Older stable builds may leave new metrics empty.
+
+The last verified pre-benchmark-change Windows workflow passed at
+[commit f6cb246](https://github.com/jn90z/diptrace-pour-import/commit/f6cb2460b28eba5fe940a02ff08a9dceacbe213a).
+Later commits need their own green CI results. Full production GUI testing,
+actual 5.3 import/repour, net-by-net validation and DRC sign-off remain
+mandatory release gates; a new version tag is not yet approved.
+See [production release checklist](docs/PRODUCTION-VALIDATION.md).
 
 ## 1. Summary compared with v1.2.1
 
@@ -164,7 +181,7 @@ The Windows GitHub Actions workflow runs:
 4. Local benchmark smoke test: both executions, reports, logs and input integrity.
 5. PowerShell parser and PSScriptAnalyzer 1.24.0 checks for engine and GUI. Syntax and analyzer errors fail CI; warnings and informational findings are reported.
 
-[Final successful workflow at 08ab19d](https://github.com/jn90z/diptrace-pour-import/actions/runs/47275971043) · [Benchmark smoke test workflow](https://github.com/jn90z/diptrace-pour-import/actions/runs/47275953598)
+[Verified Windows regression before additional benchmarking changes](https://github.com/jn90z/diptrace-pour-import/actions/runs/47405956051) · [Current branch workflow runs](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml)
 
 The engine cleanup reduced analyzer findings from 36 to 27 (zero errors, seven warnings, twenty informational findings at the verified cleanup checkpoint). Remaining warnings include internal state-changing helpers, intentional diagnostic output and a public Priority parameter used indirectly. They are not suppressed wholesale.
 
