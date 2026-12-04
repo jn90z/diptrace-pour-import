@@ -280,12 +280,60 @@ function Get-PadEvidence($doc) {
           if ($stack -and $stack.HasAttribute('Width') -and $stack.HasAttribute('Height')) {
             $shape=$stack.GetAttribute('Shape')
             $shape=switch ($shape) {'0' {'Ellipse'} '1' {'Obround'} '2' {'Rectangle'} '3' {'Polygon'} '4' {'D-shape'} '20' {'Fiducial'} default {$shape}}
-            $template=[pscustomobject]@{Shape=$shape;W=[double]::Parse($stack.GetAttribute('Width'),$culture);H=[double]::Parse($stack.GetAttribute('Height'),$culture);Stack=$stack;HasTerminals=($null -ne $styles[$styleKey].SelectSingleNode('./Terminals/* | ./MainStack/Terminals/*'))}
+            $template=[pscustomobject]@{Shape=$shape;W=[double]::Parse($stack.GetAttribute('Width'),$culture);H=[double]::Parse($stack.GetAttribute('Height'),$culture);Stack=$stack;StyleNode=$styles[$styleKey];HasTerminals=($null -ne $styles[$styleKey].SelectSingleNode('./Terminals/* | ./MainStack/Terminals/*'))}
           }
         }
         $surfaceTemplates[$styleKey]=$template
       }
       $template=$surfaceTemplates[$styleKey]
+      if ($template -and $template.HasTerminals -and -not $template.PSObject.Properties['CompoundSamples']) {
+        $samples=$null
+        if ($script:compiledGeometry) {
+          try {
+            $nodes=@($template.Stack)+@($template.StyleNode.SelectNodes('./Terminals/Terminal | ./MainStack/Terminals/Terminal'))
+            if ($nodes.Count -lt 2 -or $nodes.Count -gt 5) {throw 'Unsupported terminal count'}
+            $rings=New-Object 'double[][]' $nodes.Count
+            $radius=0.0
+            for ($n=0;$n -lt $nodes.Count;$n++) {
+              $node=$nodes[$n]
+              $shape=switch ($node.GetAttribute('Shape')) {'0' {'Ellipse'} '1' {'Obround'} '2' {'Rectangle'} '3' {'Polygon'} default {$node.GetAttribute('Shape')}}
+              $dx=0.0; $dy=0.0; $angle=0.0
+              if ($n -eq 0) {$xa='XOff';$ya='YOff'} else {$xa='X';$ya='Y'}
+              if ($node.HasAttribute($xa)) {$dx=[double]::Parse($node.GetAttribute($xa),$culture)}
+              if ($node.HasAttribute($ya)) {$dy=[double]::Parse($node.GetAttribute($ya),$culture)}
+              if ($n -gt 0 -and $node.HasAttribute('Angle')) {$angle=[double]::Parse($node.GetAttribute('Angle'),$culture)}
+              if ($shape -eq 'Polygon') {
+                $points=New-Object 'System.Collections.Generic.List[double]'
+                foreach ($point in $node.SelectNodes('./Points/Point')) {
+                  if ($point.GetAttribute('Arc') -eq 'Y') {throw 'Curved terminal polygon unsupported'}
+                  $points.Add([double]::Parse($point.GetAttribute('X'),$culture))
+                  $points.Add([double]::Parse($point.GetAttribute('Y'),$culture))
+                }
+                $ring=$points.ToArray()
+              } else {
+                $w=[double]::Parse($node.GetAttribute('Width'),$culture)
+                $h=[double]::Parse($node.GetAttribute('Height'),$culture)
+                $corner=0.0
+                if ($shape -eq 'Rectangle' -and $node.HasAttribute('Corner')) {
+                  $corner=[Math]::Min($w,$h)*[double]::Parse($node.GetAttribute('Corner'),$culture)/100
+                }
+                $ring=[PourGeometryV2]::PrimitiveRing($w,$h,$shape,$corner)
+              }
+              $rings[$n]=[PourGeometryV2]::TransformSamples($ring,$dx,$dy,$angle)
+              for ($i=0;$i -lt $rings[$n].Length;$i+=2) {
+                $radius=[Math]::Max($radius,[Math]::Sqrt($rings[$n][$i]*$rings[$n][$i]+$rings[$n][$i+1]*$rings[$n][$i+1]))
+              }
+            }
+            $samples=[PourGeometryV2]::UnionSamples($rings,32)
+            if ($samples.Length -eq 0) {throw 'Empty compound sampling grid'}
+            $template | Add-Member -NotePropertyName CompoundRadius -NotePropertyValue $radius
+          } catch {
+            $samples=$null
+            Report "WARNING compound pad style $styleKey coverage unavailable: $($_.Exception.Message)"
+          }
+        }
+        $template | Add-Member -NotePropertyName CompoundSamples -NotePropertyValue $samples
+      }
       if ($template -and $template.Shape -eq 'Polygon' -and -not $template.PSObject.Properties['PolygonSamples']) {
         $samples=$null
         if ($script:compiledGeometry -and -not $template.HasTerminals) {
@@ -785,8 +833,18 @@ function Get-PadEdgeDepth($vertices,$pad) {
 # Unsupported shapes retain center-only evidence; supported offsets affect copper coverage only.
 function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   $p=$pad.Surface
-  # Do not estimate partial copper geometry for compound pads until all terminals are supported.
-  if ($p -and $p.CoverageTemplate.HasTerminals) {return -1.0}
+  # Compound coverage is available only when every constituent shape is supported.
+  if ($p -and $p.CoverageTemplate.HasTerminals) {
+    $ct=$p.CoverageTemplate
+    if (-not $script:compiledGeometry -or -not $ct.CompoundSamples) {return -1.0}
+    $radius=$ct.CompoundRadius
+    if ($pad.X+$radius -lt $xs.Minimum -or $pad.X-$radius -gt $xs.Maximum -or $pad.Y+$radius -lt $ys.Minimum -or $pad.Y-$radius -gt $ys.Maximum) {return 0.0}
+    Update-PolygonCache $vertices
+    if (-not $pad.PSObject.Properties['CompiledSamples']) {
+      $pad | Add-Member -NotePropertyName CompiledSamples -NotePropertyValue ([PourGeometryV2]::TransformSamples($ct.CompoundSamples,$pad.X,$pad.Y,$p.Angle))
+    }
+    return [PourGeometryV2]::Coverage($script:lastXY,$pad.CompiledSamples)
+  }
   if ($p -and $p.Shape -eq 'Polygon') {
     $ct=$p.CoverageTemplate
     if (-not $script:compiledGeometry -or -not $ct.PolygonSamples) {return -1.0}
@@ -875,6 +933,10 @@ function New-EvidenceIndex($records,[switch]$Routes) {
         }
         $cx=$v.X; $cy=$v.Y
         if ($v.Surface) {$cx+=$v.Surface.DeltaX; $cy+=$v.Surface.DeltaY}
+        if ($v.Surface -and $v.Surface.CoverageTemplate.PSObject.Properties['CompoundRadius']) {
+          $radius=[Math]::Max($radius,$v.Surface.CoverageTemplate.CompoundRadius)
+          $cx=$v.X; $cy=$v.Y
+        }
         $bounds[$k]=[Math]::Min($v.X,$cx-$radius); $bounds[$k+1]=[Math]::Max($v.X,$cx+$radius)
         $bounds[$k+2]=[Math]::Min($v.Y,$cy-$radius); $bounds[$k+3]=[Math]::Max($v.Y,$cy+$radius)
       }
