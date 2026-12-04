@@ -294,7 +294,7 @@ function Get-PadEvidence($doc) {
           $local | Add-Member -NotePropertyName Angle -NotePropertyValue $localAngle
         }
         $pa+=$local.Angle
-        $surface=[pscustomobject]@{Shape=$template.Shape;W=$template.W;H=$template.H;Angle=$pa;Stack=$template.Stack}
+        $surface=[pscustomobject]@{Shape=$template.Shape;W=$template.W;H=$template.H;Angle=$pa;Stack=$template.Stack;CoverageTemplate=$template}
       }
       $result[$key]=[pscustomobject]@{Surface=$surface;RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
     }
@@ -680,17 +680,28 @@ function Get-PadEdgeDepth($vertices,$pad) {
 function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   $p=$pad.Surface
   if (-not $p -or $p.W -le 0 -or $p.H -le 0 -or $p.Shape -notin @('Rectangle','Ellipse','Obround')) {return -1.0}
-  foreach ($axis in @('XOff','YOff')) {
-    if ($p.Stack.HasAttribute($axis) -and [double]::Parse($p.Stack.GetAttribute($axis),$culture) -ne 0) {return -1.0}
+  if (-not $p.PSObject.Properties['CoverageTemplate']) {throw 'Missing shared coverage template'}
+  $ct=$p.CoverageTemplate
+  if (-not $ct.PSObject.Properties['HasOffset']) {
+    $hasOffset=$false
+    foreach ($axis in @('XOff','YOff')) {
+      if ($ct.Stack.HasAttribute($axis) -and [double]::Parse($ct.Stack.GetAttribute($axis),$culture) -ne 0) {$hasOffset=$true}
+    }
+    $ct | Add-Member -NotePropertyName HasOffset -NotePropertyValue $hasOffset
   }
+  if ($ct.HasOffset) {return -1.0}
   $radius=[Math]::Sqrt($p.W*$p.W+$p.H*$p.H)/2
   if ($pad.X+$radius -lt $xs.Minimum -or $pad.X-$radius -gt $xs.Maximum -or $pad.Y+$radius -lt $ys.Minimum -or $pad.Y-$radius -gt $ys.Maximum) {return 0.0}
   $c=[Math]::Cos($p.Angle); $sn=[Math]::Sin($p.Angle)
-  $corner=0.0
-  if ($p.Shape -eq 'Rectangle' -and $p.Stack.HasAttribute('Corner')) {
-    $corner=[Math]::Min($p.W,$p.H)*[double]::Parse($p.Stack.GetAttribute('Corner'),$culture)/100
-    $corner=[Math]::Max(0,[Math]::Min([Math]::Min($p.W,$p.H)/2,$corner))
+  if (-not $ct.PSObject.Properties['CornerRadius']) {
+    $corner=0.0
+    if ($p.Shape -eq 'Rectangle' -and $p.Stack.HasAttribute('Corner')) {
+      $corner=[Math]::Min($p.W,$p.H)*[double]::Parse($p.Stack.GetAttribute('Corner'),$culture)/100
+      $corner=[Math]::Max(0,[Math]::Min([Math]::Min($p.W,$p.H)/2,$corner))
+    }
+    $ct | Add-Member -NotePropertyName CornerRadius -NotePropertyValue $corner
   }
+  $corner=$ct.CornerRadius
   if ($script:compiledGeometry) {
     Update-PolygonCache $vertices
     if (-not $pad.PSObject.Properties['CompiledSamples']) {
