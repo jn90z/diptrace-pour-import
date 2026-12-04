@@ -296,6 +296,17 @@ function Get-PadEvidence($doc) {
         $pa+=$local.Angle
         $surface=[pscustomobject]@{Shape=$template.Shape;W=$template.W;H=$template.H;Angle=$pa;Stack=$template.Stack;CoverageTemplate=$template}
       }
+      # Copper center is derived evidence only; electrical X/Y remain unchanged.
+      if ($surface) {
+        $offX=0.0; $offY=0.0
+        if ($surface.Stack.HasAttribute('XOff')) {$offX=[double]::Parse($surface.Stack.GetAttribute('XOff'),$culture)}
+        if ($surface.Stack.HasAttribute('YOff')) {$offY=[double]::Parse($surface.Stack.GetAttribute('YOff'),$culture)}
+        foreach ($offset in @($offX,$offY)) {
+          if ([double]::IsNaN($offset) -or [double]::IsInfinity($offset)) {throw 'Nonfinite pad offset'}
+        }
+        $surface | Add-Member -NotePropertyName DeltaX -NotePropertyValue ($offX*[Math]::Cos($pa)-$offY*[Math]::Sin($pa))
+        $surface | Add-Member -NotePropertyName DeltaY -NotePropertyValue ($offX*[Math]::Sin($pa)+$offY*[Math]::Cos($pa))
+      }
       $result[$key]=[pscustomobject]@{Surface=$surface;RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
     }
   }
@@ -689,22 +700,16 @@ function Get-PadEdgeDepth($vertices,$pad) {
     Evaluate enclosed pads and route evidence in conservative precedence order. Return a decision object containing net ID, name, evidence, location and review rationale. Never infer thermal intent from geometry alone.
 #>
 # Estimate coverage using deterministic cell-center sampling in pad-local coordinates.
-# Unsupported or offset stacks retain center-only evidence.
+# Unsupported shapes retain center-only evidence; supported offsets affect copper coverage only.
 function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   $p=$pad.Surface
   if (-not $p -or $p.W -le 0 -or $p.H -le 0 -or $p.Shape -notin @('Rectangle','Ellipse','Obround')) {return -1.0}
   if (-not $p.PSObject.Properties['CoverageTemplate']) {throw 'Missing shared coverage template'}
   $ct=$p.CoverageTemplate
-  if (-not $ct.PSObject.Properties['HasOffset']) {
-    $hasOffset=$false
-    foreach ($axis in @('XOff','YOff')) {
-      if ($ct.Stack.HasAttribute($axis) -and [double]::Parse($ct.Stack.GetAttribute($axis),$culture) -ne 0) {$hasOffset=$true}
-    }
-    $ct | Add-Member -NotePropertyName HasOffset -NotePropertyValue $hasOffset
-  }
-  if ($ct.HasOffset) {return -1.0}
+  $cx=$pad.X+$p.DeltaX
+  $cy=$pad.Y+$p.DeltaY
   $radius=[Math]::Sqrt($p.W*$p.W+$p.H*$p.H)/2
-  if ($pad.X+$radius -lt $xs.Minimum -or $pad.X-$radius -gt $xs.Maximum -or $pad.Y+$radius -lt $ys.Minimum -or $pad.Y-$radius -gt $ys.Maximum) {return 0.0}
+  if ($cx+$radius -lt $xs.Minimum -or $cx-$radius -gt $xs.Maximum -or $cy+$radius -lt $ys.Minimum -or $cy-$radius -gt $ys.Maximum) {return 0.0}
   $c=[Math]::Cos($p.Angle); $sn=[Math]::Sin($p.Angle)
   if (-not $ct.PSObject.Properties['CornerRadius']) {
     $corner=0.0
@@ -722,7 +727,7 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
         $localSamples=[PourGeometryV2]::LocalSamples($p.W,$p.H,$p.Shape,$corner)
         $ct | Add-Member -NotePropertyName LocalSamples -NotePropertyValue $localSamples
       }
-      $samples=[PourGeometryV2]::TransformSamples($ct.LocalSamples,$pad.X,$pad.Y,$p.Angle)
+      $samples=[PourGeometryV2]::TransformSamples($ct.LocalSamples,$cx,$cy,$p.Angle)
       $pad | Add-Member -NotePropertyName CompiledSamples -NotePropertyValue $samples
     }
     return [PourGeometryV2]::Coverage($script:lastXY,$pad.CompiledSamples)
@@ -745,7 +750,7 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
         if ($ex*$ex+$ey*$ey -gt $corner*$corner) {continue}
       }
       $total++
-      if (Test-Inside $vertices ($pad.X+$u*$c-$v*$sn) ($pad.Y+$u*$sn+$v*$c)) {$inside++}
+      if (Test-Inside $vertices ($cx+$u*$c-$v*$sn) ($cy+$u*$sn+$v*$c)) {$inside++}
     }
   }
   if ($total -eq 0) {return -1.0}
@@ -769,8 +774,10 @@ function New-EvidenceIndex($records,[switch]$Routes) {
         if ($v.Surface -and $v.Surface.W -gt 0 -and $v.Surface.H -gt 0) {
           $radius=[Math]::Sqrt($v.Surface.W*$v.Surface.W+$v.Surface.H*$v.Surface.H)/2
         }
-        $bounds[$k]=$v.X-$radius; $bounds[$k+1]=$v.X+$radius
-        $bounds[$k+2]=$v.Y-$radius; $bounds[$k+3]=$v.Y+$radius
+        $cx=$v.X; $cy=$v.Y
+        if ($v.Surface) {$cx+=$v.Surface.DeltaX; $cy+=$v.Surface.DeltaY}
+        $bounds[$k]=[Math]::Min($v.X,$cx-$radius); $bounds[$k+1]=[Math]::Max($v.X,$cx+$radius)
+        $bounds[$k+2]=[Math]::Min($v.Y,$cy-$radius); $bounds[$k+3]=[Math]::Max($v.Y,$cy+$radius)
       }
     }
     $index=New-Object 'PourGeometryV2+BoundsIndex' -ArgumentList (,$bounds)
