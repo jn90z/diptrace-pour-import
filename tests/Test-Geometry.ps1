@@ -114,4 +114,32 @@ foreach ($shape in @('Rectangle','Ellipse','Obround')) {
 }
 $empty=[double[]]@()
 Assert-True ([PourGeometryV2]::CoverageTransformed($clip,$empty,0,0,0) -eq -1) 'Empty transformed coverage'
+# Independent analytic clipping cases, including the allocation-free path.
+$uRing=[double[]]@(0,0,4,0,4,4,3,4,3,1,1,1,1,4,0,4)
+$lengthCases=@(
+  @{Name='Fully inside';Ring=$clip;A=@(0.5,1);B=@(1.5,1);Length=1.0},
+  @{Name='Fully outside';Ring=$clip;A=@(-2,1);B=@(-1,1);Length=0.0},
+  @{Name='Crossing both edges';Ring=$clip;A=@(-1,1);B=@(3,1);Length=2.0},
+  @{Name='One crossing';Ring=$clip;A=@(1,1);B=@(3,1);Length=1.0},
+  @{Name='Boundary aligned';Ring=$clip;A=@(0,0);B=@(2,0);Length=0.0},
+  @{Name='Vertex tangent';Ring=$clip;A=@(-1,1);B=@(1,-1);Length=0.0},
+  @{Name='Diagonal through vertices';Ring=$clip;A=@(-1,-1);B=@(3,3);Length=[Math]::Sqrt(8)},
+  @{Name='Zero length';Ring=$clip;A=@(1,1);B=@(1,1);Length=0.0},
+  @{Name='Concave multiple crossings';Ring=$uRing;A=@(-1,2);B=@(5,2);Length=2.0}
+)
+foreach ($case in $lengthCases) {
+  $actual=[PourGeometryV2]::Length($case.Ring,$case.A[0],$case.A[1],$case.B[0],$case.B[1])
+  $reverse=[PourGeometryV2]::Length($case.Ring,$case.B[0],$case.B[1],$case.A[0],$case.A[1])
+  Assert-True ([Math]::Abs($actual-$case.Length) -lt 1e-12 -and [Math]::Abs($reverse-$case.Length) -lt 1e-12) "Clipping: $($case.Name) both directions"
+}
+# A semicircle clipped at x=0 has exactly half its chord-chain length inside.
+$arc=[PourGeometryV2]::SubdivideArc(1,0,0,1,-1,0,0.001)
+$right=[double[]]@(0,-2,2,-2,2,2,0,2)
+$total=0.0; $contained=0.0
+for ($i=2;$i -lt $arc.Length;$i+=2) {
+  $dx=$arc[$i]-$arc[$i-2]; $dy=$arc[$i+1]-$arc[$i-1]
+  $total+=[Math]::Sqrt($dx*$dx+$dy*$dy)
+  $contained+=[PourGeometryV2]::Length($right,$arc[$i-2],$arc[$i-1],$arc[$i],$arc[$i+1])
+}
+Assert-True ([Math]::Abs($contained-$total/2) -lt 1e-12) 'Semicircle half-chain clipping'
 Write-Host 'All geometry regression checks passed.'
