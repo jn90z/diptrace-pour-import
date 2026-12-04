@@ -286,6 +286,32 @@ function Get-PadEvidence($doc) {
         $surfaceTemplates[$styleKey]=$template
       }
       $template=$surfaceTemplates[$styleKey]
+      if ($template -and $template.Shape -eq 'Polygon' -and -not $template.PSObject.Properties['PolygonSamples']) {
+        $samples=$null
+        if ($script:compiledGeometry -and -not $template.Stack.SelectSingleNode('./Terminals/*')) {
+          try {
+            $ring=New-Object 'System.Collections.Generic.List[double]'
+            foreach ($point in $template.Stack.SelectNodes('./Points/Point')) {
+              if ($point.GetAttribute('Arc') -eq 'Y') {throw 'Curved custom pad unsupported'}
+              $ring.Add([double]::Parse($point.GetAttribute('X'),$culture))
+              $ring.Add([double]::Parse($point.GetAttribute('Y'),$culture))
+            }
+            $rings=New-Object 'double[][]' 1
+            $rings[0]=$ring.ToArray()
+            $samples=[PourGeometryV2]::UnionSamples($rings,32)
+            if ($samples.Length -eq 0) {throw 'Empty polygon sampling grid'}
+            $radius=0.0
+            for ($i=0;$i -lt $ring.Count;$i+=2) {
+              $radius=[Math]::Max($radius,[Math]::Sqrt($ring[$i]*$ring[$i]+$ring[$i+1]*$ring[$i+1]))
+            }
+            $template | Add-Member -NotePropertyName PolygonRadius -NotePropertyValue $radius
+          } catch {
+            $samples=$null
+            Report "WARNING custom pad style $styleKey coverage unavailable: $($_.Exception.Message)"
+          }
+        }
+        $template | Add-Member -NotePropertyName PolygonSamples -NotePropertyValue $samples
+      }
       if ($null -ne $template) {
         $pa=$a
         if (-not $local.PSObject.Properties['Angle']) {
@@ -729,6 +755,18 @@ function Get-PadEdgeDepth($vertices,$pad) {
 # Unsupported shapes retain center-only evidence; supported offsets affect copper coverage only.
 function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   $p=$pad.Surface
+  if ($p -and $p.Shape -eq 'Polygon') {
+    $ct=$p.CoverageTemplate
+    if (-not $script:compiledGeometry -or -not $ct.PolygonSamples) {return -1.0}
+    $cx=$pad.X+$p.DeltaX; $cy=$pad.Y+$p.DeltaY
+    $radius=$ct.PolygonRadius
+    if ($cx+$radius -lt $xs.Minimum -or $cx-$radius -gt $xs.Maximum -or $cy+$radius -lt $ys.Minimum -or $cy-$radius -gt $ys.Maximum) {return 0.0}
+    Update-PolygonCache $vertices
+    if (-not $pad.PSObject.Properties['CompiledSamples']) {
+      $pad | Add-Member -NotePropertyName CompiledSamples -NotePropertyValue ([PourGeometryV2]::TransformSamples($ct.PolygonSamples,$cx,$cy,$p.Angle))
+    }
+    return [PourGeometryV2]::Coverage($script:lastXY,$pad.CompiledSamples)
+  }
   if (-not $p -or $p.W -le 0 -or $p.H -le 0 -or $p.Shape -notin @('Rectangle','Ellipse','Obround')) {return -1.0}
   if (-not $p.PSObject.Properties['CoverageTemplate']) {throw 'Missing shared coverage template'}
   $ct=$p.CoverageTemplate
@@ -799,6 +837,9 @@ function New-EvidenceIndex($records,[switch]$Routes) {
         $radius=0.0
         if ($v.Surface -and $v.Surface.W -gt 0 -and $v.Surface.H -gt 0) {
           $radius=[Math]::Sqrt($v.Surface.W*$v.Surface.W+$v.Surface.H*$v.Surface.H)/2
+        }
+        if ($v.Surface -and $v.Surface.CoverageTemplate.PSObject.Properties['PolygonRadius']) {
+          $radius=[Math]::Max($radius,$v.Surface.CoverageTemplate.PolygonRadius)
         }
         $cx=$v.X; $cy=$v.Y
         if ($v.Surface) {$cx+=$v.Surface.DeltaX; $cy+=$v.Surface.DeltaY}
