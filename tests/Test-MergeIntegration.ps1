@@ -29,6 +29,21 @@ try {
   [void]$new.ParentNode.RemoveChild($new)
   if ($before.DocumentElement.OuterXml -cne $after.DocumentElement.OuterXml) {throw 'Non-pour XML changed'}
   Write-Host 'PASS: full synthetic merge and input immutability'
+  # Smoke-test the local benchmark using the same engine on both sides.
+  $benchmark=Join-Path $PSScriptRoot 'Measure-PourImporter.ps1'
+  & $benchmark -StableEngine $engine -DevelopmentEngine $engine -TargetPath $target -SourcePath $source -ResultsDirectory $dir -Runs 1 -MergeOptions @('-SourceMode','Shapes')
+  $benchmarkDirs=@(Get-ChildItem -LiteralPath $dir -Directory -Filter 'benchmark-*')
+  if ($benchmarkDirs.Count -ne 1) {throw 'Expected one benchmark directory'}
+  $benchmarkRoot=$benchmarkDirs[0].FullName
+  $rows=@(Import-Csv -LiteralPath (Join-Path $benchmarkRoot 'runs.csv'))
+  $summary=@(Import-Csv -LiteralPath (Join-Path $benchmarkRoot 'summary.csv'))
+  if ($rows.Count -ne 2 -or $summary.Count -ne 2) {throw 'Unexpected benchmark report size'}
+  foreach ($row in $rows) {
+    if ($row.ExitCode -ne '0' -or $row.InputIntegrity -ne 'PASS' -or $row.OutputExists -ne 'True' -or !(Test-Path -LiteralPath $row.ConsoleLog)) {throw 'Invalid benchmark run record'}
+  }
+  if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Benchmark changed input'}
+  Write-Host 'PASS: local benchmark smoke test'
+
   # Negative paths must never overwrite inputs or an existing output.
   $outputHash=(Get-FileHash $output).Hash
   foreach ($protectedPath in @($target,$source,$output)) {
