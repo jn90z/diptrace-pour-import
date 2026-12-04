@@ -62,6 +62,13 @@ try {
   if ($rows.Count -ne 2 -or $summary.Count -ne 2) {throw 'Unexpected benchmark report size'}
   foreach ($row in $rows) {
     if ($row.ExitCode -ne '0' -or $row.InputIntegrity -ne 'PASS' -or $row.OutputExists -ne 'True' -or !(Test-Path -LiteralPath $row.ConsoleLog)) {throw 'Invalid benchmark run record'}
+    if ($row.PreservationVerified -ne 'True') {throw 'Benchmark missing verified PCB preservation'}
+    foreach ($metric in @('initialization','fingerprintCompileMs','targetLoadMs','baselineMs','sourceLoadMs','padBuildMs','indexBuildMs','preflightMs','peakWorkingMB','privateMB','plannedUnpoured')) {
+      if ($row.$metric -eq '') {throw "Benchmark missing metric: $metric"}
+    }
+  }
+  foreach ($entry in $summary) {
+    if ($entry.Median_initialization -eq '' -or $entry.Median_peakWorkingMB -eq '') {throw 'Benchmark summary missing stage or resource medians'}
   }
   if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Benchmark changed input'}
   Write-Host 'PASS: local benchmark smoke test'
