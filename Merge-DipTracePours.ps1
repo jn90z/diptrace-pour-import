@@ -735,14 +735,23 @@ function Get-SharedPourEvidence($pour,$evidence,$routes) {
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
     "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
   })
+  $unsupportedCoverage=New-Object 'System.Collections.Generic.List[string]'
   $coverage=@(foreach ($pad in $nearPads) {
     if ($pad.Lay -ne $lay) {continue}
     $fraction=Get-PadCoverage $vertices $pad $xs $ys
+    if ($fraction -lt 0) {
+      $shape=if ($pad.Surface) {$pad.Surface.Shape} else {'missing stack'}
+      $unsupportedCoverage.Add("Coverage unavailable: $($pad.RefDes) padId=$($pad.PadId) $($pad.Name); shape=$shape")
+    }
     if ($fraction -ge 0.15) {
       [pscustomobject]@{Pad=$pad;Net=$pad.Net;Fraction=$fraction}
     }
   })
   $padDetails+=@(foreach ($entry in $coverage) {"Estimated pad coverage: $($entry.Pad.RefDes) padId=$($entry.Pad.PadId) $($entry.Pad.Name): $([Math]::Round(100*$entry.Fraction,1))%"})
+  if ($unsupportedCoverage.Count -gt 0) {
+    $padDetails+= "Coverage unavailable for $($unsupportedCoverage.Count) nearby pads; center evidence retained."
+    if ($VerbosePreference -eq 'Continue') {$padDetails+= $unsupportedCoverage.ToArray()}
+  }
   $coverageGroups=@($coverage | Where-Object {$_.Fraction -ge 0.40} | Group-Object Net)
   $connected=@(foreach ($cg in $coverageGroups) {
     if ($cg.Count -lt 2 -or -not $metrics.ContainsKey($cg.Name)) {continue}
