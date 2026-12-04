@@ -33,12 +33,18 @@ try {
   $targetXml=$targetXml.Replace('<Library/>','<Library><PadStyle Name="S"><MainStack Shape="Rectangle" Width="0.1" Height="0.1"/></PadStyle><Pattern PatternStyle="P"><Pads><Pad Id="1" Side="Top" Style="S" X="0" Y="0"/></Pads></Pattern></Library>')
   $targetXml=$targetXml.Replace('<Components/>','<Components><Component Id="0" PatternStyle="P" Side="Top" X="1.2" Y="1.5"><RefDes>A1</RefDes><Pads><Pad Id="1" NetId="0"/></Pads></Component><Component Id="1" PatternStyle="P" Side="Top" X="1.8" Y="1.5"><RefDes>A2</RefDes><Pads><Pad Id="1" NetId="0"/></Pads></Component><Component Id="2" PatternStyle="P" Side="Top" X="3" Y="3"><RefDes>B1</RefDes><Pads><Pad Id="1" NetId="1"/></Pads></Component></Components>')
   $targetXml=$targetXml.Replace('<Nets/>','<Nets><Net Id="0"><Name>TEST_A</Name><Traces/></Net><Net Id="1"><Name>TEST_B</Name><Traces/></Net></Nets>')
+  $targetXml=$targetXml.Replace('<Name>TEST_A</Name><Traces/>','<Name>TEST_A</Name><Traces><Trace Id="0" Connected1="Pad" Object1="0" SubObject1="1" Connected2="Pad" Object2="1" SubObject2="1"><Points><Point X="1.2" Y="1.5" Lay="0" Width="0.02"/><Point X="1.8" Y="1.5" Lay="0" Width="0.02"/></Points></Trace></Traces>')
+  $targetXml=$targetXml.Replace('<Ratlines/>','<Ratlines><Ratline Id="0" Comp1="0" Pad1="1" Comp2="1" Pad2="1" X1="1.2" Y1="1.5" X2="1.8" Y2="1.5"/></Ratlines>')
   [IO.File]::WriteAllText($target,$targetXml)
   $targetHash=(Get-FileHash $target).Hash
   $output2=Join-Path $dir 'assigned.dipxml'
   # A fresh process avoids reusing compiled types and script state.
   & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $output2 -SourceMode Shapes -AutoAssignNet
   if ($LASTEXITCODE -ne 0) {throw 'Automatic assignment merge failed'}
+  $logs=@(Get-ChildItem -LiteralPath $dir -Filter 'assigned.dipxml.*.log')
+  if ($logs.Count -ne 1) {throw 'Expected one assignment log'}
+  $log=Get-Content -LiteralPath $logs[0].FullName -Raw
+  if ($log -notmatch 'Route evidence records: 2\b') {throw 'Expected both trace and ratline evidence records'}
   [xml]$assigned=Get-Content -LiteralPath $output2 -Raw
   $assignedPour=$assigned.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]')
   if ($assignedPour.GetAttribute('NetId') -ne '0' -or $assignedPour.GetAttribute('Poured') -ne 'Y' -or $assignedPour.GetAttribute('RegionsDone') -ne 'Y') {throw 'Expected assigned and poured TEST_A'}
