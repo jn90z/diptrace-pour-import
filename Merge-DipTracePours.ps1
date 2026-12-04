@@ -1462,9 +1462,11 @@ $target=Read-DipXml $targetFull
 $targetLoadMs=$initStage.Elapsed.TotalMilliseconds
 $initStage.Restart()
 $baselineFingerprint=Get-NonPourFingerprint $target
-$oldPours=@($target.SelectNodes('/Source/Board/CopperPours/CopperPour') | ForEach-Object {Canonical $_})
 $existingPriorities=@{}
-foreach ($old in $target.SelectNodes('/Source/Board/CopperPours/CopperPour')) {$existingPriorities[$old.GetAttribute('Priority')]=$true}
+$oldPours=@(foreach ($old in $target.SelectNodes('/Source/Board/CopperPours/CopperPour')) {
+  $existingPriorities[$old.GetAttribute('Priority')]=$true
+  Canonical $old
+})
 $baselineMs=$initStage.Elapsed.TotalMilliseconds
 $initStage.Restart()
 $source=Read-DipXml $sourceFull
@@ -1568,10 +1570,8 @@ $checks=@([pscustomobject]@{Name='Preserve';X=0.0;Y=0.0})
 if ($hasOrigins -and ($originDx -ne 0 -or $originDy -ne 0)) {$checks+= [pscustomobject]@{Name='Origins';X=$originDx;Y=$originDy}}
 if ($CoordinateAlignment -eq 'Manual') {$checks+= [pscustomobject]@{Name='Manual';X=$dx;Y=$dy}}
 $outlinePoints=@($target.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
-$ox=@($outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)})
-$oy=@($outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)})
-$obx=$ox | Measure-Object -Minimum -Maximum
-$oby=$oy | Measure-Object -Minimum -Maximum
+$obx=$outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)} | Measure-Object -Minimum -Maximum
+$oby=$outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)} | Measure-Object -Minimum -Maximum
 $scores=@{}
 foreach ($check in $checks) {
   $covered=0; $tested=0; $outside=0
