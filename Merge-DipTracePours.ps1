@@ -146,7 +146,7 @@ function Check-Ids([System.Xml.XmlElement]$Pours) {
 function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Doc,[int]$Lay) {
   $type = $Shape.GetAttribute('Type')
   if ($type -notin @('Polygon','FillRect','9','3')) { throw "Unsupported shape type '$type'. Only Polygon and FillRect are accepted." }
-  $pts = @($Shape.SelectNodes('./Points/Point'))
+  $pts = @($Shape.SelectNodes('./Points/Point | ./Points/Item'))
   if ($type -in @('FillRect','3')) {
     if ($pts.Count -ne 2) { throw 'FillRect requires exactly 2 points.' }
     $x1=[double]::Parse($pts[0].GetAttribute('X'),$culture);
@@ -406,8 +406,9 @@ function Get-RouteEvidence($doc,$pads) {
       for ($i=1;$i -lt $points.Count;$i++) {
         $p=$points[$i-1];
         $q=$points[$i]
-        if ($p.GetAttribute('Lay') -ne '0' -or $q.GetAttribute('Lay') -ne '0') {continue}
-        [pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');PadA=$(if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''});PadB=$(if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''});A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($p.GetAttribute('Width'),$culture)}
+        if ($q.GetAttribute('Lay') -ne '0') {continue}
+        if ($q.GetAttribute('Jumper') -notin @('', '0')) {continue}
+        [pscustomobject]@{Net=$n.GetAttribute('Id');Name=$n.SelectSingleNode('./Name').InnerText;Kind='Trace';Id=$tr.GetAttribute('Id');PadA=$(if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''});PadB=$(if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''});A=[pscustomobject]@{X=[double]::Parse($p.GetAttribute('X'),$culture);Y=[double]::Parse($p.GetAttribute('Y'),$culture)};B=[pscustomobject]@{X=[double]::Parse($q.GetAttribute('X'),$culture);Y=[double]::Parse($q.GetAttribute('Y'),$culture)};Width=[double]::Parse($q.GetAttribute('Width'),$culture)}
       }
     }
   })
@@ -926,6 +927,15 @@ foreach ($item in $items) {
     $new.RemoveAttribute('TraceShieldGroup')
     $new.SetAttribute('NetId','-1');
     $new.SetAttribute('RegionsDone','N')
+    # Imported dimensions are expressed in source units; area scales quadratically.
+    if ($factor -ne 1) {
+      foreach ($attr in @('Clearance','BoardClearance','LineWidth','LineSpacing','SpokeWidth','SMD_SpokeWidth','MinimumArea')) {
+        if ($new.HasAttribute($attr)) {
+          $scale = if ($attr -eq 'MinimumArea') {$factor*$factor} else {$factor}
+          $new.SetAttribute($attr,(Num ([double]::Parse($new.GetAttribute($attr),$culture)*$scale)))
+        }
+      }
+    }
     foreach ($n in @($new.SelectNodes('./Lines|./Polygons|./SpokeLine|./Regions'))) { [void]$new.RemoveChild($n) }
   } else {
     try {
