@@ -36,6 +36,12 @@ Download the [latest published release](https://github.com/jn90z/diptrace-pour-i
 Check coordinate alignment before merging. Translation can be corrected explicitly using the alignment options below; rotation and mirroring are not corrected.
 
 
+## Import process flow
+
+![Import process flowchart](docs/diagrams/import-process-flow.svg)
+
+[Open full-size SVG](docs/diagrams/import-process-flow.svg) · [Editable Graphviz source](docs/diagrams/import-process-flow.dot)
+
 ## Geometric Evidence Net Assignment v2.0
 
 The Geometric Evidence Net Assignment (GENA) algorithm is independently versioned: weighted v2.0 is authoritative, while legacy v1.0.0 runs alongside it for comparison. Application releases and algorithm versions are separate.
@@ -56,6 +62,12 @@ Decision workflow:
 | Direct trace connectivity | 10 |
 | Routed copper containment | 7 |
 | Boundary depth | 3 |
+
+### Net assignment decision flow
+
+![Weighted net assignment decision flowchart](docs/diagrams/net-assignment-flow.svg)
+
+[Open full-size SVG](docs/diagrams/net-assignment-flow.svg) · [Editable Graphviz source](docs/diagrams/net-assignment-flow.dot)
 
 ### Scoring scale and normalization
 
