@@ -1127,23 +1127,30 @@ function Invoke-WeightedNetAssignment($shared) {
   $maxCenters=1.0
   foreach ($g in $groups) {$maxCenters=[Math]::Max($maxCenters,$g.Count)}
   $maxCoverage=1.0
-  foreach ($id in $ids) {
-    $sum=0.0
-    foreach ($entry in $coverage) {if ($entry.Net -eq $id -and $entry.Fraction -ge 0.40) {$sum+=$entry.Fraction}}
-    $maxCoverage=[Math]::Max($maxCoverage,$sum)
+  $coverageSums=@{}
+  $coverageFirst=@{}
+  foreach ($entry in $coverage) {
+    if ($entry.Fraction -lt 0.40) {continue}
+    $netKey=$entry.Net
+    if (-not $coverageSums.ContainsKey($netKey)) {
+      $coverageSums[$netKey]=0.0
+      $coverageFirst[$netKey]=$entry
+    }
+    $coverageSums[$netKey]+=$entry.Fraction
   }
+  foreach ($sum in $coverageSums.Values) {$maxCoverage=[Math]::Max($maxCoverage,$sum)}
   $maxLength=0.0; $maxArea=0.0; $maxDepth=0.0
   foreach ($m in $metrics.Values) {$maxLength=[Math]::Max($maxLength,$m.TraceLength);$maxArea=[Math]::Max($maxArea,$m.Area)}
   foreach ($d in $depths) {$maxDepth=[Math]::Max($maxDepth,$d.Depth)}
   $ranked=@(foreach ($id in $ids) {
     $g=@($groups | Where-Object {$_.Name -eq $id})
-    $cp=@($coverage | Where-Object {$_.Net -eq $id -and $_.Fraction -ge 0.40})
+    $cp=$coverageFirst[$id]
     $cn=@($connected | Where-Object {$_.Group.Name -eq $id})
     $d=@($depths | Where-Object {$_.Group.Name -eq $id})
     $m=$metrics[$id]
     $count=0; $sum=0.0; $rat=0.0; $trace=0.0; $copper=0.0; $depth=0.0
     if ($g.Count) {$count=$g[0].Count}
-    foreach ($p in $cp) {$sum+=$p.Fraction}
+    if ($coverageSums.ContainsKey($id)) {$sum=$coverageSums[$id]}
     if ($cn.Count) {
       if ($cn[0].Rat.Count) {$rat=1.0}
       if ($cn[0].Trace.Count) {$trace=1.0}
@@ -1158,7 +1165,7 @@ function Invoke-WeightedNetAssignment($shared) {
     # Correlated pad features share a fixed 45-point budget.
     $score=35*$rat+25*$surface+20*$center+10*$trace+7*$copper+3*$depth
     $eligible=($count -ge 2 -or $rat -gt 0 -or $trace -gt 0 -or ($count -eq 1 -and $m -and $m.TraceLength -gt 0))
-    $name=if ($g.Count) {$g[0].Group[0].Name} elseif ($cp.Count) {$cp[0].Pad.Name} elseif ($m) {$m.Name} else {[string]$id}
+    $name=if ($g.Count) {$g[0].Group[0].Name} elseif ($null -ne $cp) {$cp.Pad.Name} elseif ($m) {$m.Name} else {[string]$id}
     [pscustomobject]@{Id=[string]$id;Name=$name;Score=$score;Eligible=$eligible;Centers=$count;Rat=$rat;Surface=$surface;Center=$center;Trace=$trace;Copper=$copper;Depth=$depth}
   })
   $ranked=@($ranked | Sort-Object @{Expression='Score';Descending=$true},Id)
