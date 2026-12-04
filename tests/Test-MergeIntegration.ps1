@@ -32,8 +32,16 @@ try {
   # Negative paths must never overwrite inputs or an existing output.
   $outputHash=(Get-FileHash $output).Hash
   foreach ($protectedPath in @($target,$source,$output)) {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $protectedPath -SourceMode Shapes 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) {throw 'Protected output path unexpectedly accepted'}
+    # Windows PowerShell 5.1 wraps expected native stderr as error records.
+    $previousPreference=$ErrorActionPreference
+    try {
+      $ErrorActionPreference='Continue'
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $protectedPath -SourceMode Shapes 2>&1 | Out-Null
+      $protectedExitCode=$LASTEXITCODE
+    } finally {
+      $ErrorActionPreference=$previousPreference
+    }
+    if ($protectedExitCode -eq 0) {throw 'Protected output path unexpectedly accepted'}
     if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash -or (Get-FileHash $output).Hash -ne $outputHash) {throw 'Protected file changed'}
   }
   $previewOutput=Join-Path $dir 'preview.dipxml'
