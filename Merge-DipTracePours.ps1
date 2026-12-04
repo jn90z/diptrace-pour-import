@@ -1049,13 +1049,18 @@ function Get-NearbyEvidence($index,$xs,$ys) {
     lengths and estimated copper area. Connected contains qualifying endpoint evidence.
     Neither classifier may modify destination PCB objects.
 #>
+$script:routeProfile=@{IndexTicks=0L;MetricTicks=0L;ConnectivityTicks=0L;Candidates=0L;Contained=0L;Pours=0L}
 function Get-SharedPourEvidence($pour) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
   $ys=$vertices | Measure-Object Y -Minimum -Maximum
   $lay=$pour.GetAttribute('Lay')
   $nearPads=@(Get-NearbyEvidence $script:padIndex $xs $ys)
+  $profileStart=[Diagnostics.Stopwatch]::GetTimestamp()
   $routes=@(Get-NearbyEvidence $script:routeIndex $xs $ys)
+  $script:routeProfile.IndexTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$profileStart)
+  $script:routeProfile.Candidates+=$routes.Count
+  $script:routeProfile.Pours++
   $hits=@(foreach ($pad in $nearPads) {
     if ($pad.Lay -eq $lay -and $pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$pad}
   })
@@ -1073,7 +1078,10 @@ function Get-SharedPourEvidence($pour) {
   $depths=@($depths | Sort-Object Depth -Descending)
   $padDetails+=@(foreach ($candidate in $depths) {"Boundary depth: $($candidate.Group.Group[0].Name); mean nearest-edge distance=$(Num $candidate.Depth)"})
   $containedRoutes=New-Object 'System.Collections.Generic.List[object]'
+  $profileStart=[Diagnostics.Stopwatch]::GetTimestamp()
   $metrics=Get-RouteMetric $vertices $routes $xs $ys $containedRoutes
+  $script:routeProfile.MetricTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$profileStart)
+  $script:routeProfile.Contained+=$containedRoutes.Count
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
     "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
   })
@@ -1095,6 +1103,7 @@ function Get-SharedPourEvidence($pour) {
     if ($VerbosePreference -eq 'Continue') {$padDetails+= $unsupportedCoverage.ToArray()}
   }
   $coverageGroups=@($coverage | Where-Object {$_.Fraction -ge 0.40} | Group-Object Net)
+  $profileStart=[Diagnostics.Stopwatch]::GetTimestamp()
   $connected=@(foreach ($cg in $coverageGroups) {
     if ($cg.Count -lt 2 -or -not $metrics.ContainsKey($cg.Name)) {continue}
     if (@($cg.Group | Where-Object {$_.Fraction -ge 0.70}).Count -eq 0) {continue}
@@ -1108,6 +1117,7 @@ function Get-SharedPourEvidence($pour) {
       [pscustomobject]@{Group=$cg;Rat=$rat;Trace=$trace}
     }
   })
+  $script:routeProfile.ConnectivityTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$profileStart)
   return [pscustomobject]@{vertices=$vertices;xs=$xs;ys=$ys;lay=$lay;hits=$hits;groups=$groups;details=$details;location=$location;padDetails=$padDetails;depths=$depths;metrics=$metrics;routeDetails=$routeDetails;coverage=$coverage;coverageGroups=$coverageGroups;connected=$connected}
 }
 
@@ -1676,6 +1686,9 @@ foreach ($item in $items) {
   } catch { $invalid++;Report "WARNING item ${processed}: $($_.Exception.Message)" }
 }
 Report ('PERF conversion ms={0:F1}; net detection ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$netMilliseconds)
+$rp=$script:routeProfile
+$tickMs=1000.0/[Diagnostics.Stopwatch]::Frequency
+Report ('Route evaluation profile: pours={0}; candidates={1}; contained={2}; indexMs={3:F1}; clippingAndAggregationMs={4:F1}; connectivityMs={5:F1}' -f $rp.Pours,$rp.Candidates,$rp.Contained,($rp.IndexTicks*$tickMs),($rp.MetricTicks*$tickMs),($rp.ConnectivityTicks*$tickMs))
 $phase.Restart()
 if ($SequentialPriority) {
   if ([long]$PriorityStart+$priorityCandidates.Count-1 -gt [int]::MaxValue) {throw 'Sequential priority exceeds integer range.'}
