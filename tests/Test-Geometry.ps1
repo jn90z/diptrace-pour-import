@@ -99,4 +99,19 @@ foreach ($case in $cases) {
   $yb=$yy | Measure-Object -Minimum -Maximum
   Assert-True ([Math]::Abs($xb.Maximum-$case.W/2) -lt 1e-10 -and [Math]::Abs($xb.Minimum+$case.W/2) -lt 1e-10 -and [Math]::Abs($yb.Maximum-$case.H/2) -lt 1e-10 -and [Math]::Abs($yb.Minimum+$case.H/2) -lt 1e-10) "Primitive bounds: $name"
 }
+# Allocation-free coverage must exactly match the materialized transform.
+$clip=[double[]]@(0,0,2,0,2,2,0,2)
+foreach ($shape in @('Rectangle','Ellipse','Obround')) {
+  $local=[PourGeometryV2]::LocalSamples(2.0,1.0,$shape,0.0)
+  foreach ($angle in @(0.0,0.7853981633974483,-1.5707963267948966)) {
+    foreach ($x in @(-3.0,0.0,1.0,2.0,5.0)) {
+      $materialized=[PourGeometryV2]::TransformSamples($local,$x,1.0,$angle)
+      $expected=[PourGeometryV2]::Coverage($clip,$materialized)
+      $actual=[PourGeometryV2]::CoverageTransformed($clip,$local,$x,1.0,$angle)
+      Assert-True ($expected -eq $actual) "Transformed coverage parity: $shape angle=$angle x=$x"
+    }
+  }
+}
+$empty=[double[]]@()
+Assert-True ([PourGeometryV2]::CoverageTransformed($clip,$empty,0,0,0) -eq -1) 'Empty transformed coverage'
 Write-Host 'All geometry regression checks passed.'
