@@ -258,7 +258,9 @@ function Get-PadEvidence($doc) {
         if ($stack -and $stack.HasAttribute('Width') -and $stack.HasAttribute('Height')) {
           $pa=$a
           if ($f.HasAttribute('Angle')) {$pa+=[double]::Parse($f.GetAttribute('Angle'),$culture)}
-          $surface=[pscustomobject]@{Shape=$stack.GetAttribute('Shape');W=[double]::Parse($stack.GetAttribute('Width'),$culture);H=[double]::Parse($stack.GetAttribute('Height'),$culture);Angle=$pa;Stack=$stack}
+          $shape=$stack.GetAttribute('Shape')
+          $shape=switch ($shape) {'0' {'Ellipse'} '1' {'Obround'} '2' {'Rectangle'} '3' {'Polygon'} '4' {'D-shape'} '20' {'Fiducial'} default {$shape}}
+          $surface=[pscustomobject]@{Shape=$shape;W=[double]::Parse($stack.GetAttribute('Width'),$culture);H=[double]::Parse($stack.GetAttribute('Height'),$culture);Angle=$pa;Stack=$stack}
         }
       }
       $result[$key]=[pscustomobject]@{Surface=$surface;RefDes=$refName;PadId=$padId;Key=$key;Net=$id;Name=$nets[$id];Lay='0';X=$x+$u*$cosAngle-$v*$sinAngle;Y=$y+$u*$sinAngle+$v*$cosAngle}
