@@ -851,9 +851,16 @@ function Get-RouteMetric($vertices,$routes,$xs,$ys,$containedRoutes) {
     $containedRoutes.Add($route)
     if (!$metrics.ContainsKey($route.Net)) {$metrics[$route.Net]=[pscustomobject]@{Name=$route.Name;Net=$route.Net;TraceLength=0.0;Area=0.0;RatLength=0.0;InternalRat=0;InternalTrace=0;Ids=(New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))}}
     $entry=$metrics[$route.Net]
-    $both=(Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)
-    if ($route.Kind -eq 'Trace') {$entry.TraceLength+=$len;$entry.Area+=$len*$route.Width;if ($both -and -not $route.ArcSubdivision) {$entry.InternalTrace++}}
-    else {$entry.RatLength+=$len;if ($both) {$entry.InternalRat++}}
+    # Subdivision endpoints are artificial and never count as internal trace endpoints.
+    # Avoid two point-in-polygon tests per arc segment when their result cannot contribute.
+    if ($route.Kind -eq 'Trace') {
+      $entry.TraceLength+=$len
+      $entry.Area+=$len*$route.Width
+      if (-not $route.ArcSubdivision -and (Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)) {$entry.InternalTrace++}
+    } else {
+      $entry.RatLength+=$len
+      if ((Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)) {$entry.InternalRat++}
+    }
     $routeKey=$route.Kind+':'+$route.Id
     [void]$entry.Ids.Add($routeKey)
   }
