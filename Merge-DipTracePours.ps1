@@ -1424,8 +1424,9 @@ $Clearance*=$settingFactor;
 $LineWidth*=$settingFactor;
 $LineSpacing*=$settingFactor;
 $SpokeWidth*=$settingFactor
-$BoardClearance*=$settingFactor
-$MinimumArea*=($settingFactor*$settingFactor)
+# Preserve v1.2.1 defaults in destination units; explicitly supplied values use SettingsUnits.
+if ($PSBoundParameters.ContainsKey('BoardClearance')) {$BoardClearance*=$settingFactor}
+if ($PSBoundParameters.ContainsKey('MinimumArea')) {$MinimumArea*=($settingFactor*$settingFactor)}
 $dimensions=[ordered]@{Clearance=$Clearance;LineWidth=$LineWidth;LineSpacing=$LineSpacing;SpokeWidth=$SpokeWidth}
 foreach ($dimension in $dimensions.GetEnumerator()) {
   $v=$dimension.Value
@@ -1437,8 +1438,7 @@ Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spa
 $evidence=@{};
 $routes=@()
 if ($AutoAssignNet) {
-  Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative
-   legacy comparison)"
+  Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative; legacy comparison)"
   $evidence=Get-PadEvidence $target
   Report "Footprint pad evidence count: $($evidence.Count)"
   $routes=@(Get-RouteEvidence $target $evidence)
