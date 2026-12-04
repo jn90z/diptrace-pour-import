@@ -443,6 +443,32 @@ public static class PourGeometryV2 {
     }
     return samples.ToArray();
   }
+  // Sample the union of simple polygon rings on a common, bounded grid.
+  // Each cell contributes once, even when multiple copper surfaces overlap.
+  public static double[] UnionSamples(double[][] rings, int resolution) {
+    if(rings==null || rings.Length==0 || resolution<1 || resolution>256)
+      throw new ArgumentException("Invalid union sampling input");
+    double minX=double.PositiveInfinity,minY=minX,maxX=double.NegativeInfinity,maxY=maxX;
+    foreach(double[] ring in rings) {
+      string problem=ValidateRing(ring);
+      if(!String.IsNullOrEmpty(problem)) throw new ArgumentException(problem);
+      for(int i=0;i<ring.Length;i+=2) {
+        minX=Math.Min(minX,ring[i]);maxX=Math.Max(maxX,ring[i]);
+        minY=Math.Min(minY,ring[i+1]);maxY=Math.Max(maxY,ring[i+1]);
+      }
+    }
+    double dx=(maxX-minX)/resolution,dy=(maxY-minY)/resolution;
+    if(!(dx>0) || !(dy>0) || double.IsInfinity(dx) || double.IsInfinity(dy))
+      throw new ArgumentException("Invalid union bounds");
+    var result=new List<double>();
+    for(int i=0;i<resolution;i++) for(int j=0;j<resolution;j++) {
+      double x=minX+(i+0.5)*dx,y=minY+(j+0.5)*dy;
+      foreach(double[] ring in rings) {
+        if(Inside(ring,x,y)) {result.Add(x);result.Add(y);break;}
+      }
+    }
+    return result.ToArray();
+  }
   public static double[] TransformSamples(double[] local,double x,double y,double angle) {
     double[] result=new double[local.Length];
     double c=Math.Cos(angle),sn=Math.Sin(angle);
