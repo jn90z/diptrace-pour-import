@@ -263,7 +263,13 @@ function Get-PadEvidence($doc) {
       $padId=$p.GetAttribute('Id')
       if (-not $footprintPads.ContainsKey($padId)) {throw "Missing footprint pad $style/$padId"}
       $f=$footprintPads[$padId]
-      if ($f.GetAttribute('Side') -ne 'Top') {continue}
+      # Through pads can reach the top even when the footprint pad side is Bottom.
+      # Until layer-list encoding is validated, omit restricted pads rather than
+      # treating a blocked or blind layer as electrically accessible.
+      if ($p.SelectSingleNode('./BlockLayers | ./BlindLayers')) {continue}
+      $padStyleName=$f.GetAttribute('Style')
+      $isThrough=$styles.ContainsKey($padStyleName) -and $styles[$padStyleName].GetAttribute('Type') -in @('Through','1')
+      if ($f.GetAttribute('Side') -ne 'Top' -and -not $isThrough) {continue}
       if (-not $localPads.ContainsKey($padId)) {
         $localPads.Add($padId,[pscustomobject]@{X=[double]::Parse($f.GetAttribute('X'),$culture);Y=[double]::Parse($f.GetAttribute('Y'),$culture)})
       }
