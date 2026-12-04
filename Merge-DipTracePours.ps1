@@ -208,7 +208,30 @@ function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Do
     $coords = @($pts | ForEach-Object { ,@([double]::Parse($_.GetAttribute('X'),$culture),[double]::Parse($_.GetAttribute('Y'),$culture)) })
   }
   $p=$Doc.CreateElement('CopperPour')
-  $settings=[ordered]@{NetId='-1';Lay=[string]$Lay;Priority=[string]$Priority;Type='Solid';Clearance=(Num $Clearance);UseNetClearance='Y';BoardClearance=(Num $BoardClearance);LineWidth=(Num $LineWidth);LineSpacing=(Num $LineSpacing);MinimumArea=(Num $MinimumArea);Spoke='Direct';SpokeWidth=(Num $SpokeWidth);ViaDirect='Y';SMD_Separate='N';SMD_Spoke='4 spoke';SMD_SpokeWidth=(Num $SpokeWidth);RatlineMode='Automaticaly';SnapToBoard='N';IslandRegion='N';IslandInternal='N';IslandConnection='Y';RegionsDone='N'}
+  $settings=[ordered]@{
+    NetId='-1';
+    Lay=[string]$Lay;
+    Priority=[string]$Priority;
+    Type='Solid';
+    Clearance=(Num $Clearance);
+    UseNetClearance='Y';
+    BoardClearance=(Num $BoardClearance);
+    LineWidth=(Num $LineWidth);
+    LineSpacing=(Num $LineSpacing);
+    MinimumArea=(Num $MinimumArea);
+    Spoke='Direct';
+    SpokeWidth=(Num $SpokeWidth);
+    ViaDirect='Y';
+    SMD_Separate='N';
+    SMD_Spoke='4 spoke';
+    SMD_SpokeWidth=(Num $SpokeWidth);
+    RatlineMode='Automaticaly';
+    SnapToBoard='N';
+    IslandRegion='N';
+    IslandInternal='N';
+    IslandConnection='Y';
+    RegionsDone='N'
+  }
   foreach ($key in $settings.Keys) { $p.SetAttribute($key,$settings[$key]) }
   $list=$Doc.CreateElement('Points')
   foreach ($xy in $coords) { $point=$Doc.CreateElement('Point');$point.SetAttribute('X',(Num $xy[0]));$point.SetAttribute('Y',(Num $xy[1]));[void]$list.AppendChild($point) }
@@ -960,6 +983,15 @@ function Get-NearbyEvidence($index,$xs,$ys) {
   if ($null -eq $index.Index) {return $index.Records}
   foreach ($i in $index.Index.Query($xs.Minimum,$xs.Maximum,$ys.Minimum,$ys.Maximum)) {$index.Records[$i]}
 }
+<#
+.SYNOPSIS
+    Collect one immutable-by-convention evidence snapshot for both net classifiers.
+.DESCRIPTION
+    Spatial indexes supply nearby pads and routes. Groups represent enclosed electrical
+    anchors; coverage represents sampled copper overlap. Metrics contain clipped route
+    lengths and estimated copper area. Connected contains qualifying endpoint evidence.
+    Neither classifier may modify destination PCB objects.
+#>
 function Get-SharedPourEvidence($pour,$evidence,$routes) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
@@ -1022,6 +1054,10 @@ function Get-SharedPourEvidence($pour,$evidence,$routes) {
   return [pscustomobject]@{vertices=$vertices;xs=$xs;ys=$ys;lay=$lay;hits=$hits;groups=$groups;details=$details;location=$location;padDetails=$padDetails;depths=$depths;metrics=$metrics;routeDetails=$routeDetails;coverage=$coverage;coverageGroups=$coverageGroups;connected=$connected}
 }
 
+<#
+.SYNOPSIS
+    Evaluate the legacy rule-based GENA classifier for diagnostic comparison.
+#>
 function Invoke-GeometricEvidenceNetAssignment($shared) {
   $vertices=$shared.vertices
   $xs=$shared.xs
@@ -1106,6 +1142,15 @@ function Invoke-GeometricEvidenceNetAssignment($shared) {
   }
   return [pscustomobject]@{Id='-1';Name='Unassigned';Details=$details;Location=$location;PadDetails=$padDetails;RouteDetails=$routeDetails;Competing=($groups.Count -gt 1);Reason='No unique candidate meeting two-center and 2:1 thresholds'}
 }
+<#
+.SYNOPSIS
+    Rank existing net candidates using GENA v2 weighted evidence.
+.DESCRIPTION
+    Normalize features within this pour, then apply the fixed 100-point budget.
+    Eligibility and margin gates are separate from ranking. Competing indicates
+    required review, not necessarily an incorrect assignment. NetId -1 means unresolved.
+    The legacy classifier is diagnostic only.
+#>
 function Invoke-WeightedNetAssignment($shared) {
   $vertices=$shared.vertices
   $xs=$shared.xs
@@ -1142,7 +1187,10 @@ function Invoke-WeightedNetAssignment($shared) {
   $maxLength=0.0; $maxArea=0.0; $maxDepth=0.0
   foreach ($m in $metrics.Values) {$maxLength=[Math]::Max($maxLength,$m.TraceLength);$maxArea=[Math]::Max($maxArea,$m.Area)}
   foreach ($d in $depths) {$maxDepth=[Math]::Max($maxDepth,$d.Depth)}
-  $groupByNet=@{}; $connectionByNet=@{}; $depthByNet=@{}
+  # Index each evidence category once; retain the first match as in the original scans.
+  $groupByNet=@{}
+  $connectionByNet=@{}
+  $depthByNet=@{}
   foreach ($g in $groups) {if (-not $groupByNet.ContainsKey($g.Name)) {$groupByNet[$g.Name]=$g}}
   foreach ($cn in $connected) {if (-not $connectionByNet.ContainsKey($cn.Group.Name)) {$connectionByNet[$cn.Group.Name]=$cn}}
   foreach ($d in $depths) {if (-not $depthByNet.ContainsKey($d.Group.Name)) {$depthByNet[$d.Group.Name]=$d}}
@@ -1292,6 +1340,13 @@ public static class PourXmlFingerprint {
 }
 '@
 }
+<#
+.SYNOPSIS
+    Hash destination XML excluding the copper-pour container.
+.DESCRIPTION
+    Temporarily detach the container and restore its original sibling position in
+    finally, including on failure. Existing pours are verified separately.
+#>
 function Get-NonPourFingerprint([System.Xml.XmlDocument]$doc) {
   $node=$doc.SelectSingleNode('/Source/Board/CopperPours')
   $parent=$null
@@ -1366,7 +1421,14 @@ foreach ($v in @($Clearance,$LineWidth,$LineSpacing,$SpokeWidth)) {if ($v -le 0 
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
 $evidence=@{};
 $routes=@()
-if ($AutoAssignNet) {Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative; legacy comparison)";$evidence=Get-PadEvidence $target;Report "Footprint pad evidence count: $($evidence.Count)";$routes=@(Get-RouteEvidence $target $evidence);Report "Route evidence records: $($routes.Count)"}
+if ($AutoAssignNet) {
+  Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative
+   legacy comparison)"
+  $evidence=Get-PadEvidence $target
+  Report "Footprint pad evidence count: $($evidence.Count)"
+  $routes=@(Get-RouteEvidence $target $evidence)
+  Report "Route evidence records: $($routes.Count)"
+}
 $assigned=0;
 $pouredCount=0;
 $unpouredCount=0;
