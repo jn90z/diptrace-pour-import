@@ -539,6 +539,17 @@ function Get-RouteEvidence($doc,$pads) {
       $traceId=$tr.GetAttribute('Id')
       $padA=if ($tr.GetAttribute('Connected1') -eq 'Pad') {$tr.GetAttribute('Object1')+':'+$tr.GetAttribute('SubObject1')} else {''}
       $padB=if ($tr.GetAttribute('Connected2') -eq 'Pad') {$tr.GetAttribute('Object2')+':'+$tr.GetAttribute('SubObject2')} else {''}
+      # Direct connectivity requires both pad references to agree with the owning net.
+      if ($padA -and $pads.ContainsKey($padA) -and $pads[$padA].Net -ne $netId) {
+        Report "WARNING trace $traceId endpoint 1 conflicts with owning net; direct connectivity disabled"
+        $padA=''
+      }
+      if ($padB -and $pads.ContainsKey($padB) -and $pads[$padB].Net -ne $netId) {
+        Report "WARNING trace $traceId endpoint 2 conflicts with owning net; direct connectivity disabled"
+        $padB=''
+      }
+      if ($padA -and -not $pads.ContainsKey($padA)) {$padA=''}
+      if ($padB -and -not $pads.ContainsKey($padB)) {$padB=''}
       for ($i=1;$i -lt $points.Count;$i++) {
         $p=$points[$i-1]
         $q=$points[$i]
