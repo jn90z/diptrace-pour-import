@@ -821,8 +821,12 @@ function Get-RouteEvidence($doc,$pads) {
           $coords=[double[]]@($ax,$ay,$bx,$by)
         }
         $width=[double]::Parse($q.GetAttribute('Width'),$culture)
+        # Adjacent chords share an immutable endpoint instead of allocating it twice.
+        $start=[pscustomobject]@{X=$coords[0];Y=$coords[1]}
         for ($j=2;$j -lt $coords.Length;$j+=2) {
-          $routes.Add([pscustomobject]@{Net=$netId;Name=$netName;Kind='Trace';Id=$traceId;PadA=$padA;PadB=$padB;ArcSubdivision=$isArc;A=[pscustomobject]@{X=$coords[$j-2];Y=$coords[$j-1]};B=[pscustomobject]@{X=$coords[$j];Y=$coords[$j+1]};Width=$width})
+          $end=[pscustomobject]@{X=$coords[$j];Y=$coords[$j+1]}
+          $routes.Add([pscustomobject]@{Net=$netId;Name=$netName;Kind='Trace';Id=$traceId;PadA=$padA;PadB=$padB;ArcSubdivision=$isArc;A=$start;B=$end;Width=$width})
+          $start=$end
         }
       }
     }
