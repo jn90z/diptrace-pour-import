@@ -1548,7 +1548,7 @@ if ($CoordinateAlignment -eq 'Origins') {
  }
 $dx+=$scaleDx+$OffsetX
 $dy+=$scaleDy+$OffsetY
-foreach ($v in @($dx,$dy,$originDx,$originDy)) {
+foreach ($v in @($dx,$dy,$originDx,$originDy,$factor,$pivotX,$pivotY)) {
   if ([double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid coordinate offset.'}
 }
 Report "Coordinate alignment: $CoordinateAlignment; applied offset ($targetUnit): X=$(Num $dx); Y=$(Num $dy)"
@@ -1626,7 +1626,7 @@ foreach ($check in $checks) {
 }
 if ($scores.ContainsKey('Origins') -and $scores['Origins'] -gt $scores['Preserve']) {Report 'WARNING origin translation improves pad containment; review Origins mode before manufacturing.'}
 if (-not $AnalyzeOnly -and -not $AllowUnsafeAlignment -and $CoordinateAlignment -eq 'Origins' -and $scores['Selected'] -lt $scores['Preserve']) {throw 'Origin translation reduces pad containment. Use Preserve or verified Manual alignment.'}
-if ($selectedTested -gt 0 -and (($evidence.Count -gt 0 -and $scores['Selected']/$selectedTested -lt 0.05) -or $selectedOutside/$selectedTested -gt 0.5)) {
+if ($selectedTested -gt 0 -and (($selectedTested -ge 20 -and $evidence.Count -gt 0 -and $scores['Selected']/$selectedTested -lt 0.05) -or $selectedOutside/$selectedTested -gt 0.5)) {
   Report 'WARNING selected alignment has very low pad containment or extensive off-board geometry.'
   if (-not $AnalyzeOnly -and -not $AllowUnsafeAlignment) {throw 'Unsafe alignment. Review analysis, adjust scale/offset, or explicitly use AllowUnsafeAlignment.'}
 }
