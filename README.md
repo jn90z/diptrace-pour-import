@@ -19,13 +19,9 @@ evidence, route evidence, spatial index and alignment preflight).
 The private benchmark utility records those stage values alongside the
 process peak working set, private memory, assignments and planned pour states.
 Its CSV output includes per-version medians and a required PCB preservation
-verification status. Older stable builds may leave new metrics empty.
+verification status. Export and verification duration is also captured. Older stable builds may leave new metrics empty; missing values are not zero.
 
-The last verified pre-benchmark-change Windows workflow passed at
-[commit f6cb246](https://github.com/jn90z/diptrace-pour-import/commit/f6cb2460b28eba5fe940a02ff08a9dceacbe213a).
-Later commits need their own green CI results. Full production GUI testing,
-actual 5.3 import/repour, net-by-net validation and DRC sign-off remain
-mandatory release gates; a new version tag is not yet approved.
+The [Windows regression workflow #47412643990](https://github.com/jn90z/diptrace-pour-import/actions/runs/47412643990) passed at commit `8c41201`, including the initialization and memory changes and updated benchmark harness. Full production GUI testing, actual 5.3 import/repour, net-by-net validation, comparative performance measurements and DRC sign-off remain mandatory release gates; a new version tag is not yet approved.
 See [production release checklist](docs/PRODUCTION-VALIDATION.md).
 
 ## 1. Summary compared with v1.2.1
@@ -116,6 +112,10 @@ See [NET-ASSIGNMENT.md](NET-ASSIGNMENT.md) for the algorithm background. Its bas
 | Per-net evidence indexes | Reduce repeated PowerShell pipeline filtering |
 | Compiled ring validation | Reduce interpreted geometry overhead |
 | Streaming non-pour fingerprint | Avoid retaining a complete baseline XML clone and large serialized strings |
+| Consolidated existing-pour traversal | Collect canonical snapshots and priorities in one pass |
+| Outline bounds and origin reuse | Avoid repeated coordinate arrays and circular-priority lookups |
+| Early source XML reference cleanup | Allow garbage collection before export verification, without forcing collection |
+| Reused verification node list | Avoid duplicate XPath queries and array allocation while retaining integrity checks |
 
 The compiled geometry engine and fallback approach from the baseline are retained. Standard pad transformed samples remain cached; custom and compound coverage trades repeated coordinate transformation for lower retained memory. Existing diagnostic telemetry includes process memory and garbage collection information.
 
@@ -152,20 +152,7 @@ Interactive GUI behavior still needs Windows desktop validation.
 
 ## 8. Repository structure and change inventory
 
-Before this README replacement, the comparison with v1.2.1 contains nine changed files, 1,486 added lines and 125 removed lines. No baseline files were deleted.
-
-| Path | Change | Added / removed lines |
-|---|---|---:|
-| Merge-DipTracePours.ps1 | Modified engine | +734 / -110 |
-| Start-PourImporter.ps1 | Modified GUI | +38 / -15 |
-| .github/workflows/geometry-regression.yml | New Windows CI | +39 / 0 |
-| docs/XML-COMPLIANCE.md | New implementation notes and deferred work | +55 / 0 |
-| docs/PRODUCTION-VALIDATION.md | New validation protocol | +47 / 0 |
-| tests/Test-Geometry.ps1 | New geometry tests | +117 / 0 |
-| tests/Test-XmlHelpers.ps1 | New XML and scoring tests | +127 / 0 |
-| tests/Test-MergeIntegration.ps1 | New integration and safety tests | +256 / 0 |
-| tests/Measure-PourImporter.ps1 | New local benchmark | +73 / 0 |
-| README.md | Replaced by this branch comparison | Not included in snapshot totals |
+The runtime remains `Merge-DipTracePours.ps1` (CLI engine) and `Start-PourImporter.ps1` (GUI). The branch adds Windows CI, XML implementation notes, production validation guidance, geometry and XML helper tests, integration tests and a local benchmark utility. See the live comparison below for current file and line counts rather than a historical snapshot.
 
 Existing baseline documentation, license and legacy implementation remain in the repository. The new test and documentation directories supplement rather than replace the runtime scripts.
 
@@ -181,7 +168,7 @@ The Windows GitHub Actions workflow runs:
 4. Local benchmark smoke test: both executions, reports, logs and input integrity.
 5. PowerShell parser and PSScriptAnalyzer 1.24.0 checks for engine and GUI. Syntax and analyzer errors fail CI; warnings and informational findings are reported.
 
-[Verified Windows regression before additional benchmarking changes](https://github.com/jn90z/diptrace-pour-import/actions/runs/47405956051) · [Current branch workflow runs](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml)
+[Verified Windows regression including benchmark enhancements](https://github.com/jn90z/diptrace-pour-import/actions/runs/47412643990) · [Current branch workflow runs](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml)
 
 The engine cleanup reduced analyzer findings from 36 to 27 (zero errors, seven warnings, twenty informational findings at the verified cleanup checkpoint). Remaining warnings include internal state-changing helpers, intentional diagnostic output and a public Priority parameter used indirectly. They are not suppressed wholesale.
 
@@ -197,7 +184,11 @@ For repeatable comparison, use the new benchmark utility from the development ch
 .\tests\Measure-PourImporter.ps1 -StableEngine 'C:\PourImporter\stable\Merge-DipTracePours.ps1' -DevelopmentEngine '.\Merge-DipTracePours.ps1' -TargetPath 'C:\Private\target.dipxml' -SourcePath 'C:\Private\source.dipxml' -ResultsDirectory 'C:\Private\Benchmarks' -Runs 3 -MergeOptions @('-AutoAssignNet','-SequentialPriority','-SourceMode','Shapes')
 ```
 
-Adjust options to match the design. Use an existing private results directory or a suitable writable location. The utility alternates execution order, uses fresh child processes and unique output paths, verifies input hashes, records engine/output hashes, elapsed times and exit codes, and writes runs.csv, summary.csv and local logs. Timing includes process startup and console capture. Memory and assignment metrics must currently be extracted from engine logs. Output hashes identify files; differing hashes do not by themselves indicate incorrect geometry.
+Adjust options to match the design. Use an existing private results directory or a suitable writable location. The utility alternates execution order, uses fresh child processes and unique output paths, verifies input hashes, records engine/output hashes, elapsed times and exit codes, and writes runs.csv, summary.csv and local logs. Timing includes process startup and console capture. The utility extracts available memory, assignment and phase timing metrics from engine logs. Output hashes identify files; differing hashes do not by themselves indicate incorrect geometry.
+
+### Manual comparison (recommended when batch testing is too slow)
+
+Run the stable and development GUI independently on the same original target/source pair. Use separate output filenames and retain both engine logs. Match the source mode, target layer, clearance settings, net assignment, priority ordering and alignment mode. Use Origins alignment when source and destination origins differ and confirm the preflight pad-hit evidence; do not reuse a board-specific offset on unrelated designs. Use Preserve when the coordinates already agree. Start with one complete merge per version and repeat only as needed for reliable timing. Record actual runtime, net detection time, peak working set, end-of-run private memory, merged/assigned/unresolved counts and review flags. Inspect the resulting XML in DipTrace 5.3 and run DRC after repouring. Do not infer a speedup from synthetic smoke tests or incomplete runs.
 
 See [production validation protocol](docs/PRODUCTION-VALIDATION.md). Keep production XML, logs, board identifiers and benchmark results private.
 
