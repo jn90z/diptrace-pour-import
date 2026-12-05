@@ -1,52 +1,87 @@
-# DipTrace Copper Pour Importer
+# DipTrace Copper Pour Importer — XML compatibility and engineering improvements
 
-[![Latest release](https://img.shields.io/github/v/release/jn90z/diptrace-pour-import)](https://github.com/jn90z/diptrace-pour-import/releases/latest) [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![PowerShell 5.1](https://img.shields.io/badge/PowerShell-5.1-blue)](https://learn.microsoft.com/powershell/)
+**Development branch:** `feature/xml-specification-compliance`  
+**Comparison baseline:** [v1.2.1](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.2.1), commit `0b96c240` (main)  
+**Release candidate:** v1.3.0 (unpublished; full production verification pending).
 
-A Windows PowerShell GUI and command-line utility that converts DXF-derived shapes into copper pours and merges them into existing DipTrace PCB Layout XML (.dipxml) designs. It replaces the manual ASCII copy-and-paste step of the [original forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968).
+[![Regression workflow](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml/badge.svg?branch=feature%2Fxml-specification-compliance)](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**Source version: v1.2.1** — prepared for release. See [latest published release](https://github.com/jn90z/diptrace-pour-import/releases/latest). Compatibility: DipTrace 5.3 and Windows PowerShell 5.1.
+This branch extends the Windows PowerShell 5.1 importer for DipTrace PCB Layout XML. Its goals are more faithful geometric evidence, safer handling of unsupported XML, lower computational and memory overhead, stronger destination preservation, and reproducible validation. It is a development candidate, not a new published release.
 
-## Features
+**Status:** Synthetic Windows regression tests and the benchmark smoke test pass. Production DipTrace 5.3 export compatibility, assignment accuracy, GUI behavior and performance gains remain to be validated. No production designs or logs are included.
 
-- Import closed polygons, filled rectangles or existing copper pour outlines.
-- Weighted Geometric Evidence Net Assignment v2.0 using pad centers, sampled pad coverage, ratlines, traces and boundary depth.
-- Explicit coordinate alignment: preserve coordinates, align XML origins or apply manual offsets.
-- Configurable copper dimensions and horizontal, angular or radial priority ordering.
-- Duplicate detection, optional unit conversion and Analyze Only preview.
-- Color-coded GUI diagnostics, targeted review flags and timestamped logs.
-- Compiled C# geometry, cached pad samples and spatial indexing with PowerShell fallback.
-- Automatic selective pouring: assigned new pours open filled; unassigned new pours remain outlines.
-- Output verification preserving existing pours and non-pour XML apart from formatting, and checking new pour states.
+## v1.3.0 release-candidate verification status (2026-12-04)
 
-## Download and installation
+The initialization stage is instrumented with per-stage timings (fingerprint
+compilation, destination load, baseline hash/snapshots, source load, pad
+evidence, route evidence, spatial index and alignment preflight).
+The private benchmark utility records those stage values alongside the
+process peak working set, private memory, assignments and planned pour states.
+Its CSV output includes per-version medians and a required PCB preservation
+verification status. Export and verification duration is also captured. Older stable builds may leave new metrics empty; missing values are not zero.
 
-Download the [latest published release](https://github.com/jn90z/diptrace-pour-import/releases/latest) or the [current main branch ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) for v1.2.1 testing. Extract the source ZIP and keep both PowerShell scripts together. Windows PowerShell 5.1 and DipTrace PCB Layout are required; no separate geometry library is needed.
+The [Windows regression workflow #47412643990](https://github.com/jn90z/diptrace-pour-import/actions/runs/47412643990) passed at commit `8c41201`, including the initialization and memory changes and updated benchmark harness. Full production GUI testing, actual 5.3 import/repour, net-by-net validation, comparative performance measurements and DRC sign-off remain mandatory release gates; a new version tag is not yet approved.
+See [production release checklist](docs/PRODUCTION-VALIDATION.md).
 
-## Quick start
+## 1. Summary compared with v1.2.1
 
-1. Prepare closed, aligned copper outlines in your CAD drawing and export DXF.
-2. In a **new blank DipTrace PCB Layout**, choose **File > Import > DXF**. Select the correct units, **Import Mode: Add**, **Convert to: Top**, **Fill closed areas** and **Embedded Polygons**.
-3. Inspect the imported shapes and export the temporary layout as DipTrace XML (for example, `source_shapes.dipxml`).
-4. Separately export your complete destination PCB as DipTrace XML (for example, `original_board.dipxml`).
-5. In File Explorer, open the extracted release folder, right-click `Start-PourImporter.ps1`, and select **Run with PowerShell**. On Windows 11, you may need to select **Show more options** first. Keep both PowerShell scripts in the same folder. If Windows blocks the downloaded script, check its Properties for an **Unblock** option and use it only if you trust the downloaded release. Follow any applicable organizational execution-policy restrictions.
-6. Select the destination board, source XML and a new output filename. Leave Source Type on Auto unless you need to override it. Layer ID 0 normally represents top copper; verify it for your board.
-7. Auto Net Assignment and sequential priorities are enabled by default in the GUI; disable either if desired. Configure settings, then click **Merge copper pours**. Analyze Only previews the merge without writing a PCB.
-8. Open the merged XML in DipTrace. Assigned new pours should open filled and unassigned new pours should remain outlines. Check alignment, nets, priorities and thermal settings, repour as needed, run DRC and connectivity checks, then save as a native .dip file.
+| Area | v1.2.1 baseline | Development branch |
+|---|---|---|
+| Input geometry | Existing polygon/rectangle/pour import | Additional coordinate spelling, ring validation, conservative curved-outline rejection |
+| Trace evidence | Straight-segment evidence | Ending-point attributes, jumper filtering, supported three-point arc reconstruction |
+| Ratlines | Pad-based endpoints | Stored coordinates when present, validated fallback to pad anchors |
+| Pad evidence | Basic supported surface shapes | Offset copper, custom polygon and compound terminal sampling; conservative layer filtering |
+| GENA | Weighted v2 plus legacy comparison | Same decision policy, expanded evidence and reduced repeated aggregation |
+| Memory | Existing compiled geometry, spatial index and sample caches | Shared style/footprint templates, local samples, streaming fingerprints, fewer transformed arrays |
+| Preservation | Existing pour and non-pour verification | SHA-256 streaming non-pour fingerprint, existing pour snapshots, explicit immutable-object contract |
+| GUI | Color-coded log and child process | Frozen inputs during execution, captured analysis mode, restored control state, clearer event handlers |
+| Testing | Release regression results | Automated synthetic geometry, XML, scoring, merge, safety and benchmark tests |
+| Performance measurement | Manual timing/log review | Local repeatable stable/development benchmark and CSV reports |
 
-Check coordinate alignment before merging. Translation can be corrected explicitly using the alignment options below; rotation and mirroring are not corrected.
+## 2. XML parsing and geometry validation
 
+- Accept source shape coordinates in Point or Item elements.
+- Validate requested destination copper layer against the parsed layer IDs.
+- Scale imported linear pour settings during unit conversion, including clearance, board clearance, line width, line spacing and spoke widths; scale minimum island area quadratically. Existing top-layer setting overrides remain in effect.
+- Validate finite polygon coordinates, minimum vertex count, nonzero area, zero-length edges, adjacent backtracking and nonadjacent intersections. Handle repeated closing vertices in validation.
+- Reject unsupported curved incoming pour boundaries rather than silently replacing them with straight lines.
+- Provide compiled ring validation with a PowerShell fallback.
+- Improve invalid setting, layer, polygon and output-count diagnostics.
 
-## Geometric Evidence Net Assignment v2.0
+These changes implement specific XML interpretations. Synthetic fixtures demonstrate behavior for the supported representations; they do not establish exhaustive compliance with every DipTrace serializer revision.
 
-The Geometric Evidence Net Assignment (GENA) algorithm is independently versioned: weighted v2.0 is authoritative, while legacy v1.0.0 runs alongside it for comparison. Application releases and algorithm versions are separate.
+## 3. Electrical and geometric evidence
 
-Decision workflow:
+### Trace and ratline handling
 
-1. Collect geometric evidence from eligible pads, ratlines and traces within each pour.
-2. Group evidence by candidate net and normalize each scoring factor.
-3. Calculate weighted scores and evaluate eligibility, minimum score and winning margin.
-4. Apply the documented boundary-depth exception where applicable.
-5. Assign the selected net or leave the pour unresolved; flag uncertain assignments and legacy disagreements for review.
+- Read segment layer and width from the ending point rather than the starting point.
+- Filter non-top and unsupported jumper segments.
+- Reconstruct supported three-point trace arcs through their middle point with bounded chord subdivision (nominal tolerance 0.001 mm converted to document units). Reject inconsistent segment metadata and unsupported arcs conservatively.
+- Preserve original trace identity and avoid counting artificial subdivision endpoints as independent internal trace endpoints.
+- Validate direct trace endpoint references against existing pads and owning net; accept supported textual and numeric endpoint representations.
+- Use stored ratline endpoint coordinates when available. Fall back to the corresponding pad only when both coordinates are absent; reject incomplete or nonfinite coordinates.
+- Reuse positively clipped routes for direct connectivity instead of clipping them twice.
+
+All of this is temporary evidence processing, not PCB routing or repair.
+
+### Pad coverage
+
+- Normalize supported numeric and textual pad shape representations.
+- Reuse footprint pad lookup and local coordinate templates.
+- Account for supported through-pad and layer restrictions conservatively; top-side evidence remains the focus.
+- Separate electrical pad anchor from shifted copper surface center. Apply supported offsets in the pad's local rotated coordinate frame.
+- Add sampled coverage for supported straight custom polygon pads.
+- Generate primitive rings for rectangles, ellipses, obrounds and rounded rectangles.
+- Estimate compound pad coverage by sampling the union of supported main and secondary terminal shapes in a shared local frame. Overlapping terminal areas are counted once.
+- Include shifted and custom/compound geometry in conservative spatial bounds.
+- Report unsupported nearby pad geometry and retain center-only evidence where appropriate rather than inventing a surface.
+
+Custom and compound coverage uses deterministic sampling, not exact area integration. **Union sampling is not a Boolean union of imported copper pours.** Imported overlapping pours remain separate.
+
+## 4. GENA decision policy
+
+The weighted Geometric Evidence Net Assignment v2.0 remains authoritative. Legacy v1.0 comparison remains diagnostic. No new trained model or GENA v3 classifier is introduced.
 
 | Evidence | Weight |
 |---|---:|
@@ -57,126 +92,119 @@ Decision workflow:
 | Routed copper containment | 7 |
 | Boundary depth | 3 |
 
-### Scoring scale and normalization
+The existing eligibility rules, minimum score of 20, minimum winning margin of 5, boundary-depth exception and review criteria remain in place. Coverage qualification and direct connectivity thresholds remain unchanged. Improved evidence extraction can nevertheless change assignments and review flags.
 
-Each evidence factor is scaled from 0 to 1 and multiplied by its weight. The sum produces a theoretical score from 0 to 100 points per candidate net, not a probability or percentage confidence.
+Per-net coverage totals, first coverage records, pad groups, connectivity and depth records are indexed once instead of repeatedly filtering collections. Route IDs use a hash set to avoid repeated array growth and membership scans. Shared evidence is collected once for the weighted and legacy classifiers.
 
-- Ratline and direct trace connectivity are binary (0 or 1) when qualifying connectivity is present.
-- Pad center counts and summed qualifying pad coverage are divided by the highest candidate value, with a denominator of at least 1. Only pads with at least 40% sampled coverage contribute to the coverage score.
-- Routed containment averages the normalized contained trace length and estimated strip area; boundary depth is normalized against the deepest candidate's mean pad depth.
-- Pad coverage uses a 16 × 16 sampling grid for supported shapes. Direct endpoint connectivity based on coverage requires at least two qualifying pads on the same net, at least one pad with 70% coverage in that group, and positive contained route length. Internal ratlines can also qualify when at least two pad centers are enclosed.
+See [NET-ASSIGNMENT.md](NET-ASSIGNMENT.md) for the algorithm background. Its baseline descriptions should be read together with this branch's evidence changes.
 
-### Assignment and review conditions
+## 5. Performance and memory engineering
 
-A candidate is eligible if it has at least two enclosed pad centers, qualifying ratline or direct trace connectivity, or one enclosed pad center with positive contained trace length on its own net.
-
-Normally, the highest-scoring candidate must be eligible, score at least **20 points**, and lead the next candidate by at least **5 points**. Otherwise the pour remains unassigned, subject to the boundary-depth exception below.
-
-Review is required when the accepted score is below 45, the lead is below 15 points, another candidate has meaningful pad or endpoint connectivity evidence, or the weighted and legacy decisions disagree.
-
-For exactly two enclosed single-pad nets without qualifying endpoint connectivity, an eligible deeper-pad candidate may override the normal scoring decision if its depth is at least 1.8 times the competing depth and the difference is at least 5% of the smaller polygon bounding-box dimension. This exception always requires review.
-
-These are geometric heuristics, not proof of electrical or thermal intent.
-
-Auto Net Assignment is enabled by default in the GUI and optional in the CLI. It analyzes newly imported top-layer pours only; existing pours are not reassigned. No net names or component designators are hardcoded.
-
-See [NET-ASSIGNMENT.md](NET-ASSIGNMENT.md) for the detailed methodology, legacy rules, thresholds, limitations and attribution.
-
-## Selective copper pouring (v1.2.1)
-
-| Newly imported pour | Initial state in DipTrace |
+| Improvement | Intended effect |
 |---|---|
-| Assigned to a net (including review-flagged assignments) | Poured |
-| Unassigned or automatic assignment disabled | Unpoured |
+| Lazy per-pattern pad dictionaries | Avoid repeated XML pad lookup |
+| Cached local pad templates and style geometry | Reduce repeated parsing and coordinate preparation |
+| Shared local primitive samples | Avoid regenerating identical sample grids |
+| Direct transformed coverage for custom/compound pads | Avoid materializing a transformed sample array for each pad |
+| Conservative spatial bounds | Retain candidate discovery for shifted and extended copper |
+| Generic route lists and route ID hash sets | Reduce array copying and repeated membership scans |
+| Reuse clipped route results | Reduce redundant geometric intersection work |
+| Per-net evidence indexes | Reduce repeated PowerShell pipeline filtering |
+| Compiled ring validation | Reduce interpreted geometry overhead |
+| Streaming non-pour fingerprint | Avoid retaining a complete baseline XML clone and large serialized strings |
+| Consolidated existing-pour traversal | Collect canonical snapshots and priorities in one pass |
+| Outline bounds and origin reuse | Avoid repeated coordinate arrays and circular-priority lookups |
+| Early source XML reference cleanup | Allow garbage collection before export verification, without forcing collection |
+| Reused verification node list | Avoid duplicate XPath queries and array allocation while retaining integrity checks |
 
-Existing destination pours retain their original state. The exporter sets and verifies both `Poured` and `RegionsDone` attributes. This provides a visual check on first open, not a substitute for electrical verification.
+The compiled geometry engine and fallback approach from the baseline are retained. Standard pad transformed samples remain cached; custom and compound coverage trades repeated coordinate transformation for lower retained memory. Existing diagnostic telemetry includes process memory and garbage collection information.
 
-## Coordinate alignment
+These are implemented optimizations, not measured production speedup claims. Compare elapsed time and peak working set against v1.2.1 using identical boards and settings before publishing performance figures.
 
-| Mode | Behavior |
-|---|---|
-| Preserve (default) | Retain source coordinates after unit conversion. |
-| Align XML origins | Apply destination origin minus scaled source origin. |
-| Manual offset | Apply user-entered X/Y offsets in destination XML units. |
+## 6. Mandatory PCB preservation contract
 
-Preflight compares eligible pad containment and stored outline bounds. Origin translation that reduces pad containment is rejected. Different displayed origins do not necessarily mean geometry is misaligned. Analyze Only can preview the result. Translation occurs before duplicate detection, net assignment and priority ordering. Stored outline bounds may not capture exact arc extrema.
+The destination PCB is read-only evidence except for the addition of new copper pours.
 
-## Copper settings
+- Never move or modify existing components, pads, traces, vias, ratlines, nets, footprints, layer definitions, board outline or origin.
+- Never create or edit destination nets. Assign only an existing destination net ID to an incoming pour.
+- Apply alignment exclusively to incoming geometry.
+- Preserve existing pours and their original properties and fill states.
+- Never overwrite either input or an existing output file.
+- Export a separate XML file and verify existing pour snapshots and non-pour content.
 
-Default dimensions for converted shapes:
+The new fingerprint implementation temporarily excludes the copper-pour container, streams normalized XML into SHA-256, and restores the container in its original location. Compiled and PowerShell implementations are tested for parity. Formatting-only differences are not treated as electrical changes.
 
-| Setting | Inches |
-|---|---:|
-| Clearance | 0.020 |
-| Line width | 0.013 |
-| Line spacing | 0.030 |
-| Spoke width | 0.013 |
+Selective pouring from v1.2.1 remains: assigned new pours are marked poured, unresolved or assignment-disabled new pours remain outlines. Assigned pours may still require manual review. Existing pour state is preserved.
 
-These dimensions are converted to destination units. Local clearance is used instead of net clearance. Source files containing existing copper pours can also be imported using Auto or Pours mode; their outlines and most fill settings are retained, but source net IDs and generated fill regions are not reused.
+## 7. GUI and maintainability
 
-## Sequential priorities
+- Freeze input controls during a merge while retaining diagnostic and progress display.
+- Restore each control's previous enabled state on completion or failure.
+- Capture Analyze Only mode before execution to avoid inconsistent completion messages.
+- Retain child-process isolation and reentry/form-closing protection.
+- Recognize unresolved assignments and DRC review summaries in warning status.
+- Extract alignment control updates and standardize internal helper names.
+- Improve comments for geometry conventions, scoring, XML fingerprinting and event lifecycle.
+- Name numerical constants without changing their values; remove redundant locals and repeated lookups.
+- Retain public CLI options, defaults and the existing two-script deployment model.
 
-Enable **Assign sequential pour priorities** to number newly imported pours starting at 100 (configurable).
+Interactive GUI behavior still needs Windows desktop validation.
 
-Horizontal ordering uses polygon bounding-box center X, with ascending Y and pour ID as deterministic tie breakers. Circular ordering supports clockwise and counterclockwise sweeps, and outside-to-center or center-to-outside radial bands (default five). Select automatic center from destination outline points or the displayed DipTrace origin, and start at 12, 3, 6 or 9 o'clock. Radial modes sweep each band in the selected rotation direction. Priority ordering itself does not translate coordinates; outline points may not capture non-cardinal arc extrema. Existing pours are unchanged, skipped duplicates do not consume numbers, and collisions with existing priorities are reported. Verify actual fill precedence in DipTrace.
+## 8. Repository structure and change inventory
 
-## Command-line usage
+The runtime remains `Merge-DipTracePours.ps1` (CLI engine) and `Start-PourImporter.ps1` (GUI). The branch adds Windows CI, XML implementation notes, production validation guidance, geometry and XML helper tests, integration tests and a local benchmark utility. See the live comparison below for current file and line counts rather than a historical snapshot.
+
+Existing baseline documentation, license and legacy implementation remain in the repository. The new test and documentation directories supplement rather than replace the runtime scripts.
+
+[Full release-to-branch comparison](https://github.com/jn90z/diptrace-pour-import/compare/v1.2.1...feature/xml-specification-compliance)
+
+## 9. Automated validation
+
+The Windows GitHub Actions workflow runs:
+
+1. Embedded C# compilation and geometry regression: ring validity, arc subdivision, primitive bounds/area, union sampling and transformed coverage equivalence.
+2. XML helpers: unit conversions, ratline endpoint handling, fingerprint parity and mutation detection, weighted scoring and ambiguity.
+3. Synthetic end-to-end merges: automatic assignment, selective pour state, offsets, custom polygons, compound and rotated terminals, layer filtering, numeric trace endpoints, independent ratline evidence, existing PCB preservation, protected paths and Analyze Only.
+4. Local benchmark smoke test: both executions, reports, logs and input integrity.
+5. PowerShell parser and PSScriptAnalyzer 1.24.0 checks for engine and GUI. Syntax and analyzer errors fail CI; warnings and informational findings are reported.
+
+[Verified Windows regression including benchmark enhancements](https://github.com/jn90z/diptrace-pour-import/actions/runs/47412643990) · [Current branch workflow runs](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml)
+
+The engine cleanup reduced analyzer findings from 36 to 27 (zero errors, seven warnings, twenty informational findings at the verified cleanup checkpoint). Remaining warnings include internal state-changing helpers, intentional diagnostic output and a public Priority parameter used indirectly. They are not suppressed wholesale.
+
+## 10. Installation and production validation
+
+Download the [development ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/feature/xml-specification-compliance.zip) and extract separately from the [stable release](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.2.1). Keep the two runtime scripts together. Windows PowerShell 5.1 and DipTrace PCB Layout are required; PSScriptAnalyzer is a CI dependency, not a runtime requirement.
+
+Import the DXF into a blank DipTrace PCB Layout with correct units, Add mode, Top conversion, Fill closed areas and Embedded Polygons. Export source XML and separately export the original destination PCB. Run Start-PourImporter.ps1, choose both inputs and a new output path, confirm alignment and settings, and use Analyze Only if desired. Open the result in DipTrace, review assignments and clearances, repour as needed, run DRC/connectivity checks and save as native DIP only after verification.
+
+For repeatable comparison, use the new benchmark utility from the development checkout:
 
 ```powershell
-.\Merge-DipTracePours.ps1 -TargetPath .\original_board.dipxml `
-  -SourcePath .\source_shapes.dipxml -OutputPath .\merged_board.dipxml `
-  -AutoAssignNet -SequentialPriority -PriorityStart 100 `
-  -PriorityDirection LeftToRight -Verbose
+.\tests\Measure-PourImporter.ps1 -StableEngine 'C:\PourImporter\stable\Merge-DipTracePours.ps1' -DevelopmentEngine '.\Merge-DipTracePours.ps1' -TargetPath 'C:\Private\target.dipxml' -SourcePath 'C:\Private\source.dipxml' -ResultsDirectory 'C:\Private\Benchmarks' -Runs 3 -MergeOptions @('-AutoAssignNet','-SequentialPriority','-SourceMode','Shapes')
 ```
 
-Use `-AnalyzeOnly` for a preview, `-AllowUnitConversion` to explicitly permit differing units, and `-DuplicateMode Allow` to permit matching outlines. Run `Get-Help .\Merge-DipTracePours.ps1 -Full` for parameter syntax. Copper dimensions default to inches; use `-SettingsUnits` to override.
+Adjust options to match the design. Use an existing private results directory or a suitable writable location. The utility alternates execution order, uses fresh child processes and unique output paths, verifies input hashes, records engine/output hashes, elapsed times and exit codes, and writes runs.csv, summary.csv and local logs. Timing includes process startup and console capture. The utility extracts available memory, assignment and phase timing metrics from engine logs. Output hashes identify files; differing hashes do not by themselves indicate incorrect geometry.
+
+### Manual comparison (recommended when batch testing is too slow)
+
+Run the stable and development GUI independently on the same original target/source pair. Use separate output filenames and retain both engine logs. Match the source mode, target layer, clearance settings, net assignment, priority ordering and alignment mode. Use Origins alignment when source and destination origins differ and confirm the preflight pad-hit evidence; do not reuse a board-specific offset on unrelated designs. Use Preserve when the coordinates already agree. Start with one complete merge per version and repeat only as needed for reliable timing. Record actual runtime, net detection time, peak working set, end-of-run private memory, merged/assigned/unresolved counts and review flags. Inspect the resulting XML in DipTrace 5.3 and run DRC after repouring. Do not infer a speedup from synthetic smoke tests or incomplete runs.
+
+See [production validation protocol](docs/PRODUCTION-VALIDATION.md). Keep production XML, logs, board identifiers and benchmark results private.
+
+## 11. Known limitations and deferred work
+
+- Real DipTrace exports must confirm layer container/ID representation, numeric shape/type and endpoint enums, jumper flags, arc grouping, offset/terminal coordinates and angles, corner rounding and blind/block layer semantics. The implementation notes in [XML-COMPLIANCE.md](docs/XML-COMPLIANCE.md) are historical checkpoints, not independent certification of serializer compliance.
+- Mirrored and bottom-side placement transformations, complete layer-specific pad stack handling, D-shaped pads and unsupported compound geometry require further validation or implementation.
+- Indirect connectivity traversal is not newly implemented.
+- Absolute numerical tolerances remain document-unit dependent. A future unit-normalized tolerance policy must be tested across inch, mm and mil before changing decisions.
+- Exact Boolean union of compatible overlapping incoming pours is deferred. Different-net and unresolved overlaps must remain separate; holes and disconnected regions must be preserved in any future implementation.
+- Legacy comparison remains enabled; GENA v3 learning and external plugin integration are separate development efforts, not included here.
+- No production performance improvement or assignment accuracy claim is made for this branch until controlled real-board tests are complete.
+
+**Release gate:** validate known and unseen boards against v1.2.1, review every changed or unresolved assignment, confirm existing PCB integrity and GUI behavior, and pass DipTrace DRC/connectivity checks. Do not merge into main or approve manufacturing based solely on synthetic CI success.
 
 
-## Performance and validation
+## Coordinate correction (development)
 
-Observed Windows regression timings relative to the initial weighted development engine (not the previous published release):
-
-| Board | Imported pours | Initial weighted | v1.2.0 engine | Reduction |
-|---|---:|---:|---:|---:|
-| Sample 1 | 60 | 27.48 s | 10.08 s | 63.3% |
-| Sample 2 | 240 | 208.83 s | 44.66 s | 78.6% |
-| Combined | 300 | 236.30 s | 54.75 s | 76.8% |
-
-Both latest linear-board tests assigned all 300 imported pours with zero legacy/weighted disagreements; review flags were 12 and 4 respectively. These are observed timings, not controlled benchmarks or guarantees. A separate circular-board test with 388 imported pours confirmed selective pour-state rendering in DipTrace using a modified XML export. The v1.2.1 circular-board engine regression subsequently exported all 388 pours (378 assigned/poured, 10 unresolved/unpoured; 97.42% assignment rate), with zero invalid shapes or duplicates and successful XML and pour-state verification. Origin alignment improved eligible pad containment from 0/388 to 388/388. Runtime was 188.84 seconds; 385 pours were flagged for review and 11 legacy/weighted decisions differed. Electrical correctness and DRC are not established by this test. Additional offset-board and existing-pour regression coverage remains outstanding. The timing table above describes v1.2.0, not a new benchmark.
-
-## Logging and diagnostics
-
-Each run writes a unique timestamped log, including Analyze Only runs. Logs include conversion counts, duplicates, invalid items, net decisions, review flags, priorities, planned and exported poured/unpoured counts, elapsed time and XML verification. HIGH indicates unresolved assignment; REVIEW identifies assignments needing inspection. Verbose mode adds geometric evidence details. Internal pad IDs may differ from displayed pin numbers.
-
-PERF entries report initialization, conversion, net detection, priority assignment, export verification and process resource telemetry. Reporting and net detection timings overlap other phases and should not be added together. Compiled geometry and spatial indexing reduce overhead without intentionally changing assignment rules.
-
-## Safety and limitations
-
-- Neither input is modified, and existing output files are never overwritten.
-- Only the destination CopperPours section is changed. Existing pours and IDs are preserved; nonsequential existing IDs are rejected.
-- Duplicate detection normalizes vertex order and direction with six-decimal coordinate rounding; it is not a full geometric-equivalence or overlap test.
-- Inputs must be complete DipTrace PCB XML documents. DTDs are prohibited.
-- Shape conversion supports Polygon and FillRect shapes on signal/plane layers, not open lines, arcs or arbitrary compound geometry.
-- Automatic assignment currently uses eligible top-side pad centers, sampled supported pad surfaces and route centerlines, not exact copper surface intersections. Bottom-side and through-hole evidence and curved geometry have limited support.
-- XML verification is not schema validation, electrical validation or DipTrace DRC.
-
-## Disclaimer and Trademark Notice
-
-DipTrace Copper Pour Importer is an independently developed, third-party open-source utility. It is not affiliated with, endorsed by, sponsored by, or officially supported by DipTrace or its developers.
-
-The DipTrace name and associated trademarks are the property of their respective owners. References to DipTrace are used solely to identify software compatibility and interoperability.
-
-Users are responsible for verifying generated PCB designs, copper pour assignments, electrical connectivity and design rule compliance before manufacturing.
-
-See [NOTICE.md](NOTICE.md) for attribution and licensing information.
-
-## References
-
-- [Original DXF-to-pour forum method](https://diptrace.com/forum/viewtopic.php?t=13968)
-- [DipTrace PCB XML specification](https://www.diptrace.com/support/tutorials/xml_specs_PCB_html/)
-- `legacy/Export-CopperPours.ps1` — original ASCII workflow reference.
-
-
-## License
-
-[MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for attribution and third-party notices.
+`-GeometryScale` (default 1) applies additional scaling about the source XML origin after declared-unit normalization. `-OffsetX` and `-OffsetY` are additive in destination units in every alignment mode. Use `-AnalyzeOnly` to inspect dimensions and pad containment before exporting. Potential 25.4x mismatches are advisory; scaling is never automatic. Severe alignment warnings block export unless `-AllowUnsafeAlignment` is explicitly supplied. The GUI exposes the same settings. Production validation is pending.
