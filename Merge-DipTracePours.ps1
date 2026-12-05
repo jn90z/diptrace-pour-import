@@ -431,6 +431,7 @@ using System.Collections.Generic;
 // Geometry operates on interleaved X/Y doubles in destination document units.
 // Angles are radians. These routines produce evidence, not exported copper boundaries.
 public static class PourGeometryV2 {
+  public static double TransformCoordinate(double value, double scale, double translation) { return value * scale + translation; }
   // Preserve historical absolute tolerances; these are not unit-normalized.
   private const double BoundaryDistanceSquared = 1e-14;
   private const double ParallelCrossProductTolerance = 1e-15;
@@ -1610,7 +1611,11 @@ foreach ($check in $checks) {
     } else {$candidate=$item}
     if ($candidate.GetAttribute('Lay') -ne '0') {continue}
     $vertices=@($candidate.SelectNodes('./Points/Point') | ForEach-Object {
+      if ($script:compiledGeometry) {
+        [pscustomobject]@{X=[PourGeometryV2]::TransformCoordinate([double]::Parse($_.GetAttribute('X'),$culture),$factor,$check.X);Y=[PourGeometryV2]::TransformCoordinate([double]::Parse($_.GetAttribute('Y'),$culture),$factor,$check.Y)}
+      } else {
       [pscustomobject]@{X=(Convert-CoordinateValue ([double]::Parse($_.GetAttribute('X'),$culture)) $factor $check.X);Y=(Convert-CoordinateValue ([double]::Parse($_.GetAttribute('Y'),$culture)) $factor $check.Y)}
+      }
     })
     if ($vertices.Count -lt 3) {continue}
     $tested++
@@ -1697,7 +1702,8 @@ foreach ($item in $items) {
       foreach ($axis in @('X','Y')) {
         $v=[double]::Parse($pt.GetAttribute($axis),$culture)
         $offset=if ($axis -eq 'X') {$dx} else {$dy}
-        $pt.SetAttribute($axis,(Num (Convert-CoordinateValue $v $factor $offset)))
+        $transformed=if ($script:compiledGeometry) {[PourGeometryV2]::TransformCoordinate($v,$factor,$offset)} else {Convert-CoordinateValue $v $factor $offset}
+        $pt.SetAttribute($axis,(Num $transformed))
       }
     }
   }
