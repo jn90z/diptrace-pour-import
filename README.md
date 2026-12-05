@@ -208,3 +208,22 @@ See [production validation protocol](docs/PRODUCTION-VALIDATION.md). Keep produc
 ## Coordinate correction (development)
 
 `-GeometryScale` (default 1) applies additional scaling about the source XML origin after declared-unit normalization. `-OffsetX` and `-OffsetY` are additive in destination units in every alignment mode. Use `-AnalyzeOnly` to inspect dimensions and pad containment before exporting. Potential 25.4x mismatches are advisory; scaling is never automatic. Severe alignment warnings block export unless `-AllowUnsafeAlignment` is explicitly supplied. The GUI exposes the same settings. Production validation is pending.
+
+
+## v1.3.0 release candidate validation
+
+The development branch retains exact coordinate transformations, caches prepared shape XML and parsed vertices, and uses compiled geometry where available. Existing target PCB objects are preserved by export verification.
+
+### Net review report
+
+Use `-WriteReviewCsv` with `-AutoAssignNet` to generate `<OutputPath>.review.csv`. The GUI requests this automatically when automatic assignment is enabled. The CSV records planned decisions, including unresolved (HIGH) and competing (REVIEW) assignments, and is not a DRC certificate. Existing report files are not overwritten; choose a fresh output path for each run.
+
+### Production release gate
+
+- Run Windows PowerShell 5.1 regression tests, including CSV checks.
+- Compare representative boards against stable v1.2.1 with identical inputs and equivalent settings; record runtime and assignment differences.
+- Import, inspect, repour and run DRC in DipTrace 5.3.
+- Leave ambiguous nets unassigned until reviewed by an engineer.
+- Do not publish a stable release until outstanding validation is recorded.
+
+CL198 has received positive initial user feedback in DipTrace; detailed DRC results and remaining board validation are pending.
