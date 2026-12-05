@@ -1,7 +1,7 @@
 name: Geometry and XML regression
 on:
   push:
-    branches: [feature/xml-specification-compliance]
+    branches: [feature/coordinates]
   pull_request:
   workflow_dispatch:
 permissions:
