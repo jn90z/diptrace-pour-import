@@ -362,7 +362,7 @@ $run.Add_Click({
     if ($scaleValue -le 0 -or [double]::IsNaN($scaleValue) -or [double]::IsInfinity($scaleValue)) {throw 'Geometry scale must be finite and positive.'}
     $argsList+=@('-GeometryScale',$scaleValue.ToString([Globalization.CultureInfo]::InvariantCulture))
     if ($unsafe.Checked) {$argsList+='-AllowUnsafeAlignment'}
-    if ($auto.Checked) {$argsList+='-AutoAssignNet'}
+    if ($auto.Checked) {$argsList+=@('-AutoAssignNet','-WriteReviewCsv')}
     if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}
     if ($convert.Checked) {$argsList+='-AllowUnitConversion'}
     if ($analyzeOnly) {$argsList+='-AnalyzeOnly'}
