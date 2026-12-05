@@ -18,9 +18,9 @@ $base = Split-Path -Parent $MyInvocation.MyCommand.Path
 $merge = Join-Path $base 'Merge-DipTracePours.ps1'
 $form=New-Object Windows.Forms.Form
 $form.Text='DipTrace Copper Pour Importer'
-$form.Size=New-Object Drawing.Size(790,920)
+$form.Size=New-Object Drawing.Size(790,970)
 $form.StartPosition='CenterScreen'
-$form.MinimumSize=New-Object Drawing.Size(790,820)
+$form.MinimumSize=New-Object Drawing.Size(790,870)
 $formFont=New-Object Drawing.Font('Segoe UI',9)
 $form.Font=$formFont
 # --- Input controls ---
@@ -225,36 +225,53 @@ foreach ($axis in @('X','Y')) {
   $tb.Text='0'
   $tb.Location=New-Object Drawing.Point(($x+20),579)
   $tb.Size=New-Object Drawing.Size(105,25)
-  $tb.Enabled=$false
+  $tb.Enabled=$true
   $form.Controls.Add($tb)
   $offsetFields[$axis]=$tb
 }
-$alignment.Add_SelectedIndexChanged({foreach ($tb in $offsetFields.Values) {$tb.Enabled=($alignment.SelectedIndex -eq 2)}})
+
 $offsetLabel=New-Object Windows.Forms.Label
-$offsetLabel.Text='Offsets in destination XML units'
+$offsetLabel.Text='Additional offsets in destination XML units'
 $offsetLabel.Location=New-Object Drawing.Point(355,603)
 $offsetLabel.AutoSize=$true
 $form.Controls.Add($offsetLabel)
+$scaleLabel=New-Object Windows.Forms.Label
+$scaleLabel.Text='Additional geometry scale'
+$scaleLabel.Location=New-Object Drawing.Point(18,630)
+$scaleLabel.AutoSize=$true
+$form.Controls.Add($scaleLabel)
+$geometryScale=New-Object Windows.Forms.ComboBox
+$geometryScale.DropDownStyle='DropDown'
+[void]$geometryScale.Items.AddRange(@('1','25.4','0.0393700787401575'))
+$geometryScale.Text='1'
+$geometryScale.Location=New-Object Drawing.Point(180,627)
+$geometryScale.Size=New-Object Drawing.Size(150,25)
+$form.Controls.Add($geometryScale)
+$unsafe=New-Object Windows.Forms.CheckBox
+$unsafe.Text='Allow unsafe alignment (review required)'
+$unsafe.Location=New-Object Drawing.Point(355,630)
+$unsafe.AutoSize=$true
+$form.Controls.Add($unsafe)
 # --- Execution and diagnostic controls ---
 $run=New-Object Windows.Forms.Button;
 $run.Text='Merge copper pours';
-$run.Location=New-Object Drawing.Point(18,630);
+$run.Location=New-Object Drawing.Point(18,680);
 $run.Size=New-Object Drawing.Size(180,36);
 $run.BackColor=[Drawing.Color]::FromArgb(35,106,177);
 $run.ForeColor=[Drawing.Color]::White;
 $form.Controls.Add($run)
 $preview=New-Object Windows.Forms.CheckBox;
 $preview.Text='Analyze only (no PCB output)';
-$preview.Location=New-Object Drawing.Point(215,632);
+$preview.Location=New-Object Drawing.Point(215,682);
 $preview.AutoSize=$true;
 $form.Controls.Add($preview)
 $verboseBox=New-Object Windows.Forms.CheckBox;
 $verboseBox.Text='Verbose logging';
-$verboseBox.Location=New-Object Drawing.Point(480,632);
+$verboseBox.Location=New-Object Drawing.Point(480,682);
 $verboseBox.AutoSize=$true;
 $form.Controls.Add($verboseBox)
 $progress=New-Object Windows.Forms.ProgressBar;
-$progress.Location=New-Object Drawing.Point(18,672);
+$progress.Location=New-Object Drawing.Point(18,722);
 $progress.Size=New-Object Drawing.Size(737,18);
 $form.Controls.Add($progress)
 $log=New-Object Windows.Forms.RichTextBox;
@@ -267,7 +284,7 @@ $log.BackColor=[Drawing.Color]::Black;
 $log.ForeColor=[Drawing.Color]::Gainsboro;
 $logFont=New-Object Drawing.Font('Consolas',9);
 $log.Font=$logFont;
-$log.Location=New-Object Drawing.Point(18,698);
+$log.Location=New-Object Drawing.Point(18,748);
 $log.Size=New-Object Drawing.Size(737,167);
 $log.Anchor='Top,Left,Right,Bottom';
 $form.Controls.Add($log)
@@ -326,12 +343,14 @@ $run.Add_Click({
       $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',([string]($angle.SelectedIndex*90)),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
     }
     $argsList+=@('-CoordinateAlignment',@('Preserve','Origins','Manual')[$alignment.SelectedIndex])
-    if ($alignment.SelectedIndex -eq 2) {
-      foreach ($axis in @('X','Y')) {
-        $v=[double]::Parse($offsetFields[$axis].Text,[Globalization.CultureInfo]::InvariantCulture)
-        $argsList+=@("-Offset$axis",$v.ToString([Globalization.CultureInfo]::InvariantCulture))
-      }
+    foreach ($axis in @('X','Y')) {
+      $v=[double]::Parse($offsetFields[$axis].Text,[Globalization.CultureInfo]::InvariantCulture)
+      $argsList+=@("-Offset$axis",$v.ToString([Globalization.CultureInfo]::InvariantCulture))
     }
+    $scaleValue=[double]::Parse($geometryScale.Text,[Globalization.CultureInfo]::InvariantCulture)
+    if ($scaleValue -le 0 -or [double]::IsNaN($scaleValue) -or [double]::IsInfinity($scaleValue)) {throw 'Geometry scale must be finite and positive.'}
+    $argsList+=@('-GeometryScale',$scaleValue.ToString([Globalization.CultureInfo]::InvariantCulture))
+    if ($unsafe.Checked) {$argsList+='-AllowUnsafeAlignment'}
     if ($auto.Checked) {$argsList+='-AutoAssignNet'}
     if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}
     if ($convert.Checked) {$argsList+='-AllowUnitConversion'}
