@@ -1586,8 +1586,17 @@ $outlinePoints=@($target.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
 $obx=$outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)} | Measure-Object -Minimum -Maximum
 $oby=$outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)} | Measure-Object -Minimum -Maximum
 $scores=@{}
+$preflightCache=@{}
+$preflightResults=@{}
 $selectedTested=0; $selectedOutside=0
 foreach ($check in $checks) {
+  $cacheKey=($factor.ToString('R',$culture)+'|'+$check.X.ToString('R',$culture)+'|'+$check.Y.ToString('R',$culture))
+  if ($preflightCache.ContainsKey($cacheKey)) {
+    $cached=$preflightCache[$cacheKey]
+    $covered=$cached.Covered; $tested=$cached.Tested; $outside=$cached.Outside
+    $minX=$cached.MinX; $maxX=$cached.MaxX; $minY=$cached.MinY; $maxY=$cached.MaxY
+    Report "Alignment preflight $($check.Name): reused $($cached.Name) transformation"
+  } else {
   $covered=0; $tested=0; $outside=0
   $minX=[double]::PositiveInfinity; $minY=$minX; $maxX=[double]::NegativeInfinity; $maxY=$maxX
   foreach ($item in $items) {
@@ -1610,6 +1619,9 @@ foreach ($check in $checks) {
       if ($pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$covered++;break}
     }
   }
+  $preflightCache[$cacheKey]=[pscustomobject]@{Name=$check.Name;Covered=$covered;Tested=$tested;Outside=$outside;MinX=$minX;MaxX=$maxX;MinY=$minY;MaxY=$maxY}
+  }
+  $preflightResults[$check.Name]=$preflightCache[$cacheKey]
   $scores[$check.Name]=$covered
   if ($check.Name -eq 'Selected') {
     $selectedTested=$tested; $selectedOutside=$outside
@@ -1624,6 +1636,13 @@ foreach ($check in $checks) {
   }
   Report "Alignment preflight $($check.Name): $covered/$tested top polygons contain eligible pads; $outside outside stored outline bounds"
 }
+$recommended='Preserve'
+if ($preflightResults.ContainsKey('Origins')) {
+  $p=$preflightResults['Preserve']; $o=$preflightResults['Origins']
+  if ($o.Outside -le $p.Outside -and $o.Covered -gt $p.Covered) {$recommended='Origins'}
+  elseif ($o.Outside -lt $p.Outside -and $o.Covered -lt $p.Covered) {$recommended='Ambiguous - review geometry'}
+}
+Report "Alignment recommendation: $recommended (advisory; selected settings unchanged)"
 if ($scores.ContainsKey('Origins') -and $scores['Origins'] -gt $scores['Preserve']) {Report 'WARNING origin translation improves pad containment; review Origins mode before manufacturing.'}
 if (-not $AnalyzeOnly -and -not $AllowUnsafeAlignment -and $CoordinateAlignment -eq 'Origins' -and $scores['Selected'] -lt $scores['Preserve']) {throw 'Origin translation reduces pad containment. Use Preserve or verified Manual alignment.'}
 if ($selectedTested -gt 0 -and (($selectedTested -ge 20 -and $evidence.Count -gt 0 -and $scores['Selected']/$selectedTested -lt 0.05) -or $selectedOutside/$selectedTested -gt 0.5)) {
