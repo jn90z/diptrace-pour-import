@@ -56,6 +56,29 @@ try {
     if ((Get-FileHash $ct).Hash -ne $ctHash -or (Get-FileHash $cs).Hash -ne $csHash) {throw 'Coordinate fixture changed input'}
     Write-Host "PASS: coordinate transform $($case.Name)"
   }
+  # Declared unit conversion plus correction about a nonzero origin.
+  $mmSource=Join-Path $dir 'coordinate-mm.dipxml'
+  [IO.File]::WriteAllText($mmSource,(Get-Content -LiteralPath $cs -Raw).Replace('Units="inch"','Units="mm"'))
+  $mmOutput=Join-Path $dir 'coordinate-mm-result.dipxml'
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $ct -SourcePath $mmSource -OutputPath $mmOutput -SourceMode Shapes -AllowUnitConversion -CoordinateAlignment Origins -GeometryScale 25.4
+  if ($LASTEXITCODE -ne 0) {throw 'Combined unit conversion failed'}
+  [xml]$mmResult=Get-Content -LiteralPath $mmOutput -Raw
+  $mmPoints=$mmResult.SelectNodes('/Source/Board/CopperPours/CopperPour[@Id="1"]/Points/Point')
+  $mmXs=$mmPoints | ForEach-Object {[double]::Parse($_.GetAttribute('X'),[Globalization.CultureInfo]::InvariantCulture)} | Measure-Object -Minimum -Maximum
+  $mmYs=$mmPoints | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),[Globalization.CultureInfo]::InvariantCulture)} | Measure-Object -Minimum -Maximum
+  if ([Math]::Abs($mmXs.Minimum-3) -gt 1e-8 -or [Math]::Abs($mmXs.Maximum-4) -gt 1e-8 -or [Math]::Abs($mmYs.Minimum-4) -gt 1e-8 -or [Math]::Abs($mmYs.Maximum-5) -gt 1e-8) {throw 'Incorrect combined unit conversion geometry'}
+  Write-Host 'PASS: declared units plus geometry correction'
+  $unsafeOutput=Join-Path $dir 'unsafe-coordinate.dipxml'
+  $oldPreference=$ErrorActionPreference
+  try {
+    $ErrorActionPreference='Continue'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $ct -SourcePath $cs -OutputPath $unsafeOutput -SourceMode Shapes -OffsetX 100 -OffsetY 100 2>&1 | Out-Null
+    $unsafeExit=$LASTEXITCODE
+  } finally {$ErrorActionPreference=$oldPreference}
+  if ($unsafeExit -eq 0 -or (Test-Path -LiteralPath $unsafeOutput)) {throw 'Unsafe alignment was not blocked'}
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $ct -SourcePath $cs -OutputPath $unsafeOutput -SourceMode Shapes -OffsetX 100 -OffsetY 100 -AnalyzeOnly
+  if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $unsafeOutput)) {throw 'Unsafe alignment analysis failed or exported'}
+  Write-Host 'PASS: unsafe alignment protection and analysis'
   # Legacy default board clearance is in destination units; explicit settings scale.
   foreach ($unitCase in @(@{Unit='inch';Factor=1.0},@{Unit='mm';Factor=25.4},@{Unit='mil';Factor=1000.0})) {
     $unitTarget=Join-Path $dir ("target-"+$unitCase.Unit+".dipxml")
