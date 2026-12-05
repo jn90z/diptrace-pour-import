@@ -1594,6 +1594,9 @@ $scores=@{}
 $preflightCache=@{}
 $preflightResults=@{}
 $selectedTested=0; $selectedOutside=0
+# Detached shape nodes are prepared once and consumed by the final conversion.
+$preparedShapes=New-Object 'System.Collections.Generic.Dictionary[System.Xml.XmlElement,System.Xml.XmlElement]'
+$preparedVertices=New-Object 'System.Collections.Generic.Dictionary[System.Xml.XmlElement,object]'
 foreach ($check in $checks) {
   $cacheKey=($factor.ToString('R',$culture)+'|'+$check.X.ToString('R',$culture)+'|'+$check.Y.ToString('R',$culture))
   if ($preflightCache.ContainsKey($cacheKey)) {
@@ -1607,14 +1610,22 @@ foreach ($check in $checks) {
   foreach ($item in $items) {
     if ($SourceMode -eq 'Shapes') {
       if ($item.GetAttribute('Layer') -notin @('Signal/Plane','3')) {continue}
-      try {$candidate=Convert-Shape $item $target $TargetLayer} catch {continue}
+      try {
+        if (!$preparedShapes.ContainsKey($item)) {$preparedShapes.Add($item,(Convert-Shape $item $target $TargetLayer))}
+        $candidate=$preparedShapes[$item]
+      } catch {continue}
     } else {$candidate=$item}
     if ($candidate.GetAttribute('Lay') -ne '0') {continue}
-    $vertices=@($candidate.SelectNodes('./Points/Point') | ForEach-Object {
+    if (!$preparedVertices.ContainsKey($item)) {
+      $preparedVertices.Add($item,@($candidate.SelectNodes('./Points/Point') | ForEach-Object {
+        [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)}
+      }))
+    }
+    $vertices=@($preparedVertices[$item] | ForEach-Object {
       if ($script:compiledGeometry) {
-        [pscustomobject]@{X=[PourGeometryV2]::TransformCoordinate([double]::Parse($_.GetAttribute('X'),$culture),$factor,$check.X);Y=[PourGeometryV2]::TransformCoordinate([double]::Parse($_.GetAttribute('Y'),$culture),$factor,$check.Y)}
+        [pscustomobject]@{X=[PourGeometryV2]::TransformCoordinate($_.X,$factor,$check.X);Y=[PourGeometryV2]::TransformCoordinate($_.Y,$factor,$check.Y)}
       } else {
-      [pscustomobject]@{X=(Convert-CoordinateValue ([double]::Parse($_.GetAttribute('X'),$culture)) $factor $check.X);Y=(Convert-CoordinateValue ([double]::Parse($_.GetAttribute('Y'),$culture)) $factor $check.Y)}
+      [pscustomobject]@{X=(Convert-CoordinateValue ($_.X) $factor $check.X);Y=(Convert-CoordinateValue ($_.Y) $factor $check.Y)}
       }
     })
     if ($vertices.Count -lt 3) {continue}
@@ -1658,6 +1669,8 @@ if ($selectedTested -gt 0 -and (($selectedTested -ge 20 -and $evidence.Count -gt
   Report 'WARNING selected alignment has very low pad containment or extensive off-board geometry.'
   if (-not $AnalyzeOnly -and -not $AllowUnsafeAlignment) {throw 'Unsafe alignment. Review analysis, adjust scale/offset, or explicitly use AllowUnsafeAlignment.'}
 }
+Report "Prepared geometry: $($preparedShapes.Count) reusable shapes; $($preparedVertices.Count) parsed polygons"
+$preparedVertices.Clear()
 $added=0;
 $skipped=0;
 $invalid=0;
@@ -1693,7 +1706,10 @@ foreach ($item in $items) {
     foreach ($n in @($new.SelectNodes('./Lines|./Polygons|./SpokeLine|./Regions'))) { [void]$new.RemoveChild($n) }
   } else {
     if ($item.GetAttribute('Layer') -notin @('Signal/Plane','3')) { throw "Not a signal-plane shape: Layer=$($item.GetAttribute('Layer'))" }
-    $new=Convert-Shape $item $target $TargetLayer
+    if ($preparedShapes.ContainsKey($item)) {
+      $new=$preparedShapes[$item]
+      [void]$preparedShapes.Remove($item)
+    } else {$new=Convert-Shape $item $target $TargetLayer}
   }
   $pts=@($new.SelectNodes('./Points/Point'))
   if ($pts.Count -lt 3) { throw 'Fewer than three vertices' }
