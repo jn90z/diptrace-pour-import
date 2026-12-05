@@ -29,6 +29,23 @@ try {
   [void]$new.ParentNode.RemoveChild($new)
   if ($before.DocumentElement.OuterXml -cne $after.DocumentElement.OuterXml) {throw 'Non-pour XML changed'}
   Write-Host 'PASS: full synthetic merge and input immutability'
+  # Multiple asymmetric polygons exercise every priority direction.
+  $prioritySource=Join-Path $dir 'priority-source.dipxml'
+  $shapes=@(foreach ($xy in @(@(4,8),@(8,5),@(5,2),@(2,5),@(5,6),@(6,5))) {
+    $x=$xy[0]; $y=$xy[1]; $x2=$x+0.25; $y2=$y+0.25
+    '<Shape Type="Polygon" Layer="Signal/Plane"><Points><Point X="{0}" Y="{1}"/><Point X="{2}" Y="{1}"/><Point X="{2}" Y="{3}"/><Point X="{0}" Y="{3}"/></Points></Shape>' -f $x,$y,$x2,$y2
+  })
+  [IO.File]::WriteAllText($prioritySource,('<Source Type="DipTrace-PCB" Units="inch"><Board><Shapes>'+($shapes -join '')+'</Shapes></Board></Source>'))
+  $priorityHash=(Get-FileHash $prioritySource).Hash
+  $verifier=Join-Path $PSScriptRoot 'Test-PriorityExport.ps1'
+  foreach ($direction in @('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')) {
+    $priorityOutput=Join-Path $dir ('priority-'+$direction+'.dipxml')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $prioritySource -OutputPath $priorityOutput -SourceMode Shapes -SequentialPriority -PriorityStart 100 -PriorityDirection $direction -StartAngle 90 -RadialBands 3 -RadialRotation Counterclockwise
+    if ($LASTEXITCODE -ne 0) {throw "Priority fixture failed: $direction"}
+    & $verifier -OriginalPath $target -MergedPath $priorityOutput -PriorityStart 100 -PriorityDirection $direction -StartAngle 90 -RadialBands 3 -RadialRotation Counterclockwise
+    if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $prioritySource).Hash -ne $priorityHash) {throw 'Priority fixture changed input'}
+    Write-Host "PASS: priority regression $direction"
+  }
   # Coordinate regression: scale about a nonzero source origin, then align and offset.
   $ct=Join-Path $dir 'coordinate-target.dipxml'
   $cs=Join-Path $dir 'coordinate-source.dipxml'
