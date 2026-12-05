@@ -1518,6 +1518,10 @@ $unassigned=0;
 $reviewCount=0;
 $reviewList=New-Object 'System.Collections.Generic.List[string]'
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
+# Shared coordinate transform for preflight and exported polygon vertices.
+function Convert-CoordinateValue([double]$Value,[double]$Scale,[double]$Translation) {
+  return ($Value*$Scale+$Translation)
+}
 # Normalize source coordinates in destination units before any geometry decisions.
 $dx=0.0
 $dy=0.0
@@ -1606,7 +1610,7 @@ foreach ($check in $checks) {
     } else {$candidate=$item}
     if ($candidate.GetAttribute('Lay') -ne '0') {continue}
     $vertices=@($candidate.SelectNodes('./Points/Point') | ForEach-Object {
-      [pscustomobject]@{X=([double]::Parse($_.GetAttribute('X'),$culture)*$factor+$check.X);Y=([double]::Parse($_.GetAttribute('Y'),$culture)*$factor+$check.Y)}
+      [pscustomobject]@{X=(Convert-CoordinateValue ([double]::Parse($_.GetAttribute('X'),$culture)) $factor $check.X);Y=(Convert-CoordinateValue ([double]::Parse($_.GetAttribute('Y'),$culture)) $factor $check.Y)}
     })
     if ($vertices.Count -lt 3) {continue}
     $tested++
@@ -1693,7 +1697,7 @@ foreach ($item in $items) {
       foreach ($axis in @('X','Y')) {
         $v=[double]::Parse($pt.GetAttribute($axis),$culture)
         $offset=if ($axis -eq 'X') {$dx} else {$dy}
-        $pt.SetAttribute($axis,(Num ($v*$factor+$offset)))
+        $pt.SetAttribute($axis,(Num (Convert-CoordinateValue $v $factor $offset)))
       }
     }
   }
