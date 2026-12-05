@@ -1,0 +1,39 @@
+name: Geometry and XML regression
+on:
+  push:
+    branches: [feature/xml-specification-compliance]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Geometry compilation and regression
+        shell: powershell
+        run: .\tests\Test-Geometry.ps1
+      - name: XML helper regression
+        shell: powershell
+        run: .\tests\Test-XmlHelpers.ps1
+      - name: End-to-end merge and input immutability
+        shell: powershell
+        run: .\tests\Test-MergeIntegration.ps1
+      - name: PowerShell static analysis
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force -Repository PSGallery
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
+          $findings = @(foreach ($path in @('Merge-DipTracePours.ps1','Start-PourImporter.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path), [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+            Invoke-ScriptAnalyzer -Path $path
+          })
+          $findings | Format-Table Severity, RuleName, ScriptName, Line, Message -Wrap
+          Write-Host "Static analysis findings: $($findings.Count)"
+          if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
