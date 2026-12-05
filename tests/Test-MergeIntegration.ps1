@@ -29,6 +29,33 @@ try {
   [void]$new.ParentNode.RemoveChild($new)
   if ($before.DocumentElement.OuterXml -cne $after.DocumentElement.OuterXml) {throw 'Non-pour XML changed'}
   Write-Host 'PASS: full synthetic merge and input immutability'
+  # Coordinate regression: scale about a nonzero source origin, then align and offset.
+  $ct=Join-Path $dir 'coordinate-target.dipxml'
+  $cs=Join-Path $dir 'coordinate-source.dipxml'
+  [IO.File]::WriteAllText($ct,$targetXml.Replace('<Board>','<Board><Settings><Origin><X>3</X><Y>4</Y></Origin></Settings>'))
+  [IO.File]::WriteAllText($cs,$sourceXml.Replace('<Board>','<Board><Settings><Origin><X>1</X><Y>1</Y></Origin></Settings>'))
+  $ctHash=(Get-FileHash $ct).Hash
+  $csHash=(Get-FileHash $cs).Hash
+  foreach ($case in @(
+    @{Name='preserve';Mode='Preserve';Scale=1;X=0;Y=0;MinX=1;MinY=1;Width=1},
+    @{Name='origins';Mode='Origins';Scale=1;X=0;Y=0;MinX=3;MinY=4;Width=1},
+    @{Name='pivot';Mode='Preserve';Scale=2;X=0;Y=0;MinX=1;MinY=1;Width=2},
+    @{Name='combined';Mode='Origins';Scale=2;X=0.5;Y=-0.5;MinX=3.5;MinY=3.5;Width=2},
+    @{Name='manual';Mode='Manual';Scale=0.5;X=-0.25;Y=0.25;MinX=0.75;MinY=1.25;Width=0.5}
+  )) {
+    $co=Join-Path $dir ('coordinate-'+$case.Name+'.dipxml')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $ct -SourcePath $cs -OutputPath $co -SourceMode Shapes -CoordinateAlignment $case.Mode -GeometryScale $case.Scale -OffsetX $case.X -OffsetY $case.Y
+    if ($LASTEXITCODE -ne 0) {throw "Coordinate fixture failed: $($case.Name)"}
+    [xml]$result=Get-Content -LiteralPath $co -Raw
+    $points=$result.SelectNodes('/Source/Board/CopperPours/CopperPour[@Id="1"]/Points/Point')
+    $xs=$points | ForEach-Object {[double]::Parse($_.GetAttribute('X'),[Globalization.CultureInfo]::InvariantCulture)} | Measure-Object -Minimum -Maximum
+    $ys=$points | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),[Globalization.CultureInfo]::InvariantCulture)} | Measure-Object -Minimum -Maximum
+    foreach ($delta in @((($xs.Minimum)-$case.MinX),(($ys.Minimum)-$case.MinY),(($xs.Maximum-$xs.Minimum)-$case.Width),(($ys.Maximum-$ys.Minimum)-$case.Width))) {
+      if ([Math]::Abs($delta) -gt 1e-8) {throw "Incorrect transformed geometry: $($case.Name)"}
+    }
+    if ((Get-FileHash $ct).Hash -ne $ctHash -or (Get-FileHash $cs).Hash -ne $csHash) {throw 'Coordinate fixture changed input'}
+    Write-Host "PASS: coordinate transform $($case.Name)"
+  }
   # Legacy default board clearance is in destination units; explicit settings scale.
   foreach ($unitCase in @(@{Unit='inch';Factor=1.0},@{Unit='mm';Factor=25.4},@{Unit='mil';Factor=1000.0})) {
     $unitTarget=Join-Path $dir ("target-"+$unitCase.Unit+".dipxml")
