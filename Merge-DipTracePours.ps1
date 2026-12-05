@@ -50,6 +50,8 @@ param(
   [ValidateSet('Preserve','Origins','Manual')][string]$CoordinateAlignment='Preserve',
   [double]$OffsetX=0,
   [double]$OffsetY=0,
+  [double]$GeometryScale=1,
+  [switch]$AllowUnsafeAlignment,
   [switch]$AllowUnitConversion,
   [switch]$AnalyzeOnly,
   [ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
@@ -835,17 +837,28 @@ $to=$target.SelectSingleNode('/Source/Board/Settings/Origin')
 $hasOrigins=$so -and $to -and $so.SelectSingleNode('X') -and $so.SelectSingleNode('Y') -and $to.SelectSingleNode('X') -and $to.SelectSingleNode('Y')
 $originDx=0.0
 $originDy=0.0
+if ($GeometryScale -le 0 -or [double]::IsNaN($GeometryScale) -or [double]::IsInfinity($GeometryScale)) {throw 'GeometryScale must be finite and positive.'}
+$unitFactor=$factor
+$pivotX=0.0; $pivotY=0.0
+if ($so -and $so.SelectSingleNode('X') -and $so.SelectSingleNode('Y')) {
+  $pivotX=$unitFactor*[double]::Parse([string]$so.X,$culture)
+  $pivotY=$unitFactor*[double]::Parse([string]$so.Y,$culture)
+} elseif ($GeometryScale -ne 1) {throw 'Additional scaling requires a source XML origin.'}
+$scaleDx=(1-$GeometryScale)*$pivotX
+$scaleDy=(1-$GeometryScale)*$pivotY
+$factor=$unitFactor*$GeometryScale
+Report "Geometry scale: declared units=$unitFactor; additional=$GeometryScale; pivot=($pivotX,$pivotY) $targetUnit"
 if ($hasOrigins) {
-  $originDx=[double]::Parse([string]$to.X,$culture)-$factor*[double]::Parse([string]$so.X,$culture)
-  $originDy=[double]::Parse([string]$to.Y,$culture)-$factor*[double]::Parse([string]$so.Y,$culture)
+  $originDx=[double]::Parse([string]$to.X,$culture)-$pivotX
+  $originDy=[double]::Parse([string]$to.Y,$culture)-$pivotY
   Report "Origin candidate offset ($targetUnit): X=$(Num $originDx); Y=$(Num $originDy)"
 }
 if ($CoordinateAlignment -eq 'Origins') {
   if (-not $hasOrigins) {throw 'Both XML origin settings are required for origin alignment.'}
   $dx=$originDx; $dy=$originDy
-} elseif ($CoordinateAlignment -eq 'Manual') {
-  $dx=$OffsetX; $dy=$OffsetY
-}
+ }
+$dx+=$scaleDx+$OffsetX
+$dy+=$scaleDy+$OffsetY
 foreach ($v in @($dx,$dy,$originDx,$originDy)) {
   if ([double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid coordinate offset.'}
 }
@@ -870,17 +883,19 @@ if (-not $AutoAssignNet) {$evidence=Get-PadEvidence $target}
 $script:padIndex=New-EvidenceIndex @($evidence.Values)
 if ($AutoAssignNet) {$script:routeIndex=New-EvidenceIndex $routes -Routes}
 Report "Spatial bounds index active: $script:compiledGeometry"
-$checks=@([pscustomobject]@{Name='Preserve';X=0.0;Y=0.0})
-if ($hasOrigins -and ($originDx -ne 0 -or $originDy -ne 0)) {$checks+= [pscustomobject]@{Name='Origins';X=$originDx;Y=$originDy}}
-if ($CoordinateAlignment -eq 'Manual') {$checks+= [pscustomobject]@{Name='Manual';X=$dx;Y=$dy}}
+$checks=@([pscustomobject]@{Name='Preserve';X=$scaleDx;Y=$scaleDy})
+if ($hasOrigins -and ($originDx -ne 0 -or $originDy -ne 0)) {$checks+= [pscustomobject]@{Name='Origins';X=($originDx+$scaleDx);Y=($originDy+$scaleDy)}}
+$checks+= [pscustomobject]@{Name='Selected';X=$dx;Y=$dy}
 $outlinePoints=@($target.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
 $ox=@($outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)})
 $oy=@($outlinePoints | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)})
 $obx=$ox | Measure-Object -Minimum -Maximum
 $oby=$oy | Measure-Object -Minimum -Maximum
 $scores=@{}
+$selectedTested=0; $selectedOutside=0
 foreach ($check in $checks) {
   $covered=0; $tested=0; $outside=0
+  $minX=[double]::PositiveInfinity; $minY=$minX; $maxX=[double]::NegativeInfinity; $maxY=$maxX
   foreach ($item in $items) {
     if ($SourceMode -eq 'Shapes') {
       if ($item.GetAttribute('Layer') -notin @('Signal/Plane','3')) {continue}
@@ -894,17 +909,33 @@ foreach ($check in $checks) {
     $tested++
     $xs=$vertices | Measure-Object X -Minimum -Maximum
     $ys=$vertices | Measure-Object Y -Minimum -Maximum
+    $minX=[Math]::Min($minX,$xs.Minimum); $maxX=[Math]::Max($maxX,$xs.Maximum)
+    $minY=[Math]::Min($minY,$ys.Minimum); $maxY=[Math]::Max($maxY,$ys.Maximum)
     if ($outlinePoints.Count -gt 0 -and ($xs.Maximum -lt $obx.Minimum -or $xs.Minimum -gt $obx.Maximum -or $ys.Maximum -lt $oby.Minimum -or $ys.Minimum -gt $oby.Maximum)) {$outside++}
     foreach ($pad in @(Get-NearbyEvidence $script:padIndex $xs $ys)) {
       if ($pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$covered++;break}
     }
   }
   $scores[$check.Name]=$covered
+  if ($check.Name -eq 'Selected') {
+    $selectedTested=$tested; $selectedOutside=$outside
+    if ($tested -gt 0 -and $outlinePoints.Count -gt 0) {
+      $bw=$obx.Maximum-$obx.Minimum; $bh=$oby.Maximum-$oby.Minimum
+      $sw=$maxX-$minX; $sh=$maxY-$minY
+      Report "Geometry dimensions ($targetUnit): PCB=$bw x $bh; transformed copper=$sw x $sh"
+      foreach ($ratio in @(25.4,(1/25.4))) {
+        if ($bw -gt 0 -and $bh -gt 0 -and [Math]::Abs($sw*$ratio/$bw-1) -lt 0.15 -and [Math]::Abs($sh*$ratio/$bh-1) -lt 0.15) {Report "WARNING possible unit-scale mismatch; evaluate additional scale $($GeometryScale*$ratio). Dimensions alone do not prove alignment."}
+      }
+    }
+  }
   Report "Alignment preflight $($check.Name): $covered/$tested top polygons contain eligible pads; $outside outside stored outline bounds"
 }
 if ($scores.ContainsKey('Origins') -and $scores['Origins'] -gt $scores['Preserve']) {Report 'WARNING origin translation improves pad containment; review Origins mode before manufacturing.'}
-if ($CoordinateAlignment -eq 'Origins' -and $scores.ContainsKey('Origins') -and $scores['Origins'] -lt $scores['Preserve']) {throw 'Origin translation reduces pad containment. Use Preserve or verified Manual alignment.'}
-if ($scores[$CoordinateAlignment] -eq 0 -and $evidence.Count -gt 0) {Report 'WARNING selected alignment has no eligible pad containment; verify coordinates.'}
+if (-not $AnalyzeOnly -and -not $AllowUnsafeAlignment -and $CoordinateAlignment -eq 'Origins' -and $scores['Selected'] -lt $scores['Preserve']) {throw 'Origin translation reduces pad containment. Use Preserve or verified Manual alignment.'}
+if ($selectedTested -gt 0 -and (($evidence.Count -gt 0 -and $scores['Selected']/$selectedTested -lt 0.05) -or $selectedOutside/$selectedTested -gt 0.5)) {
+  Report 'WARNING selected alignment has very low pad containment or extensive off-board geometry.'
+  if (-not $AnalyzeOnly -and -not $AllowUnsafeAlignment) {throw 'Unsafe alignment. Review analysis, adjust scale/offset, or explicitly use AllowUnsafeAlignment.'}
+}
 $added=0;
 $skipped=0;
 $invalid=0;
