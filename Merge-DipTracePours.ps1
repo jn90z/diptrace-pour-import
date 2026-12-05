@@ -1897,6 +1897,10 @@ if (-not (Test-Path -LiteralPath $folder)) { throw "Output folder does not exist
 # Drop references before export/reparse so the GC can reclaim the source DOM.
 $source=$null; $sourcePours=$null; $sourceShapes=$null; $items=$null
 $item=$null; $so=$null; $sourceOrigin=$null; $candidate=$null; $group=$null
+$preparedShapes.Clear()
+$preparedVertices.Clear()
+$script:lastVertices=$null
+$script:lastXY=$null
 # Export and verify that existing pours and non-pour content are retained.
 $writeSettings=New-Object System.Xml.XmlWriterSettings
 $writeSettings.Indent=$true
@@ -1922,6 +1926,16 @@ try {
     $node=$newPours[$i]
     $expected=if ($node.GetAttribute('NetId') -ne '-1' -and $node.GetAttribute('NetId') -ne '') {'Y'} else {'N'}
     if ($node.GetAttribute('Poured') -cne $expected -or $node.GetAttribute('RegionsDone') -cne $expected) {throw "New pour $i has incorrect pour state"}
+  }
+  if ($SequentialPriority) {
+    $verifiedPriorities=New-Object 'System.Collections.Generic.HashSet[int]'
+    for ($i=$oldPours.Count;$i -lt $newPours.Count;$i++) {
+      $priorityValue=[int]::Parse($newPours[$i].GetAttribute('Priority'),$culture)
+      if ($priorityValue -lt $PriorityStart -or [long]$priorityValue -ge ([long]$PriorityStart+$added) -or !$verifiedPriorities.Add($priorityValue)) {
+        throw "New pour $i has invalid or duplicate sequential priority: $priorityValue"
+      }
+    }
+    Report "Sequential priority verification passed: $($verifiedPriorities.Count) unique new priorities"
   }
   if ($baselineFingerprint -cne (Get-NonPourFingerprint $check)) { throw 'Non-pour XML changed' }
 } catch { Remove-Item -LiteralPath $outputFull -Force;throw }
