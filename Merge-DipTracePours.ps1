@@ -54,6 +54,7 @@ param(
   [switch]$AllowUnsafeAlignment,
   [switch]$AllowUnitConversion,
   [switch]$AnalyzeOnly,
+  [switch]$WriteReviewCsv,
   [ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
   [switch]$AutoAssignNet
 )
@@ -432,6 +433,14 @@ using System.Collections.Generic;
 // Angles are radians. These routines produce evidence, not exported copper boundaries.
 public static class PourGeometryV2 {
   public static double TransformCoordinate(double value, double scale, double translation) { return value * scale + translation; }
+  public static double[] Bounds(double[] xy) {
+    double minX=double.PositiveInfinity,minY=double.PositiveInfinity,maxX=double.NegativeInfinity,maxY=double.NegativeInfinity;
+    for(int i=0;i<xy.Length;i+=2) {
+      minX=Math.Min(minX,xy[i]); maxX=Math.Max(maxX,xy[i]);
+      minY=Math.Min(minY,xy[i+1]); maxY=Math.Max(maxY,xy[i+1]);
+    }
+    return new double[]{minX,maxX,minY,maxY};
+  }
   // Preserve historical absolute tolerances; these are not unit-normalized.
   private const double BoundaryDistanceSquared = 1e-14;
   private const double ParallelCrossProductTolerance = 1e-15;
@@ -1518,6 +1527,7 @@ $unpouredCount=0;
 $unassigned=0;
 $reviewCount=0;
 $reviewList=New-Object 'System.Collections.Generic.List[string]'
+$reviewRows=New-Object 'System.Collections.Generic.List[object]'
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
 # Shared coordinate transform for preflight and exported polygon vertices.
 function Convert-CoordinateValue([double]$Value,[double]$Scale,[double]$Translation) {
@@ -1630,8 +1640,16 @@ foreach ($check in $checks) {
     })
     if ($vertices.Count -lt 3) {continue}
     $tested++
-    $xs=$vertices | Measure-Object X -Minimum -Maximum
-    $ys=$vertices | Measure-Object Y -Minimum -Maximum
+    if ($script:compiledGeometry) {
+      $boundsXY=New-Object 'double[]' ($vertices.Count*2)
+      for ($vi=0;$vi -lt $vertices.Count;$vi++) {$boundsXY[2*$vi]=$vertices[$vi].X;$boundsXY[2*$vi+1]=$vertices[$vi].Y}
+      $bounds=[PourGeometryV2]::Bounds($boundsXY)
+      $xs=[pscustomobject]@{Minimum=$bounds[0];Maximum=$bounds[1]}
+      $ys=[pscustomobject]@{Minimum=$bounds[2];Maximum=$bounds[3]}
+    } else {
+      $xs=$vertices | Measure-Object X -Minimum -Maximum
+      $ys=$vertices | Measure-Object Y -Minimum -Maximum
+    }
     $minX=[Math]::Min($minX,$xs.Minimum); $maxX=[Math]::Max($maxX,$xs.Maximum)
     $minY=[Math]::Min($minY,$ys.Minimum); $maxY=[Math]::Max($maxY,$ys.Maximum)
     if ($outlinePoints.Count -gt 0 -and ($xs.Maximum -lt $obx.Minimum -or $xs.Minimum -gt $obx.Maximum -or $ys.Maximum -lt $oby.Minimum -or $ys.Minimum -gt $oby.Maximum)) {$outside++}
@@ -1755,6 +1773,7 @@ foreach ($item in $items) {
       $reviewCount++
       $reviewSeverity=if ($choice.Id -eq '-1') {'HIGH'} else {'REVIEW'}
       $reviewList.Add("Pour $nextId [$reviewSeverity] $($choice.Name); $($choice.Location) $targetUnit; $($choice.Details)")
+      $reviewRows.Add([pscustomobject][ordered]@{PourId=$nextId;SourceItem=$processed;Severity=$reviewSeverity;NetId=$choice.Id;NetName=$choice.Name;Units=$targetUnit;Location=$choice.Location;Reason=$choice.Reason;Evidence=$choice.Details;PadDetails=($choice.PadDetails -join " | ");RouteDetails=($choice.RouteDetails -join " | ")})
       Report "WARNING DRC REVIEW [$reviewSeverity] pour ${nextId}: verify intended net, pad connections, clearance to other nets and repour before DRC."
     }
     if ($review -or $VerbosePreference -eq 'Continue') {
@@ -1856,6 +1875,17 @@ Report "Net assignment: assigned=$assigned; unresolved=$unassigned; enabled=$Aut
 Report "Pour state: plannedPoured=$pouredCount; plannedUnpoured=$unpouredCount; existingPreserved=$initialCount"
 Report "DRC REVIEW SUMMARY: $reviewCount top pours require targeted inspection"
 foreach ($entry in $reviewList) {Report "  $entry"}
+if ($WriteReviewCsv) {
+  $reviewPath=$outputFull+'.review.csv'
+  if (Test-Path -LiteralPath $reviewPath) {throw "Review CSV already exists: $reviewPath"}
+  $csvLines=if ($reviewRows.Count -gt 0) {@($reviewRows | ConvertTo-Csv -NoTypeInformation)} else {@('"PourId","SourceItem","Severity","NetId","NetName","Units","Location","Reason","Evidence","PadDetails","RouteDetails"')}
+  $stream=[IO.File]::Open($reviewPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+  try {
+    $csvWriter=New-Object IO.StreamWriter($stream,[Text.UTF8Encoding]::new($true))
+    try {foreach ($line in $csvLines) {$csvWriter.WriteLine($line)}} finally {$csvWriter.Dispose()}
+  } finally {$stream.Dispose()}
+  Report "Review CSV: $reviewPath ($($reviewRows.Count) rows; planned decisions)"
+}
 Report ('PERF summary ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
 $phase.Restart()
 if ($AnalyzeOnly) { Report "ANALYSIS COMPLETE: no PCB exported; elapsed=$($timer.Elapsed.TotalSeconds) seconds"; return }
