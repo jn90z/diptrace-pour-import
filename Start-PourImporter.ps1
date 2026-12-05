@@ -187,7 +187,7 @@ $form.Controls.Add($bands)
 .SYNOPSIS
     Enable only controls relevant to the selected ordering mode; preserve the user's selections.
 #>
-function Update-PriorityControls {
+function Update-PriorityControlState {
   $startPriority.Enabled=$seq.Checked;
   $direction.Enabled=$seq.Checked
   $circular=$seq.Checked -and $direction.SelectedIndex -ge 2
@@ -197,9 +197,9 @@ function Update-PriorityControls {
   $rotation.Enabled=$radial;
   $bands.Enabled=$radial
 }
-$seq.Add_CheckedChanged({Update-PriorityControls})
-$direction.Add_SelectedIndexChanged({Update-PriorityControls})
-Update-PriorityControls
+$seq.Add_CheckedChanged({Update-PriorityControlState})
+$direction.Add_SelectedIndexChanged({Update-PriorityControlState})
+Update-PriorityControlState
 # --- Coordinate alignment ---
 $alignLabel=New-Object Windows.Forms.Label
 $alignLabel.Text='Coordinate alignment'
@@ -314,19 +314,30 @@ function Add-LogLine([string]$line) {
 .SYNOPSIS
     Scroll to the latest diagnostic and pump Windows Forms events. Callers throttle refreshes; the active-merge guard prevents reentry.
 #>
-function Refresh-LogView {
+function Update-LogView {
   $log.SelectionStart=$log.TextLength
   $log.ScrollToCaret()
   [Windows.Forms.Application]::DoEvents()
 }
 # --- Child-process lifecycle and reentry protection ---
 $script:mergeActive=$false
-$form.Add_FormClosing({param($sender,$eventArgs) if ($script:mergeActive) {$eventArgs.Cancel=$true}})
+# Prevent disposal of controls while the child process is still streaming diagnostics.
+$form.Add_FormClosing({
+  if ($script:mergeActive) {$_.Cancel=$true}
+})
 $run.Add_Click({
   if ($script:mergeActive) {return}
   $script:mergeActive=$true
   $run.Enabled=$false
+  # Preserve individual enabled states, including mode-dependent controls.
+  $controlStates=@{}
   try {
+    foreach ($control in $form.Controls) {
+      if ($control -eq $log -or $control -eq $progress -or $control -eq $run) {continue}
+      $controlStates[$control]=$control.Enabled
+      $control.Enabled=$false
+    }
+    $analyzeOnly=$preview.Checked
     foreach ($key in @('Target','Source','Output')) { if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) { throw "Select $key file first." } }
     Add-LogLine "Starting merge..."
     $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$fields['Target'].Text,'-SourcePath',$fields['Source'].Text,'-OutputPath',$fields['Output'].Text,'-SourceMode',$mode.SelectedItem.ToString(),'-TargetLayer',$layer.Value.ToString())
@@ -354,7 +365,7 @@ $run.Add_Click({
     if ($auto.Checked) {$argsList+='-AutoAssignNet'}
     if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}
     if ($convert.Checked) {$argsList+='-AllowUnitConversion'}
-    if ($preview.Checked) {$argsList+='-AnalyzeOnly'}
+    if ($analyzeOnly) {$argsList+='-AnalyzeOnly'}
     if ($verboseBox.Checked) {$argsList+='-Verbose'}
     $progress.Value=0
     $script:hasWarnings=$false
@@ -364,19 +375,25 @@ $run.Add_Click({
       $line=$_.ToString()
       Add-LogLine $line
       if ($line -match 'PROGRESS (\d+)/(\d+)') { $progress.Value=[int][Math]::Min(100,100*[double]$Matches[1]/[double]$Matches[2]) }
-      if ($line -match 'WARNING|duplicates=[1-9]|invalid=[1-9]') {$script:hasWarnings=$true}
-      if ($script:refreshTimer.ElapsedMilliseconds -ge 100) {Refresh-LogView;$script:refreshTimer.Restart()}
+      if ($line -match 'WARNING|duplicates=[1-9]|invalid=[1-9]|unresolved=[1-9]|DRC REVIEW SUMMARY:\s*[1-9]') {$script:hasWarnings=$true}
+      if ($script:refreshTimer.ElapsedMilliseconds -ge 100) {Update-LogView;$script:refreshTimer.Restart()}
     }
     $mergeExitCode=$LASTEXITCODE
-    Refresh-LogView
+    Update-LogView
     if ($mergeExitCode -ne 0) { throw 'Merge failed. Review the log for details.' }
     $progress.Value=100
-    $message=if ($preview.Checked) {'Analysis complete. No PCB exported.'} else {'Merge complete. Verify the new board in DipTrace and run DRC.'}
+    $message=if ($analyzeOnly) {'Analysis complete. No PCB exported.'} else {'Merge complete. Verify the new board in DipTrace and run DRC.'}
     $status=if ($script:hasWarnings) {'Completed with warnings'} else {'Success'}
     Add-LogLine "$status - $message"
-    Refresh-LogView
+    Update-LogView
     [Windows.Forms.MessageBox]::Show($message,$status) | Out-Null
-  } catch { Add-LogLine "ERROR: $($_.Exception.Message)";Refresh-LogView;[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Merge error') | Out-Null }
-  finally { $script:mergeActive=$false; $run.Enabled=$true }
+  } catch { Add-LogLine "ERROR: $($_.Exception.Message)";Update-LogView;[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Merge error') | Out-Null }
+  finally {
+    foreach ($control in $controlStates.Keys) {
+      $control.Enabled=$controlStates[$control]
+    }
+    $script:mergeActive=$false
+    $run.Enabled=$true
+  }
 })
 try { [void]$form.ShowDialog() } finally { $form.Dispose();$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }
