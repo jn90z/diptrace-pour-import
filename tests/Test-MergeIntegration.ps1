@@ -275,11 +275,20 @@ try {
     [IO.File]::WriteAllText($target,$fixture.OuterXml)
     $targetHash=(Get-FileHash $target).Hash
     $layerOutput=Join-Path $dir ($case.Name+'.dipxml')
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $layerOutput -SourceMode Shapes -AutoAssignNet
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $layerOutput -SourceMode Shapes -AutoAssignNet -WriteReviewCsv
     if ($LASTEXITCODE -ne 0) {throw "Layer fixture failed: $($case.Name)"}
     [xml]$layerResult=Get-Content -LiteralPath $layerOutput -Raw
     $actual=$layerResult.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]').GetAttribute('NetId')
     if ($actual -ne $case.Expected) {throw "Layer fixture $($case.Name): expected $($case.Expected), got $actual"}
+    $reviewPath=$layerOutput+'.review.csv'
+    if (!(Test-Path -LiteralPath $reviewPath)) {throw 'Missing review CSV'}
+    $rows=@(Import-Csv -LiteralPath $reviewPath)
+    if ($case.Expected -eq '-1') {
+      if ($rows.Count -ne 1 -or $rows[0].PourId -ne '1' -or $rows[0].NetId -ne '-1' -or $rows[0].Severity -ne 'HIGH' -or [string]::IsNullOrWhiteSpace($rows[0].Reason)) {throw 'Incorrect unresolved review CSV'}
+    } else {
+      if (@($rows | Where-Object {$_.Severity -eq 'HIGH'}).Count -ne 0) {throw 'Unexpected unresolved CSV row'}
+    }
+    Write-Host "PASS: review CSV $($case.Name)"
     if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Layer merge changed input'}
     foreach ($d in @($fixture,$layerResult)) {
       $container=$d.SelectSingleNode('/Source/Board/CopperPours')
