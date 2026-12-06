@@ -941,12 +941,6 @@ public static class PourGeometryV2 {
 .NOTES
     Boundary points are excluded; vertices are in destination units.
 #>
-<#
-.SYNOPSIS
-    Dispatch point containment to compiled geometry or the fallback.
-.OUTPUTS
-    Boolean; boundary points are excluded.
-#>
 function Test-InsidePowerShell($vertices,[double]$x,[double]$y) {
   $inside=$false
   for ($i=0;$i -lt $vertices.Count;$i++) {
@@ -985,6 +979,12 @@ function Update-PolygonCache($vertices) {
       }
     }
 }
+<#
+.SYNOPSIS
+    Dispatch point containment to compiled geometry or the fallback.
+.OUTPUTS
+    Boolean; boundary points are excluded.
+#>
 function Test-Inside($vertices,[double]$x,[double]$y) {
   if ($script:compiledGeometry) {
     Update-PolygonCache $vertices
