@@ -1906,19 +1906,19 @@ $writeSettings=New-Object System.Xml.XmlWriterSettings
 $writeSettings.Indent=$true
 $writeSettings.Encoding=New-Object System.Text.UTF8Encoding($false)
 $writeSettings.CloseOutput=$true
-$writer=[System.Xml.XmlWriter]::Create($outputFull,$writeSettings)
-try { $target.Save($writer) } finally { $writer.Dispose() }
-$check=Read-DipXml $outputFull
-$newPours=$check.SelectNodes('/Source/Board/CopperPours/CopperPour')
-$finalCount=$newPours.Count
-if ($finalCount -ne $nextId) { Remove-Item -LiteralPath $outputFull -Force;throw "Verification failed: expected $nextId pours, found $finalCount." }
-# Compare non-pour XML and existing pour nodes after normalizing formatting.
-<#
-.SYNOPSIS
-    Reparse a node without insignificant whitespace for integrity comparison. This is formatting normalization, not full XML canonicalization.
-#>
-
+# Stage the export in the destination directory. Publish only after verification.
+# File.Move refuses to overwrite an existing destination, including a racing writer.
+$stagedPath=Join-Path $folder ('.pour-export-'+[guid]::NewGuid().ToString('N')+'.tmp')
 try {
+  $stream=[IO.File]::Open($stagedPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+  try {
+    $writer=[System.Xml.XmlWriter]::Create($stream,$writeSettings)
+    try { $target.Save($writer) } finally { $writer.Dispose() }
+  } finally { $stream.Dispose() }
+  $check=Read-DipXml $stagedPath
+  $newPours=$check.SelectNodes('/Source/Board/CopperPours/CopperPour')
+  $finalCount=$newPours.Count
+  if ($finalCount -ne $nextId) {throw "Verification failed: expected $nextId pours, found $finalCount."}
   for($i=0;$i -lt $oldPours.Count;$i++) {
     if ($oldPours[$i] -cne (Canonical $newPours[$i])) { throw "Existing pour $i changed" }
   }
@@ -1938,7 +1938,10 @@ try {
     Report "Sequential priority verification passed: $($verifiedPriorities.Count) unique new priorities"
   }
   if ($baselineFingerprint -cne (Get-NonPourFingerprint $check)) { throw 'Non-pour XML changed' }
-} catch { Remove-Item -LiteralPath $outputFull -Force;throw }
+  [IO.File]::Move($stagedPath,$outputFull)
+} finally {
+  if (Test-Path -LiteralPath $stagedPath) {Remove-Item -LiteralPath $stagedPath -Force}
+}
 Report ('PERF export and verification ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
 $proc=[Diagnostics.Process]::GetCurrentProcess()
 try {
