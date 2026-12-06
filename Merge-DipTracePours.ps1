@@ -1530,6 +1530,81 @@ $reviewList=New-Object 'System.Collections.Generic.List[string]'
 $reviewRows=New-Object 'System.Collections.Generic.List[object]'
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
 # Shared coordinate transform for preflight and exported polygon vertices.
+function Set-SequentialPourPriority {
+  param(
+    $priorityCandidates,
+    [int]$PriorityStart,
+    [string]$PriorityDirection,
+    [string]$CircularCenter,
+    [int]$StartAngle,
+    [string]$RadialRotation,
+    [int]$RadialBands,
+    $origin,
+    $sourceOrigin,
+    $outline,
+    $bx,
+    $by,
+    [string]$CoordinateAlignment,
+    $existingPriorities,
+    [Globalization.CultureInfo]$culture
+  )
+  if ([long]$PriorityStart+$priorityCandidates.Count-1 -gt [int]::MaxValue) {throw 'Sequential priority exceeds integer range.'}
+  $descending=($PriorityDirection -eq 'RightToLeft')
+  if ($PriorityDirection -in @('LeftToRight','RightToLeft') -or $priorityCandidates.Count -eq 0) {
+  $ordered=@($priorityCandidates | Sort-Object @{Expression='X';Descending=$descending},@{Expression='Y';Descending=$false},@{Expression='PourId';Descending=$false})
+  } else {
+    if ($origin -and $sourceOrigin -and $origin.SelectSingleNode('X') -and $origin.SelectSingleNode('Y') -and $sourceOrigin.SelectSingleNode('X') -and $sourceOrigin.SelectSingleNode('Y')) {
+      Report "Origin settings: destination=($($origin.X),$($origin.Y)); source=($($sourceOrigin.X),$($sourceOrigin.Y)); alignment=$CoordinateAlignment"
+      if ($origin.X -ne $sourceOrigin.X -or $origin.Y -ne $sourceOrigin.Y) {Report 'WARNING displayed origins differ; verify geometry alignment using preflight results.'}
+    }
+    $boardRadius=0.0
+    if ($outline.Count -gt 2) {
+      $cx=($bx.Minimum+$bx.Maximum)/2;
+      $cy=($by.Minimum+$by.Maximum)/2
+      $boardRadius=[Math]::Max($bx.Maximum-$bx.Minimum,$by.Maximum-$by.Minimum)/2
+      if ($outline | Where-Object {$_.GetAttribute('Arc') -eq 'Y'}) {Report 'Outline center uses stored outline points; verify extrema for non-cardinal arcs.'}
+    } elseif ($CircularCenter -eq 'Outline') {throw 'Automatic circular center requires a destination board outline. Select DipTrace origin instead.'}
+    if ($CircularCenter -eq 'Origin') {
+      if (-not $origin -or -not $origin.SelectSingleNode('X') -or -not $origin.SelectSingleNode('Y')) {throw 'Destination DipTrace origin settings missing.'}
+      $cx=[double]::Parse([string]$origin.X,$culture);
+      $cy=[double]::Parse([string]$origin.Y,$culture)
+    }
+    Report "Circular priority center: X=$(Num $cx), Y=$(Num $cy); method=$CircularCenter; angular start=$StartAngle; radial rotation=$RadialRotation; bands=$RadialBands"
+    # Angle is clockwise from positive Y (12 o'clock); offset then reverse for CCW.
+    $polar=@(foreach ($candidate in $priorityCandidates) {
+      $dx=$candidate.X-$cx;
+      $dy=$candidate.Y-$cy
+      $angle=([Math]::Atan2($dx,$dy)*180/[Math]::PI+360)%360
+      $angle=($angle-$StartAngle+360)%360
+      if ($PriorityDirection -eq 'Counterclockwise' -or ($PriorityDirection -in @('OutsideIn','InsideOut') -and $RadialRotation -eq 'Counterclockwise')) {$angle=(360-$angle)%360}
+      $candidate | Add-Member -NotePropertyName Angle -NotePropertyValue $angle -Force
+      $candidate | Add-Member -NotePropertyName Radius -NotePropertyValue ([Math]::Sqrt($dx*$dx+$dy*$dy)) -Force
+      $candidate
+    })
+    if ($PriorityDirection -in @('Clockwise','Counterclockwise')) {
+      $ordered=@($polar | Sort-Object Angle,Radius,PourId)
+    } else {
+      if ($boardRadius -le 0) {$boardRadius=($polar | Measure-Object Radius -Maximum).Maximum}
+      # Equal-width radial bands; sweep by angle within each band.
+      $bandWidth=if ($boardRadius -gt 0) {$boardRadius/$RadialBands} else {1.0}
+      foreach ($candidate in $polar) {$candidate | Add-Member -NotePropertyName Band -NotePropertyValue ([int][Math]::Min($RadialBands-1,[Math]::Floor($candidate.Radius/$bandWidth))) -Force}
+      Report "Radial band width=$(Num $bandWidth)"
+      $ordered=@($polar | Sort-Object @{Expression='Band';Descending=($PriorityDirection -eq 'OutsideIn')},Angle,Radius,PourId)
+    }
+  }
+
+  Report "Sequential priorities: start=$PriorityStart; direction=$PriorityDirection; new pours=$($ordered.Count)"
+  if ([long]$PriorityStart + $ordered.Count - 1 -gt [int]::MaxValue) {throw 'Sequential priority range exceeds Int32 maximum.'}
+  $sequence=[long]$PriorityStart
+  foreach ($candidate in $ordered) {
+    if ($candidate.PSObject.Properties['Angle']) { $bandDetail=if ($candidate.PSObject.Properties['Band']) {"; band=$($candidate.Band)"} else {''}; Report "Circular detail: pour $($candidate.PourId); radius=$(Num $candidate.Radius); sweep angle=$(Num $candidate.Angle)$bandDetail"}
+    $candidate.Node.SetAttribute('Priority',[string]$sequence)
+    Report "Priority assignment: pour $($candidate.PourId); priority=$sequence; center X=$(Num $candidate.X), Y=$(Num $candidate.Y)"
+    if ($existingPriorities.ContainsKey([string]$sequence)) {Report "WARNING priority $sequence also used by an existing pour; verify fill order in DipTrace."}
+    $sequence++
+  }
+}
+
 function Convert-CoordinateValue([double]$Value,[double]$Scale,[double]$Translation) {
   return ($Value*$Scale+$Translation)
 }
@@ -1807,66 +1882,11 @@ $tickMs=1000.0/[Diagnostics.Stopwatch]::Frequency
 Report ('Route evaluation profile: pours={0}; candidates={1}; contained={2}; indexMs={3:F1}; clippingAndAggregationMs={4:F1}; connectivityMs={5:F1}' -f $rp.Pours,$rp.Candidates,$rp.Contained,($rp.IndexTicks*$tickMs),($rp.MetricTicks*$tickMs),($rp.ConnectivityTicks*$tickMs))
 $phase.Restart()
 if ($SequentialPriority) {
-  if ([long]$PriorityStart+$priorityCandidates.Count-1 -gt [int]::MaxValue) {throw 'Sequential priority exceeds integer range.'}
-  $descending=($PriorityDirection -eq 'RightToLeft')
-  if ($PriorityDirection -in @('LeftToRight','RightToLeft') -or $priorityCandidates.Count -eq 0) {
-  $ordered=@($priorityCandidates | Sort-Object @{Expression='X';Descending=$descending},@{Expression='Y';Descending=$false},@{Expression='PourId';Descending=$false})
-  } else {
-    $origin=$to
-    $sourceOrigin=$so
-    if ($origin -and $sourceOrigin -and $origin.SelectSingleNode('X') -and $origin.SelectSingleNode('Y') -and $sourceOrigin.SelectSingleNode('X') -and $sourceOrigin.SelectSingleNode('Y')) {
-      Report "Origin settings: destination=($($origin.X),$($origin.Y)); source=($($sourceOrigin.X),$($sourceOrigin.Y)); alignment=$CoordinateAlignment"
-      if ($origin.X -ne $sourceOrigin.X -or $origin.Y -ne $sourceOrigin.Y) {Report 'WARNING displayed origins differ; verify geometry alignment using preflight results.'}
-    }
-    $outline=$outlinePoints
-    $boardRadius=0.0
-    if ($outline.Count -gt 2) {
-      $bx=$obx
-      $by=$oby
-      $cx=($bx.Minimum+$bx.Maximum)/2;
-      $cy=($by.Minimum+$by.Maximum)/2
-      $boardRadius=[Math]::Max($bx.Maximum-$bx.Minimum,$by.Maximum-$by.Minimum)/2
-      if ($outline | Where-Object {$_.GetAttribute('Arc') -eq 'Y'}) {Report 'Outline center uses stored outline points; verify extrema for non-cardinal arcs.'}
-    } elseif ($CircularCenter -eq 'Outline') {throw 'Automatic circular center requires a destination board outline. Select DipTrace origin instead.'}
-    if ($CircularCenter -eq 'Origin') {
-      if (-not $origin -or -not $origin.SelectSingleNode('X') -or -not $origin.SelectSingleNode('Y')) {throw 'Destination DipTrace origin settings missing.'}
-      $cx=[double]::Parse([string]$origin.X,$culture);
-      $cy=[double]::Parse([string]$origin.Y,$culture)
-    }
-    Report "Circular priority center: X=$(Num $cx), Y=$(Num $cy); method=$CircularCenter; angular start=$StartAngle; radial rotation=$RadialRotation; bands=$RadialBands"
-    # Angle is clockwise from positive Y (12 o'clock); offset then reverse for CCW.
-    $polar=@(foreach ($candidate in $priorityCandidates) {
-      $dx=$candidate.X-$cx;
-      $dy=$candidate.Y-$cy
-      $angle=([Math]::Atan2($dx,$dy)*180/[Math]::PI+360)%360
-      $angle=($angle-$StartAngle+360)%360
-      if ($PriorityDirection -eq 'Counterclockwise' -or ($PriorityDirection -in @('OutsideIn','InsideOut') -and $RadialRotation -eq 'Counterclockwise')) {$angle=(360-$angle)%360}
-      $candidate | Add-Member -NotePropertyName Angle -NotePropertyValue $angle -Force
-      $candidate | Add-Member -NotePropertyName Radius -NotePropertyValue ([Math]::Sqrt($dx*$dx+$dy*$dy)) -Force
-      $candidate
-    })
-    if ($PriorityDirection -in @('Clockwise','Counterclockwise')) {
-      $ordered=@($polar | Sort-Object Angle,Radius,PourId)
-    } else {
-      if ($boardRadius -le 0) {$boardRadius=($polar | Measure-Object Radius -Maximum).Maximum}
-      # Equal-width radial bands; sweep by angle within each band.
-      $bandWidth=if ($boardRadius -gt 0) {$boardRadius/$RadialBands} else {1.0}
-      foreach ($candidate in $polar) {$candidate | Add-Member -NotePropertyName Band -NotePropertyValue ([int][Math]::Min($RadialBands-1,[Math]::Floor($candidate.Radius/$bandWidth))) -Force}
-      Report "Radial band width=$(Num $bandWidth)"
-      $ordered=@($polar | Sort-Object @{Expression='Band';Descending=($PriorityDirection -eq 'OutsideIn')},Angle,Radius,PourId)
-    }
-  }
-
-  Report "Sequential priorities: start=$PriorityStart; direction=$PriorityDirection; new pours=$($ordered.Count)"
-  if ([long]$PriorityStart + $ordered.Count - 1 -gt [int]::MaxValue) {throw 'Sequential priority range exceeds Int32 maximum.'}
-  $sequence=[long]$PriorityStart
-  foreach ($candidate in $ordered) {
-    if ($candidate.PSObject.Properties['Angle']) { $bandDetail=if ($candidate.PSObject.Properties['Band']) {"; band=$($candidate.Band)"} else {''}; Report "Circular detail: pour $($candidate.PourId); radius=$(Num $candidate.Radius); sweep angle=$(Num $candidate.Angle)$bandDetail"}
-    $candidate.Node.SetAttribute('Priority',[string]$sequence)
-    Report "Priority assignment: pour $($candidate.PourId); priority=$sequence; center X=$(Num $candidate.X), Y=$(Num $candidate.Y)"
-    if ($existingPriorities.ContainsKey([string]$sequence)) {Report "WARNING priority $sequence also used by an existing pour; verify fill order in DipTrace."}
-    $sequence++
-  }
+  Set-SequentialPourPriority -priorityCandidates $priorityCandidates -PriorityStart $PriorityStart `
+    -PriorityDirection $PriorityDirection -CircularCenter $CircularCenter -StartAngle $StartAngle `
+    -RadialRotation $RadialRotation -RadialBands $RadialBands -origin $to -sourceOrigin $so `
+    -outline $outlinePoints -bx $obx -by $oby -CoordinateAlignment $CoordinateAlignment `
+    -existingPriorities $existingPriorities -culture $culture
 }
 Report ('PERF priority ms={0:F1}' -f $phase.Elapsed.TotalMilliseconds)
 $phase.Restart()
