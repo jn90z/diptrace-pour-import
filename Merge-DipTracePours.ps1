@@ -106,6 +106,60 @@ function Get-Factor([string]$From,[string]$To) {
 function Num([double]$n) { return $n.ToString('G17',$culture) }
 
 # Assign spatial priorities to newly imported pours only.
+# Calculate a single transform shared by preflight and final conversion.
+function Get-CoordinateTransform {
+  param(
+    $source,
+    $target,
+    [double]$factor,
+    [double]$GeometryScale,
+    [double]$OffsetX,
+    [double]$OffsetY,
+    [string]$CoordinateAlignment,
+    [string]$targetUnit,
+    [Globalization.CultureInfo]$culture
+  )
+  $dx=0.0
+  $dy=0.0
+  $so=$source.SelectSingleNode('/Source/Board/Settings/Origin')
+  $to=$target.SelectSingleNode('/Source/Board/Settings/Origin')
+  $hasOrigins=$so -and $to -and $so.SelectSingleNode('X') -and $so.SelectSingleNode('Y') -and $to.SelectSingleNode('X') -and $to.SelectSingleNode('Y')
+  $originDx=0.0
+  $originDy=0.0
+  if ($GeometryScale -le 0 -or [double]::IsNaN($GeometryScale) -or [double]::IsInfinity($GeometryScale)) {throw 'GeometryScale must be finite and positive.'}
+  $unitFactor=$factor
+  $pivotX=0.0; $pivotY=0.0
+  if ($so -and $so.SelectSingleNode('X') -and $so.SelectSingleNode('Y')) {
+    $pivotX=$unitFactor*[double]::Parse([string]$so.X,$culture)
+    $pivotY=$unitFactor*[double]::Parse([string]$so.Y,$culture)
+  } elseif ($GeometryScale -ne 1) {throw 'Additional scaling requires a source XML origin.'}
+  $scaleDx=(1-$GeometryScale)*$pivotX
+  $scaleDy=(1-$GeometryScale)*$pivotY
+  $factor=$unitFactor*$GeometryScale
+  Report "Geometry scale: declared units=$unitFactor; additional=$GeometryScale; pivot=($pivotX,$pivotY) $targetUnit"
+  if ($hasOrigins) {
+    $originDx=[double]::Parse([string]$to.X,$culture)-$pivotX
+    $originDy=[double]::Parse([string]$to.Y,$culture)-$pivotY
+    Report "Origin candidate offset ($targetUnit): X=$(Num $originDx); Y=$(Num $originDy)"
+  }
+  if ($CoordinateAlignment -eq 'Origins') {
+    if (-not $hasOrigins) {throw 'Both XML origin settings are required for origin alignment.'}
+    $dx=$originDx; $dy=$originDy
+   }
+  $dx+=$scaleDx+$OffsetX
+  $dy+=$scaleDy+$OffsetY
+  foreach ($v in @($dx,$dy,$originDx,$originDy,$factor,$pivotX,$pivotY)) {
+    if ([double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid coordinate offset.'}
+  }
+  Report "Coordinate alignment: $CoordinateAlignment; applied offset ($targetUnit): X=$(Num $dx); Y=$(Num $dy)"
+  return [pscustomobject]@{
+    Factor=$factor; X=$dx; Y=$dy
+    SourceOrigin=$so; TargetOrigin=$to; HasOrigins=$hasOrigins
+    OriginX=$originDx; OriginY=$originDy
+    ScaleX=$scaleDx; ScaleY=$scaleDy
+  }
+}
+
 function Set-SequentialPourPriority {
   param(
     $priorityCandidates,
@@ -1610,39 +1664,16 @@ function Convert-CoordinateValue([double]$Value,[double]$Scale,[double]$Translat
   return ($Value*$Scale+$Translation)
 }
 # Normalize source coordinates in destination units before any geometry decisions.
-$dx=0.0
-$dy=0.0
-$so=$source.SelectSingleNode('/Source/Board/Settings/Origin')
-$to=$target.SelectSingleNode('/Source/Board/Settings/Origin')
-$hasOrigins=$so -and $to -and $so.SelectSingleNode('X') -and $so.SelectSingleNode('Y') -and $to.SelectSingleNode('X') -and $to.SelectSingleNode('Y')
-$originDx=0.0
-$originDy=0.0
-if ($GeometryScale -le 0 -or [double]::IsNaN($GeometryScale) -or [double]::IsInfinity($GeometryScale)) {throw 'GeometryScale must be finite and positive.'}
-$unitFactor=$factor
-$pivotX=0.0; $pivotY=0.0
-if ($so -and $so.SelectSingleNode('X') -and $so.SelectSingleNode('Y')) {
-  $pivotX=$unitFactor*[double]::Parse([string]$so.X,$culture)
-  $pivotY=$unitFactor*[double]::Parse([string]$so.Y,$culture)
-} elseif ($GeometryScale -ne 1) {throw 'Additional scaling requires a source XML origin.'}
-$scaleDx=(1-$GeometryScale)*$pivotX
-$scaleDy=(1-$GeometryScale)*$pivotY
-$factor=$unitFactor*$GeometryScale
-Report "Geometry scale: declared units=$unitFactor; additional=$GeometryScale; pivot=($pivotX,$pivotY) $targetUnit"
-if ($hasOrigins) {
-  $originDx=[double]::Parse([string]$to.X,$culture)-$pivotX
-  $originDy=[double]::Parse([string]$to.Y,$culture)-$pivotY
-  Report "Origin candidate offset ($targetUnit): X=$(Num $originDx); Y=$(Num $originDy)"
-}
-if ($CoordinateAlignment -eq 'Origins') {
-  if (-not $hasOrigins) {throw 'Both XML origin settings are required for origin alignment.'}
-  $dx=$originDx; $dy=$originDy
- }
-$dx+=$scaleDx+$OffsetX
-$dy+=$scaleDy+$OffsetY
-foreach ($v in @($dx,$dy,$originDx,$originDy,$factor,$pivotX,$pivotY)) {
-  if ([double]::IsNaN($v) -or [double]::IsInfinity($v)) {throw 'Invalid coordinate offset.'}
-}
-Report "Coordinate alignment: $CoordinateAlignment; applied offset ($targetUnit): X=$(Num $dx); Y=$(Num $dy)"
+$transform=Get-CoordinateTransform -source $source -target $target -factor $factor `
+  -GeometryScale $GeometryScale -OffsetX $OffsetX -OffsetY $OffsetY `
+  -CoordinateAlignment $CoordinateAlignment -targetUnit $targetUnit -culture $culture
+$factor=$transform.Factor
+$dx=$transform.X; $dy=$transform.Y
+$so=$transform.SourceOrigin; $to=$transform.TargetOrigin
+$hasOrigins=$transform.HasOrigins
+$originDx=$transform.OriginX; $originDy=$transform.OriginY
+$scaleDx=$transform.ScaleX; $scaleDy=$transform.ScaleY
+$transform=$null
 # Prepare destination pour container and duplicate index.
 $targetPours=$target.SelectSingleNode('/Source/Board/CopperPours')
 if ($null -eq $targetPours) { $targetPours=$target.CreateElement('CopperPours'); [void]$target.SelectSingleNode('/Source/Board').AppendChild($targetPours) }
