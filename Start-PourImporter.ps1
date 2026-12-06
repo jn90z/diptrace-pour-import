@@ -187,6 +187,8 @@ $form.Controls.Add($bands)
 .SYNOPSIS
     Enable only controls relevant to the selected ordering mode; preserve the user's selections.
 #>
+# Priority controls are derived from the selected mode, not independent settings.
+# Linear modes do not use a center or angle; only radial modes use bands/rotation.
 function Update-PriorityControlState {
   $startPriority.Enabled=$seq.Checked;
   $direction.Enabled=$seq.Checked
@@ -325,6 +327,10 @@ $script:mergeActive=$false
 $form.Add_FormClosing({
   if ($script:mergeActive) {$_.Cancel=$true}
 })
+# Execution transaction: freeze settings, construct the CLI contract, stream
+# diagnostics, interpret the exit code, then restore the exact control states.
+# DoEvents can dispatch UI events during streaming; mergeActive guards reentry
+# and prevents closing the form until the child invocation has returned.
 $run.Add_Click({
   if ($script:mergeActive) {return}
   $script:mergeActive=$true
@@ -337,14 +343,20 @@ $run.Add_Click({
       $controlStates[$control]=$control.Enabled
       $control.Enabled=$false
     }
+    # Capture mode before invoking the child; completion messaging must use
+    # the same mode that was passed to the engine.
     $analyzeOnly=$preview.Checked
     foreach ($key in @('Target','Source','Output')) { if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) { throw "Select $key file first." } }
     Add-LogLine "Starting merge..."
+    # Pass paths as separate arguments, not interpolated command text.
+    # The engine is authoritative for file and geometry validation.
     $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$fields['Target'].Text,'-SourcePath',$fields['Source'].Text,'-OutputPath',$fields['Output'].Text,'-SourceMode',$mode.SelectedItem.ToString(),'-TargetLayer',$layer.Value.ToString())
+    # Serialize dimensions with invariant culture to match the engine parser.
     foreach ($key in $dimensions.Keys) {
       $value=[double]::Parse($dimensions[$key].Text,[Globalization.CultureInfo]::InvariantCulture)
       $argsList+=@("-$key",$value.ToString([Globalization.CultureInfo]::InvariantCulture))
     }
+    # Translate display selection indexes to the engine's stable enum values.
     if ($seq.Checked) {
       $dir=@('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')[$direction.SelectedIndex]
       $argsList+=@('-SequentialPriority','-PriorityStart',$startPriority.Value.ToString([Globalization.CultureInfo]::InvariantCulture),'-PriorityDirection',$dir)
@@ -353,6 +365,7 @@ $run.Add_Click({
       $centerMode=@('Outline','Origin')[$center.SelectedIndex]
       $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',([string]($angle.SelectedIndex*90)),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
     }
+    # Offsets are always additive in destination units, regardless of mode.
     $argsList+=@('-CoordinateAlignment',@('Preserve','Origins','Manual')[$alignment.SelectedIndex])
     foreach ($axis in @('X','Y')) {
       $v=[double]::Parse($offsetFields[$axis].Text,[Globalization.CultureInfo]::InvariantCulture)
@@ -382,6 +395,7 @@ $run.Add_Click({
       if ($line -match 'WARNING|duplicates=[1-9]|invalid=[1-9]|unresolved=[1-9]|DRC REVIEW SUMMARY:\s*[1-9]') {$script:hasWarnings=$true}
       if ($script:refreshTimer.ElapsedMilliseconds -ge 100) {Update-LogView;$script:refreshTimer.Restart()}
     }
+    # Capture immediately: later UI event processing must not replace this status.
     $mergeExitCode=$LASTEXITCODE
     Update-LogView
     if ($mergeExitCode -ne 0) { throw 'Merge failed. Review the log for details.' }
@@ -392,6 +406,7 @@ $run.Add_Click({
     Update-LogView
     [Windows.Forms.MessageBox]::Show($message,$status) | Out-Null
   } catch { Add-LogLine "ERROR: $($_.Exception.Message)";Update-LogView;[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Merge error') | Out-Null }
+  # Restore mode-dependent states on success, validation failure or child failure.
   finally {
     foreach ($control in $controlStates.Keys) {
       $control.Enabled=$controlStates[$control]
@@ -400,4 +415,6 @@ $run.Add_Click({
     $run.Enabled=$true
   }
 })
+# The form owns its child controls; the explicitly created fonts are disposed
+# separately after the modal window closes.
 try { [void]$form.ShowDialog() } finally { $form.Dispose();$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }
