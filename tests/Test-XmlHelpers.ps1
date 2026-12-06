@@ -6,7 +6,7 @@ $path=Join-Path (Split-Path $PSScriptRoot -Parent) 'Merge-DipTracePours.ps1'
 $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
 if ($errors.Count) {throw ($errors | Out-String)}
-foreach ($name in @('Num','Invoke-WeightedNetAssignment','Get-DocumentUnit','Get-Factor','Get-RatlineEndpoint','Canonical','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
+foreach ($name in @('Num','Get-CoordinateTransform','Convert-CoordinateValue','Invoke-WeightedNetAssignment','Get-DocumentUnit','Get-Factor','Get-RatlineEndpoint','Canonical','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
   $nodes=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true))
   if ($nodes.Count -ne 1) {throw "Expected exactly one function: $name"}
   . ([scriptblock]::Create($nodes[0].Extent.Text))
@@ -125,3 +125,17 @@ Assert-True ($result.Id -eq '-1' -and $result.Competing) 'GENA: equal candidates
 $fixture.connected=@([pscustomobject]@{Group=$fixture.groups[0];Rat=@(1);Trace=@()})
 $result=Invoke-WeightedNetAssignment $fixture
 Assert-True ($result.Id -eq '0' -and $result.Competing) 'GENA: winner with meaningful competitor requires review'
+
+# Direct coordinate helper contracts, independent of export orchestration.
+function Report([string]$Message) { Write-Verbose $Message }
+$src=[xml]'<Source><Board><Settings><Origin><X>1</X><Y>2</Y></Origin></Settings></Board></Source>'
+$dst=[xml]'<Source><Board><Settings><Origin><X>10</X><Y>20</Y></Origin></Settings></Board></Source>'
+$srcBefore=$src.OuterXml; $dstBefore=$dst.OuterXml
+$t=Get-CoordinateTransform $src $dst 1 2 0.5 -0.5 Origins mm $culture
+Assert-True ($t.Factor -eq 2 -and $t.X -eq 8.5 -and $t.Y -eq 15.5) 'Coordinate transform composition'
+Assert-True ((Convert-CoordinateValue 1 $t.Factor $t.X) -eq 10.5) 'Coordinate pivot maps to destination plus offset'
+Assert-True ($src.OuterXml -ceq $srcBefore -and $dst.OuterXml -ceq $dstBefore) 'Coordinate helper leaves XML unchanged'
+Assert-Throws {Get-CoordinateTransform $src $dst 1 1 0 0 Invalid mm $culture} 'Invalid alignment rejected'
+Assert-Throws {Get-CoordinateTransform $src $dst 1 1 0 0 Preserve cm $culture} 'Invalid destination units rejected'
+Assert-Throws {Get-CoordinateTransform $src $dst 1 0 0 0 Preserve mm $culture} 'Zero scale rejected'
+Assert-Throws {Get-CoordinateTransform $src $dst 1 1 ([double]::NaN) 0 Preserve mm $culture} 'Nonfinite offset rejected'
