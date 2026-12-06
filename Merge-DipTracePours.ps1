@@ -139,14 +139,14 @@ function Num([double]$n) { return $n.ToString('G17',$culture) }
 #>
 function Get-CoordinateTransform {
   param(
-    $source,
-    $target,
+    [ValidateNotNull()][System.Xml.XmlDocument]$source,
+    [ValidateNotNull()][System.Xml.XmlDocument]$target,
     [double]$factor,
     [double]$GeometryScale,
     [double]$OffsetX,
     [double]$OffsetY,
-    [string]$CoordinateAlignment,
-    [string]$targetUnit,
+    [ValidateSet('Preserve','Origins','Manual')][string]$CoordinateAlignment,
+    [ValidateSet('inch','mm','mil')][string]$targetUnit,
     [Globalization.CultureInfo]$culture
   )
   $dx=0.0
@@ -1525,6 +1525,13 @@ function Invoke-GeometricEvidenceNetAssignment($shared) {
     The legacy classifier is diagnostic only.
 #>
 function Invoke-WeightedNetAssignment($shared) {
+  # Keep scoring and review policy local to this classifier; diagnostics use
+  # the same weights as the ranking calculation.
+  $ratWeight=35; $surfaceWeight=25; $centerWeight=20
+  $traceWeight=10; $copperWeight=7; $depthWeight=3
+  $minimumCoverage=0.40; $minimumScore=20; $minimumMargin=5
+  $reviewScore=45; $reviewMargin=15
+  $depthRatio=1.8; $depthSpanFraction=0.05
   $xs=$shared.xs
   $ys=$shared.ys
   $groups=$shared.groups
@@ -1544,7 +1551,7 @@ function Invoke-WeightedNetAssignment($shared) {
   $coverageSums=@{}
   $coverageFirst=@{}
   foreach ($entry in $coverage) {
-    if ($entry.Fraction -lt 0.40) {continue}
+    if ($entry.Fraction -lt $minimumCoverage) {continue}
     $netKey=$entry.Net
     if (-not $coverageSums.ContainsKey($netKey)) {
       $coverageSums[$netKey]=0.0
@@ -1584,14 +1591,14 @@ function Invoke-WeightedNetAssignment($shared) {
     $center=$count/$maxCenters
     $surface=$sum/$maxCoverage
     # Correlated pad features share a fixed 45-point budget.
-    $score=35*$rat+25*$surface+20*$center+10*$trace+7*$copper+3*$depth
+    $score=$ratWeight*$rat+$surfaceWeight*$surface+$centerWeight*$center+$traceWeight*$trace+$copperWeight*$copper+$depthWeight*$depth
     $eligible=($count -ge 2 -or $rat -gt 0 -or $trace -gt 0 -or ($count -eq 1 -and $routeMetric -and $routeMetric.TraceLength -gt 0))
     $name=if ($null -ne $padGroup) {$padGroup.Group[0].Name} elseif ($null -ne $firstCoverage) {$firstCoverage.Pad.Name} elseif ($routeMetric) {$routeMetric.Name} else {[string]$id}
     [pscustomobject]@{Id=[string]$id;Name=$name;Score=$score;Eligible=$eligible;Centers=$count;Rat=$rat;Surface=$surface;Center=$center;Trace=$trace;Copper=$copper;Depth=$depth}
   })
   $ranked=@($ranked | Sort-Object @{Expression='Score';Descending=$true},Id)
   foreach ($candidate in $ranked) {
-    $padDetails+="Weighted evidence: $($candidate.Name) (NetId=$($candidate.Id)); score=$(Num $candidate.Score); eligible=$($candidate.Eligible); rat=$(Num (35*$candidate.Rat)); coverage=$(Num (25*$candidate.Surface)); centers=$(Num (20*$candidate.Center)); directTrace=$(Num (10*$candidate.Trace)); copper=$(Num (7*$candidate.Copper)); depth=$(Num (3*$candidate.Depth))"
+    $padDetails+="Weighted evidence: $($candidate.Name) (NetId=$($candidate.Id)); score=$(Num $candidate.Score); eligible=$($candidate.Eligible); rat=$(Num ($ratWeight*$candidate.Rat)); coverage=$(Num ($surfaceWeight*$candidate.Surface)); centers=$(Num ($centerWeight*$candidate.Center)); directTrace=$(Num ($traceWeight*$candidate.Trace)); copper=$(Num ($copperWeight*$candidate.Copper)); depth=$(Num ($depthWeight*$candidate.Depth))"
   }
   $id='-1';$name='Unassigned';$review=$true;$reason='Weighted evidence insufficient'
   if ($ranked.Count) {
@@ -1599,17 +1606,17 @@ function Invoke-WeightedNetAssignment($shared) {
     $runner=0.0
     if ($ranked.Count -gt 1) {$runner=$ranked[1].Score}
     $margin=$best.Score-$runner
-    if ($best.Eligible -and $best.Score -ge 20 -and $margin -ge 5) {
+    if ($best.Eligible -and $best.Score -ge $minimumScore -and $margin -ge $minimumMargin) {
       $id=$best.Id;$name=$best.Name
       $meaningfulCompetitors=@($ranked | Where-Object {$_.Id -ne $best.Id -and ($_.Centers -gt 0 -or $_.Surface -gt 0 -or $_.Rat -gt 0 -or $_.Trace -gt 0)})
-      $review=($best.Score -lt 45 -or $margin -lt 15 -or $meaningfulCompetitors.Count -gt 0)
+      $review=($best.Score -lt $reviewScore -or $margin -lt $reviewMargin -or $meaningfulCompetitors.Count -gt 0)
       $reason="Weighted evidence score=$(Num $best.Score); margin=$(Num $margin)"
     } else {$reason="Weighted evidence rejected: best=$($best.Name); score=$(Num $best.Score); margin=$(Num $margin); eligible=$($best.Eligible)"}
   }
   # Validated depth constraint: two single-pad nets, no stronger endpoint connectivity.
   if ($groups.Count -eq 2 -and $groups[0].Count -eq 1 -and $groups[1].Count -eq 1 -and $depths.Count -eq 2 -and @($ranked | Where-Object {$_.Rat -gt 0 -or $_.Trace -gt 0}).Count -eq 0) {
     $span=[Math]::Min($xs.Maximum-$xs.Minimum,$ys.Maximum-$ys.Minimum)
-    if ($span -gt 0 -and $depths[0].Depth -ge 1.8*$depths[1].Depth -and ($depths[0].Depth-$depths[1].Depth) -ge 0.05*$span) {
+    if ($span -gt 0 -and $depths[0].Depth -ge $depthRatio*$depths[1].Depth -and ($depths[0].Depth-$depths[1].Depth) -ge $depthSpanFraction*$span) {
       $winner=$depths[0].Group
       $candidate=@($ranked | Where-Object {$_.Id -eq $winner.Name})
       if ($candidate.Count -eq 1 -and $candidate[0].Eligible) {
