@@ -5,3 +5,12 @@
 *.bak
 *.log
 !tests/fixtures/*.dipxml
+
+# Private production fixtures and generated validation artifacts
+_TestData/
+TestData*/
+TestResults*/
+_TestData*.zip
+TestData*.zip
+TestResults*.zip
+*.review.csv
