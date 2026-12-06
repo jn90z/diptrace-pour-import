@@ -1,10 +1,10 @@
 # DipTrace Copper Pour Importer — XML compatibility and engineering improvements
 
-**Development branch:** `feature/xml-specification-compliance`  
+**Development branch:** `feature/coordinates`  
 **Comparison baseline:** [v1.2.1](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.2.1), commit `0b96c240` (main)  
 **Release candidate:** v1.3.0 (unpublished; full production verification pending).
 
-[![Regression workflow](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml/badge.svg?branch=feature%2Fxml-specification-compliance)](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml)
+[![Regression workflow](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml/badge.svg?branch=feature%2Fcoordinates)](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 This branch extends the Windows PowerShell 5.1 importer for DipTrace PCB Layout XML. Its goals are more faithful geometric evidence, safer handling of unsupported XML, lower computational and memory overhead, stronger destination preservation, and reproducible validation. It is a development candidate, not a new published release.
@@ -38,6 +38,14 @@ See [production release checklist](docs/PRODUCTION-VALIDATION.md).
 | GUI | Color-coded log and child process | Frozen inputs during execution, captured analysis mode, restored control state, clearer event handlers |
 | Testing | Release regression results | Automated synthetic geometry, XML, scoring, merge, safety and benchmark tests |
 | Performance measurement | Manual timing/log review | Local repeatable stable/development benchmark and CSV reports |
+
+## Coordinate correction and export safety
+
+The CLI and GUI support additional scaling about the source XML origin, manual offsets in destination units, and Preserve, Origins or Manual alignment. Use Analyze Only before exporting when coordinate systems differ. Suspected 25.4x scale mismatches are advisory; unsafe alignment blocks export unless explicitly overridden.
+
+New exports are staged in the destination directory and verified before publication. Existing files are never overwritten. Optional review CSVs describe planned assignment decisions, including unresolved pours. Sequential priorities are verified for uniqueness and range; synthetic integration tests exercise all six ordering directions.
+
+Private production fixtures and results are intentionally excluded from the repository.
 
 ## 2. XML parsing and geometry validation
 
@@ -156,7 +164,7 @@ The runtime remains `Merge-DipTracePours.ps1` (CLI engine) and `Start-PourImport
 
 Existing baseline documentation, license and legacy implementation remain in the repository. The new test and documentation directories supplement rather than replace the runtime scripts.
 
-[Full release-to-branch comparison](https://github.com/jn90z/diptrace-pour-import/compare/v1.2.1...feature/xml-specification-compliance)
+[Full release-to-branch comparison](https://github.com/jn90z/diptrace-pour-import/compare/v1.2.1...feature/coordinates)
 
 ## 9. Automated validation
 
@@ -174,7 +182,7 @@ The engine cleanup reduced analyzer findings from 36 to 27 (zero errors, seven w
 
 ## 10. Installation and production validation
 
-Download the [development ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/feature/xml-specification-compliance.zip) and extract separately from the [stable release](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.2.1). Keep the two runtime scripts together. Windows PowerShell 5.1 and DipTrace PCB Layout are required; PSScriptAnalyzer is a CI dependency, not a runtime requirement.
+Download the [development ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/feature/coordinates.zip) and extract separately from the [stable release](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.2.1). Keep the two runtime scripts together. Windows PowerShell 5.1 and DipTrace PCB Layout are required; PSScriptAnalyzer is a CI dependency, not a runtime requirement.
 
 Import the DXF into a blank DipTrace PCB Layout with correct units, Add mode, Top conversion, Fill closed areas and Embedded Polygons. Export source XML and separately export the original destination PCB. Run Start-PourImporter.ps1, choose both inputs and a new output path, confirm alignment and settings, and use Analyze Only if desired. Open the result in DipTrace, review assignments and clearances, repour as needed, run DRC/connectivity checks and save as native DIP only after verification.
 
