@@ -29,6 +29,17 @@ try {
   [void]$new.ParentNode.RemoveChild($new)
   if ($before.DocumentElement.OuterXml -cne $after.DocumentElement.OuterXml) {throw 'Non-pour XML changed'}
   Write-Host 'PASS: full synthetic merge and input immutability'
+  # A second export must never overwrite an existing verified PCB.
+  $outputHash=(Get-FileHash $output).Hash
+  $savedPreference=$ErrorActionPreference
+  try {
+    $ErrorActionPreference='Continue'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $output -SourceMode Shapes 2>&1 | Out-Null
+    $overwriteExit=$LASTEXITCODE
+  } finally {$ErrorActionPreference=$savedPreference}
+  if ($overwriteExit -eq 0 -or (Get-FileHash $output).Hash -ne $outputHash) {throw 'Existing export was not protected'}
+  if (@(Get-ChildItem -LiteralPath $dir -Filter '.pour-export-*.tmp' -Force).Count -ne 0) {throw 'Staged export was not cleaned up'}
+  Write-Host 'PASS: existing export protected and staging files cleaned'
   # Multiple asymmetric polygons exercise every priority direction.
   $prioritySource=Join-Path $dir 'priority-source.dipxml'
   $shapes=@(foreach ($xy in @(@(4,8),@(8,5),@(5,2),@(2,5),@(5,6),@(6,5))) {
