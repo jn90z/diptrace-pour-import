@@ -9,9 +9,9 @@
 
 This branch extends the Windows PowerShell 5.1 importer for DipTrace PCB Layout XML. Its goals are more faithful geometric evidence, safer handling of unsupported XML, lower computational and memory overhead, stronger destination preservation, and reproducible validation. It is a development candidate, not a new published release.
 
-**Status:** Synthetic Windows regression tests and the benchmark smoke test pass. Production DipTrace 5.3 export compatibility, assignment accuracy, GUI behavior and performance gains remain to be validated. No production designs or logs are included.
+**Status:** Synthetic Windows regression tests pass. Production DipTrace 5.3 export compatibility, assignment accuracy, GUI behavior and performance gains remain to be validated. No production designs or logs are included.
 
-## v1.3.0 release-candidate verification status (2026-12-04)
+## v1.3.0 release-candidate verification status
 
 The initialization stage is instrumented with per-stage timings (fingerprint
 compilation, destination load, baseline hash/snapshots, source load, pad
@@ -21,7 +21,7 @@ process peak working set, private memory, assignments and planned pour states.
 Its CSV output includes per-version medians and a required PCB preservation
 verification status. Export and verification duration is also captured. Older stable builds may leave new metrics empty; missing values are not zero.
 
-The [Windows regression workflow #47412643990](https://github.com/jn90z/diptrace-pour-import/actions/runs/47412643990) passed at commit `8c41201`, including the initialization and memory changes and updated benchmark harness. Full production GUI testing, actual 5.3 import/repour, net-by-net validation, comparative performance measurements and DRC sign-off remain mandatory release gates; a new version tag is not yet approved.
+The [Windows regression workflow](https://github.com/jn90z/diptrace-pour-import/actions/runs/47603220788) passed at coordinate refactoring commit `29839a7`. Full production GUI testing, actual 5.3 import/repour, net-by-net validation, comparative performance measurements and DRC sign-off remain release gates.
 See [production release checklist](docs/PRODUCTION-VALIDATION.md).
 
 ## 1. Summary compared with v1.2.1
@@ -173,7 +173,7 @@ The Windows GitHub Actions workflow runs:
 1. Embedded C# compilation and geometry regression: ring validity, arc subdivision, primitive bounds/area, union sampling and transformed coverage equivalence.
 2. XML helpers: unit conversions, ratline endpoint handling, fingerprint parity and mutation detection, weighted scoring and ambiguity.
 3. Synthetic end-to-end merges: automatic assignment, selective pour state, offsets, custom polygons, compound and rotated terminals, layer filtering, numeric trace endpoints, independent ratline evidence, existing PCB preservation, protected paths and Analyze Only.
-4. Local benchmark smoke test: both executions, reports, logs and input integrity.
+4. Release candidate packaging: an explicit runtime/documentation allowlist, archive extraction and SHA-256 verification. The local benchmark utility is available separately; it is not run by this branch's CI.
 5. PowerShell parser and PSScriptAnalyzer 1.24.0 checks for engine and GUI. Syntax and analyzer errors fail CI; warnings and informational findings are reported.
 
 [Verified Windows regression including benchmark enhancements](https://github.com/jn90z/diptrace-pour-import/actions/runs/47412643990) · [Current branch workflow runs](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml)
@@ -181,6 +181,8 @@ The Windows GitHub Actions workflow runs:
 The engine cleanup reduced analyzer findings from 36 to 27 (zero errors, seven warnings, twenty informational findings at the verified cleanup checkpoint). Remaining warnings include internal state-changing helpers, intentional diagnostic output and a public Priority parameter used indirectly. They are not suppressed wholesale.
 
 ## 10. Installation and production validation
+
+For a runtime-only candidate, open a successful [GitHub Actions run](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml) and download the `DipTrace-PourImporter-v1.3.0-rc` artifact. It contains the runtime ZIP and its SHA-256 checksum. The full development checkout is required for tests and linked development documentation.
 
 Download the [development ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/feature/coordinates.zip) and extract separately from the [stable release](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.2.1). Keep the two runtime scripts together. Windows PowerShell 5.1 and DipTrace PCB Layout are required; PSScriptAnalyzer is a CI dependency, not a runtime requirement.
 
@@ -224,7 +226,7 @@ The development branch retains exact coordinate transformations, caches prepared
 
 ### Net review report
 
-Use `-WriteReviewCsv` with `-AutoAssignNet` to generate `<OutputPath>.review.csv`. The GUI requests this automatically when automatic assignment is enabled. The CSV records planned decisions, including unresolved (HIGH) and competing (REVIEW) assignments, and is not a DRC certificate. Existing report files are not overwritten; choose a fresh output path for each run.
+Use `-WriteReviewCsv` with `-AutoAssignNet` to generate `<OutputPath>.review.csv`. The GUI requests this automatically for exports when automatic assignment is enabled; Analyze Only does not reserve the CSV filename. The CSV records planned decisions, including unresolved (HIGH) and competing (REVIEW) assignments, and is not a DRC certificate. Existing report files are not overwritten; choose a fresh output path for each run.
 
 ### Production release gate
 
@@ -234,4 +236,3 @@ Use `-WriteReviewCsv` with `-AutoAssignNet` to generate `<OutputPath>.review.csv
 - Leave ambiguous nets unassigned until reviewed by an engineer.
 - Do not publish a stable release until outstanding validation is recorded.
 
-CL198 has received positive initial user feedback in DipTrace; detailed DRC results and remaining board validation are pending.
