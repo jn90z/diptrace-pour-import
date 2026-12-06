@@ -105,8 +105,38 @@ function Get-Factor([string]$From,[string]$To) {
 #>
 function Num([double]$n) { return $n.ToString('G17',$culture) }
 
-# Assign spatial priorities to newly imported pours only.
-# Calculate a single transform shared by preflight and final conversion.
+<#
+.SYNOPSIS
+    Resolve the incoming geometry transform without modifying either XML document.
+.DESCRIPTION
+    Normalize declared units, scale about the source origin, then add the
+    selected origin translation and manual offsets. Preflight and conversion
+    must consume the same result to avoid divergent geometry.
+.PARAMETER source
+    Source PCB XML; supplies the scaling pivot.
+.PARAMETER target
+    Destination PCB XML; supplies the optional alignment origin.
+.PARAMETER factor
+    Declared source-to-target unit multiplier.
+.PARAMETER GeometryScale
+    Additional finite positive multiplier; nonunity requires a source origin.
+.PARAMETER OffsetX
+    Additive horizontal offset in destination units.
+.PARAMETER OffsetY
+    Additive vertical offset in destination units.
+.PARAMETER CoordinateAlignment
+    Preserve, Origins or Manual; only Origins adds the origin difference.
+.PARAMETER targetUnit
+    Destination unit label for diagnostics.
+.PARAMETER culture
+    Invariant numeric parsing culture.
+.OUTPUTS
+    PSCustomObject containing final factor, translation, origin nodes and
+    alternative offsets for preflight.
+.NOTES
+    Throws on missing required origins or nonfinite results. Emits diagnostics
+    through Report; does not write PCB files.
+#>
 function Get-CoordinateTransform {
   param(
     $source,
@@ -160,6 +190,47 @@ function Get-CoordinateTransform {
   }
 }
 
+<#
+.SYNOPSIS
+    Assign deterministic sequential priorities to newly imported pours.
+.DESCRIPTION
+    Sort by bounding-box center or polar coordinates. Radial modes group by
+    equal-width bands before sweeping by angle. Existing priorities are never
+    changed; collisions are reported for review.
+.PARAMETER priorityCandidates
+    New pour nodes, bounding-box centers and stable pour IDs.
+.PARAMETER PriorityStart
+    First new priority; the complete range must fit Int32.
+.PARAMETER PriorityDirection
+    Linear, circular or radial ordering mode.
+.PARAMETER CircularCenter
+    Destination outline bounds or displayed origin.
+.PARAMETER StartAngle
+    Sweep offset in degrees clockwise from positive Y.
+.PARAMETER RadialRotation
+    Sweep direction within radial bands.
+.PARAMETER RadialBands
+    Number of equal-width radial bands.
+.PARAMETER origin
+    Destination origin XML node.
+.PARAMETER sourceOrigin
+    Source origin XML node, used for diagnostics.
+.PARAMETER outline
+    Stored destination outline points.
+.PARAMETER bx
+    Destination outline X bounds.
+.PARAMETER by
+    Destination outline Y bounds.
+.PARAMETER CoordinateAlignment
+    Selected alignment mode for diagnostics.
+.PARAMETER existingPriorities
+    Lookup of priorities already used by destination pours.
+.PARAMETER culture
+    Numeric parsing culture.
+.NOTES
+    Mutates only candidate nodes and their temporary sorting metadata.
+    Throws if the range overflows or a required center is unavailable.
+#>
 function Set-SequentialPourPriority {
   param(
     $priorityCandidates,
@@ -236,7 +307,12 @@ function Set-SequentialPourPriority {
 
 <#
 .SYNOPSIS
-    Build a layer-specific signature invariant to cyclic vertex order and reversal. Round coordinates to six decimals; retain only the ordinal minimum candidate. This is not geometric equivalence.
+    Reject invalid or unsupported incoming polygon rings.
+.PARAMETER Pour
+    Candidate CopperPour element containing straight vertices.
+.NOTES
+    Uses compiled validation when available, otherwise PowerShell. Throws on
+    invalid geometry; does not repair or mutate the ring.
 #>
 function Assert-PourPolygon([System.Xml.XmlElement]$Pour) {
   $points=@($Pour.SelectNodes('./Points/Point'))
@@ -286,6 +362,16 @@ function Assert-PourPolygon([System.Xml.XmlElement]$Pour) {
     }
   }
 }
+<#
+.SYNOPSIS
+    Build a layer-specific signature invariant to cyclic order and reversal.
+.PARAMETER Pour
+    CopperPour element to fingerprint for duplicate detection.
+.OUTPUTS
+    String signature using coordinates rounded to six decimals.
+.NOTES
+    This is not geometric equivalence or a Boolean polygon union.
+#>
 function Get-PolygonSignature([System.Xml.XmlElement]$Pour) {
   $points = @($Pour.SelectNodes('./Points/Point'))
   if ($points.Count -lt 3) { throw 'A pour has fewer than three vertices.' }
@@ -561,8 +647,11 @@ using System;
 using System.Collections.Generic;
 // Geometry operates on interleaved X/Y doubles in destination document units.
 // Angles are radians. These routines produce evidence, not exported copper boundaries.
+/// <summary>Stateless geometry operations; coordinates use the caller's consistent units.</summary>
 public static class PourGeometryV2 {
+  /// <summary>Apply the resolved affine transform to one coordinate.</summary>
   public static double TransformCoordinate(double value, double scale, double translation) { return value * scale + translation; }
+  /// <summary>Compute axis-aligned bounds from interleaved X/Y coordinates.</summary>
   public static double[] Bounds(double[] xy) {
     double minX=double.PositiveInfinity,minY=double.PositiveInfinity,maxX=double.NegativeInfinity,maxY=double.NegativeInfinity;
     for(int i=0;i<xy.Length;i+=2) {
@@ -577,6 +666,7 @@ public static class PourGeometryV2 {
   private const double CoincidentVertexTolerance = 1e-12;
   // Three-point circular arc, traversed from A through M to B.
   // Tolerance is maximum chord sagitta in document units.
+  /// <summary>Approximate a supported three-point arc using bounded chord subdivision.</summary>
   public static double[] SubdivideArc(double ax,double ay,double mx,double my,double bx,double by,double tolerance) {
     if(!(tolerance>0) || double.IsInfinity(tolerance)) throw new ArgumentException("Invalid arc tolerance");
     // Solve the circumcenter relative to A to reduce cancellation from large offsets.
@@ -610,6 +700,7 @@ public static class PourGeometryV2 {
   }
 
   // Validate a simple straight-edged ring; allow one repeated closing vertex.
+  /// <summary>Return a validation error for an invalid straight polygon ring.</summary>
   public static string ValidateRing(double[] xy) {
     int n=xy.Length/2;
     if (n<3 || xy.Length%2!=0) return "Too few polygon vertices";
@@ -639,15 +730,18 @@ public static class PourGeometryV2 {
     }
     return null;
   }
+  /// <summary>Compute the signed orientation of three points.</summary>
   private static double Orient(double ax,double ay,double bx,double by,double cx,double cy) {
     return (bx-ax)*(cy-ay)-(by-ay)*(cx-ax);
   }
+  /// <summary>Test whether two orientation values have opposite signs or include zero.</summary>
   private static bool OppositeOrZero(double a,double b) {
     return (a<=0 && b>=0)||(a>=0 && b<=0);
   }
 
   // Strict interior test: points within the historical boundary tolerance are excluded.
   // The half-open ray crossing rule avoids counting a shared vertex twice.
+  /// <summary>Test strict polygon containment, excluding the boundary.</summary>
   public static bool Inside(double[] xy, double x, double y) {
     bool inside=false;
     int n=xy.Length/2;
@@ -683,6 +777,7 @@ public static class PourGeometryV2 {
     }
   }
   // Deterministic 16 x 16 cell-center samples in pad-local coordinates.
+  /// <summary>Generate deterministic local pad sampling points.</summary>
   public static double[] LocalSamples(double w,double h,string shape,double corner) {
     var samples=new List<double>(512);
     double rr=Math.Min(w,h)/2;
@@ -703,6 +798,7 @@ public static class PourGeometryV2 {
   }
   // Polygonal approximation of supported primitive copper shapes.
   // Ellipses use 64 vertices; rounded corners use 16 intervals per quadrant.
+  /// <summary>Generate a local polygon approximation of a supported pad primitive.</summary>
   public static double[] PrimitiveRing(double w,double h,string shape,double corner) {
     if(!(w>0)||!(h>0)||double.IsInfinity(w)||double.IsInfinity(h))
       throw new ArgumentException("Invalid primitive dimensions");
@@ -734,6 +830,7 @@ public static class PourGeometryV2 {
   }
   // Sample the union of simple polygon rings on a common, bounded grid.
   // Count each cell once, even where copper surfaces overlap. This is not Boolean polygon union.
+  /// <summary>Sample the union of local rings without counting overlap twice.</summary>
   public static double[] UnionSamples(double[][] rings, int resolution) {
     if(rings==null || rings.Length==0 || resolution<1 || resolution>256)
       throw new ArgumentException("Invalid union sampling input");
@@ -758,6 +855,7 @@ public static class PourGeometryV2 {
     }
     return result.ToArray();
   }
+  /// <summary>Rotate and translate local samples into board coordinates.</summary>
   public static double[] TransformSamples(double[] local,double x,double y,double angle) {
     double[] result=new double[local.Length];
     double c=Math.Cos(angle),sn=Math.Sin(angle);
@@ -768,10 +866,12 @@ public static class PourGeometryV2 {
     }
     return result;
   }
+  /// <summary>Generate transformed samples for a supported pad primitive.</summary>
   public static double[] Samples(double x,double y,double w,double h,double angle,string shape,double corner) {
     return TransformSamples(LocalSamples(w,h,shape,corner),x,y,angle);
   }
   // Transform shared local samples on demand, without allocating a per-pad array.
+  /// <summary>Estimate coverage by transforming local samples during evaluation.</summary>
   public static double CoverageTransformed(double[] xy,double[] local,double x,double y,double angle) {
     if(local.Length==0) return -1;
     double c=Math.Cos(angle),sn=Math.Sin(angle);
@@ -782,6 +882,7 @@ public static class PourGeometryV2 {
     }
     return inside/(double)(local.Length/2);
   }
+  /// <summary>Estimate the fraction of sample points strictly inside a polygon.</summary>
   public static double Coverage(double[] xy,double[] samples) {
     if(samples.Length==0) return -1;
     int inside=0;
@@ -789,6 +890,7 @@ public static class PourGeometryV2 {
     return inside/(double)(samples.Length/2);
   }
   // Minimum Euclidean distance to a finite polygon edge, using clamped projection.
+  /// <summary>Measure minimum distance to a polygon boundary.</summary>
   public static double Depth(double[] xy,double x,double y) {
     double nearest=double.PositiveInfinity;
     for(int i=0;i<xy.Length;i+=2) {
@@ -802,6 +904,7 @@ public static class PourGeometryV2 {
   }
   // Clip a segment by splitting at edge intersections and testing interval midpoints.
   // Returned length measures the centerline, not exact copper contact area.
+  /// <summary>Measure the portion of a segment centerline inside a polygon.</summary>
   public static double Length(double[] xy,double ax,double ay,double bx,double by) {
     double dx=bx-ax,dy=by-ay,length=Math.Sqrt(dx*dx+dy*dy);
     if(length==0) return 0;
@@ -832,6 +935,18 @@ public static class PourGeometryV2 {
 '@ -ErrorAction Stop
   $script:compiledGeometry=$true
 } catch { Write-Warning "Compiled geometry unavailable; using PowerShell fallback: $($_.Exception.Message)" }
+<#
+.SYNOPSIS
+    Test strict point containment using the interpreted geometry fallback.
+.NOTES
+    Boundary points are excluded; vertices are in destination units.
+#>
+<#
+.SYNOPSIS
+    Dispatch point containment to compiled geometry or the fallback.
+.OUTPUTS
+    Boolean; boundary points are excluded.
+#>
 function Test-InsidePowerShell($vertices,[double]$x,[double]$y) {
   $inside=$false
   for ($i=0;$i -lt $vertices.Count;$i++) {
@@ -852,6 +967,13 @@ function Test-InsidePowerShell($vertices,[double]$x,[double]$y) {
   return $inside
 }
 
+<#
+.SYNOPSIS
+    Cache the current polygon as interleaved doubles for compiled geometry.
+.NOTES
+    Updates script-scoped cache by reference identity. Callers must not mutate
+    the cached vertex collection in place.
+#>
 function Update-PolygonCache($vertices) {
     # Cache only the current polygon, never a board-wide collection.
     if (-not [object]::ReferenceEquals($script:lastVertices,$vertices)) {
@@ -908,7 +1030,15 @@ function Get-InsideLength($vertices,$a,$b) {
 }
 <#
 .SYNOPSIS
-    Collect top-layer trace segments and same-net ratlines with resolvable pad endpoints. Return evidence records with endpoints, width, net and route identity.
+    Resolve a ratline endpoint from stored coordinates or its pad anchor.
+.PARAMETER ratline
+    Ratline XML element.
+.PARAMETER endpoint
+    Endpoint number used to select X and Y attributes.
+.PARAMETER pad
+    Fallback pad evidence record when both coordinates are absent.
+.OUTPUTS
+    Coordinate record; incomplete or nonfinite stored coordinates throw.
 #>
 function Get-RatlineEndpoint($ratline,[int]$endpoint,$pad) {
   $xa="X$endpoint"
@@ -920,6 +1050,16 @@ function Get-RatlineEndpoint($ratline,[int]$endpoint,$pad) {
   if ([double]::IsNaN($x) -or [double]::IsInfinity($x) -or [double]::IsNaN($y) -or [double]::IsInfinity($y)) {throw 'Nonfinite ratline endpoint'}
   return [pscustomobject]@{X=$x;Y=$y}
 }
+<#
+.SYNOPSIS
+    Collect supported top-layer traces and same-net ratlines.
+.PARAMETER doc
+    Destination PCB XML, read only.
+.PARAMETER pads
+    Pad evidence lookup used to resolve route endpoints.
+.OUTPUTS
+    Route records containing endpoints, width, net and route identity.
+#>
 function Get-RouteEvidence($doc,$pads) {
   $routes=New-Object 'System.Collections.Generic.List[object]'
   $tolerance=0.001*(Get-Factor 'mm' (Get-DocumentUnit $doc))
@@ -1065,11 +1205,13 @@ function Get-PadEdgeDepth($vertices,$pad) {
 }
 <#
 .SYNOPSIS
-    Geometric Evidence Net Assignment (algorithm version 2.0).
-    Evaluate enclosed pads and route evidence in conservative precedence order. Return a decision object containing net ID, name, evidence, location and review rationale. Never infer thermal intent from geometry alone.
+    Estimate the fraction of a pad copper surface contained by a pour.
+.DESCRIPTION
+    Deterministic cell-center sampling accounts for supported local offsets
+    and compound surfaces. Unsupported geometry retains center-only evidence.
+.OUTPUTS
+    Double fraction, or -1 when coverage cannot be estimated.
 #>
-# Estimate coverage using deterministic cell-center sampling in pad-local coordinates.
-# Unsupported shapes retain center-only evidence; supported offsets affect copper coverage only.
 function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   $p=$pad.Surface
   # Compound coverage is available only when every constituent shape is supported.
@@ -1144,6 +1286,16 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
   return ($inside/[double]$total)
 }
 # Build conservative bounds once. Unsupported pads retain their center evidence.
+<#
+.SYNOPSIS
+    Build a conservative spatial lookup for pad or route evidence.
+.PARAMETER records
+    Evidence records in destination coordinates.
+.PARAMETER Routes
+    Interpret records as routes rather than pads.
+.OUTPUTS
+    Record collection and optional compiled bounds index.
+#>
 function New-EvidenceIndex($records,[switch]$Routes) {
   $records=@($records)
   $index=$null
@@ -1178,6 +1330,12 @@ function New-EvidenceIndex($records,[switch]$Routes) {
   }
   return [pscustomobject]@{Records=$records;Index=$index}
 }
+<#
+.SYNOPSIS
+    Retrieve evidence whose conservative bounds overlap a query rectangle.
+.NOTES
+    Without a compiled index, returns all records; callers still apply exact tests.
+#>
 function Get-NearbyEvidence($index,$xs,$ys) {
   if ($null -eq $index.Index) {return $index.Records}
   foreach ($i in $index.Index.Query($xs.Minimum,$xs.Maximum,$ys.Minimum,$ys.Maximum)) {$index.Records[$i]}
@@ -1192,6 +1350,16 @@ function Get-NearbyEvidence($index,$xs,$ys) {
     Neither classifier may modify destination PCB objects.
 #>
 $script:routeProfile=@{IndexTicks=0L;MetricTicks=0L;ConnectivityTicks=0L;Candidates=0L;Contained=0L;Pours=0L}
+<#
+.SYNOPSIS
+    Collect evidence once for both GENA classifiers.
+.DESCRIPTION
+    Enclosed anchors, sampled coverage, clipped routes and connectivity are
+    distinct evidence categories. Uses script-scoped indexes and updates
+    route profiling counters. Destination PCB objects remain read only.
+.OUTPUTS
+    Shared evidence record consumed by both classifiers.
+#>
 function Get-SharedPourEvidence($pour) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
@@ -1488,6 +1656,12 @@ Report "Source: $sourceFull"
 Report "Output: $outputFull"
 Report "Log: $logPath"
 # Load independent source and destination documents; preserve a verification baseline.
+<#
+.SYNOPSIS
+    Reparse a node without insignificant whitespace for integrity comparison.
+.NOTES
+    Formatting normalization only, not full XML canonicalization.
+#>
 function Canonical([System.Xml.XmlNode]$Node) {
   $copy=New-Object System.Xml.XmlDocument
   $copy.PreserveWhitespace=$false
@@ -1499,6 +1673,12 @@ function Canonical([System.Xml.XmlNode]$Node) {
     $reader.Dispose()
   }
 }
+<#
+.SYNOPSIS
+    Compile the streaming XML fingerprint helper if not already loaded.
+.NOTES
+    The caller controls fallback handling; the helper owns no persistent streams.
+#>
 function Initialize-XmlFingerprintEngine {
   if ('PourXmlFingerprint' -as [type]) {return}
   Add-Type -ReferencedAssemblies @('System.dll','System.Xml.dll') -TypeDefinition @'
@@ -1507,7 +1687,9 @@ using System.IO;
 using System.Xml;
 using System.Text;
 using System.Security.Cryptography;
+/// <summary>Streaming XML integrity fingerprint with scoped resource ownership.</summary>
 public static class PourXmlFingerprint {
+  /// <summary>Stream normalized XML into SHA-256 without retaining a serialized copy.</summary>
   public static string Compute(XmlNode root) {
     var settings = new XmlWriterSettings {
       Encoding = new UTF8Encoding(false), OmitXmlDeclaration = true,
@@ -1660,6 +1842,12 @@ $reviewList=New-Object 'System.Collections.Generic.List[string]'
 $reviewRows=New-Object 'System.Collections.Generic.List[object]'
 if ($factor -ne 1 -and -not $AllowUnitConversion) { throw "Units differ ($sourceUnit -> $targetUnit). Re-run with -AllowUnitConversion after checking coordinate origins." }
 # Shared coordinate transform for preflight and exported polygon vertices.
+<#
+.SYNOPSIS
+    Apply a resolved scale and translation to one coordinate.
+.OUTPUTS
+    Double in destination units.
+#>
 function Convert-CoordinateValue([double]$Value,[double]$Scale,[double]$Translation) {
   return ($Value*$Scale+$Translation)
 }
