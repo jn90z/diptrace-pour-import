@@ -72,14 +72,14 @@ Use `-AnalyzeOnly` to evaluate a planned import without writing PCB XML. Omit `-
 | GeometryScale | 1 | Additional scale about the source XML origin |
 | OffsetX / OffsetY | 0 | Additive offsets in destination units |
 | AllowUnitConversion | Off | Permit differing declared XML units |
-| AutoAssignNet | Off (CLI) | Enable conservative net inference |
-| SequentialPriority | Off (CLI) | Assign sequential priorities to new pours |
+| AutoAssignNet | On | Enable conservative net inference; use -DisableAutoAssignNet to opt out |
+| SequentialPriority | On | Assign sequential priorities; use -DisableSequentialPriority to opt out |
 | PriorityStart | 100 | First sequential priority |
 | PriorityDirection | LeftToRight | Spatial ordering |
 | AnalyzeOnly | Off | Preview without PCB export |
 | WriteReviewCsv | Off (CLI) | Write planned assignment review CSV |
 
-The GUI enables automatic net assignment and sequential priorities by default. See script help for additional options.
+Both GUI and CLI enable automatic net assignment and sequential priorities by default. See script help for additional options.
 
 ### Copper settings
 
