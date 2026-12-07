@@ -81,7 +81,7 @@ try {
   foreach ($direction in @('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')) {
     $updatedPath=Join-Path $directory "$direction.dipxml"
     $center=if ($direction -eq 'Counterclockwise') {'Origin'} else {'Outline'}
-    Invoke-ExistingUpdate $inputPath $updatedPath @('-PriorityStart','200','-PriorityDirection',$direction,'-CircularCenter',$center,'-StartAngle','90','-RadialBands','3','-RadialRotation','Counterclockwise')
+    Invoke-ExistingUpdate $inputPath $updatedPath @('-DisableAutoAssignNet','-PriorityStart','200','-PriorityDirection',$direction,'-CircularCenter',$center,'-StartAngle','90','-RadialBands','3','-RadialRotation','Counterclockwise')
     [xml]$updated=Get-Content -LiteralPath $updatedPath -Raw
     Assert-OnlyPourSettingsChanged $original $updated
     $updatedPours=$updated.SelectNodes($xpath)
@@ -96,9 +96,9 @@ try {
     & $verifier -OriginalPath $referencePath -MergedPath $updatedPath -PriorityStart 200 -PriorityDirection $direction -CircularCenter $center -StartAngle 90 -RadialBands 3 -RadialRotation Counterclockwise
   }
 
-  foreach ($mode in @('NetOnly','Combined')) {
+  foreach ($mode in @('NetOnly','Defaults')) {
     $updatedPath=Join-Path $directory "$mode.dipxml"
-    $options=@('-AutoAssignNet','-WriteReviewCsv')
+    $options=@('-WriteReviewCsv')
     if ($mode -eq 'NetOnly') {$options+='-DisableSequentialPriority'}
     Invoke-ExistingUpdate $inputPath $updatedPath $options
     [xml]$updated=Get-Content -LiteralPath $updatedPath -Raw
@@ -123,7 +123,7 @@ try {
   }
 
   $preview=Join-Path $directory 'preview.dipxml'
-  Invoke-ExistingUpdate $inputPath $preview @('-AnalyzeOnly','-AutoAssignNet','-PriorityStart','300')
+  Invoke-ExistingUpdate $inputPath $preview @('-AnalyzeOnly','-PriorityStart','300')
   if (Test-Path -LiteralPath $preview) {throw 'Analyze Only published an output.'}
   $diagnostic=Get-ChildItem -LiteralPath $directory -Filter 'preview.dipxml.*.log' | Get-Content -Raw
   if ($diagnostic -notmatch 'prioritiesChanged=4; netsChanged=1' -or $diagnostic -notmatch 'ANALYSIS COMPLETE') {
@@ -134,7 +134,7 @@ try {
   $previousPreference=$ErrorActionPreference
   try {
     $ErrorActionPreference='Continue'
-    & $engineHost -NoProfile -ExecutionPolicy Bypass -File $engine -UpdateExistingPours -TargetPath $inputPath -OutputPath $invalid -DisableSequentialPriority 2>&1 | Out-Null
+    & $engineHost -NoProfile -ExecutionPolicy Bypass -File $engine -UpdateExistingPours -TargetPath $inputPath -OutputPath $invalid -DisableSequentialPriority -DisableAutoAssignNet 2>&1 | Out-Null
     $invalidExit=$LASTEXITCODE
     & $engineHost -NoProfile -ExecutionPolicy Bypass -File $engine -UpdateExistingPours -TargetPath $inputPath -OutputPath $inputPath 2>&1 | Out-Null
     $overwriteExit=$LASTEXITCODE

@@ -11,17 +11,17 @@
     Source PCB XML containing shapes or pours.
 .PARAMETER UpdateExistingPours
     Update the existing pours in TargetPath without a separate source. Sequential
-    priority starts enabled. Specify AutoAssignNet to also evaluate existing nets.
+    priority and automatic net assignment are enabled by default.
 .PARAMETER OutputPath
     New output filename; existing files are rejected.
 .PARAMETER AutoAssignNet
-    Enable conservative top-layer net inference. Default on for imports.
+    Enable conservative top-layer net inference (default on).
 .PARAMETER SequentialPriority
     Assign sequential priorities to the pours in the selected operation (default on).
 .PARAMETER CircularCenter
     Use destination outline point bounds or the displayed DipTrace origin.
 .PARAMETER AnalyzeOnly
-    Report planned changes without exporting PCB XML.
+    Report planned changes without exporting PCB XML (default off).
 .EXAMPLE
     .\Merge-DipTracePours.ps1 -TargetPath board.dipxml -SourcePath shapes.dipxml -OutputPath merged.dipxml -AutoAssignNet
 .EXAMPLE
@@ -68,7 +68,6 @@ param(
 )
 $updating=$PSCmdlet.ParameterSetName -eq 'Update'
 if ($updating -and -not $UpdateExistingPours) {throw 'Enable UpdateExistingPours to update this PCB.'}
-if ($updating -and -not $PSBoundParameters.ContainsKey('AutoAssignNet')) {$AutoAssignNet=$false}
 if ($DisableAutoAssignNet) {$AutoAssignNet = $false}
 if ($DisableSequentialPriority) {$SequentialPriority = $false}
 Set-StrictMode -Version Latest

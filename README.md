@@ -102,17 +102,17 @@ CLI settings use inches by default; `-SettingsUnits` supports inch, mm, mil or t
 
 1. Export the PCB, including its copper pours, from DipTrace as PCB Layout XML.
 2. In the importer, choose **Update existing pours** and select that PCB XML and a new output filename.
-3. Set **Assign sequential pour priorities** and choose a start value and ordering mode. Check **Auto Net Assignment** to also evaluate existing top-layer net assignments. You can turn off priorities to run net assignment alone.
+3. Choose a priority start value and ordering mode. Clear either assignment checkbox to run the other operation by itself.
 4. Use **Analyze Only** to review the planned changes. Export when ready, then open the result in DipTrace, repour and run DRC.
 
-Priority assignment starts enabled at 100, left to right. The existing six ordering modes and circular/radial controls are available. Net assignment starts off in this mode. When enabled, GENA v2 applies clear top-layer results and reports competing, unresolved or unsupported cases for review while retaining their stored net. The output preserves pour IDs, order, outlines, settings and non-pour PCB data. Priority or net changes invalidate cached fills on affected layers for repour.
+**Assign sequential pour priorities** and **Auto Net Assignment** start on, and **Analyze Only** starts off. Priority assignment starts at 100, left to right. The existing six ordering modes and circular/radial controls are available. GENA v2 applies clear top-layer results and reports competing, unresolved or unsupported cases for review while retaining their stored net. The output preserves pour IDs, order, outlines, settings and non-pour PCB data. Priority or net changes invalidate cached fills on affected layers for repour.
 
 ```powershell
 .\Merge-DipTracePours.ps1 -UpdateExistingPours -TargetPath '.\board.dipxml' `
   -OutputPath '.\reordered.dipxml' -PriorityStart 100 -PriorityDirection Clockwise
 ```
 
-Add `-AutoAssignNet` to include net assignment and `-WriteReviewCsv` to save review results. For net assignment alone, use `-AutoAssignNet -DisableSequentialPriority`.
+Use `-DisableAutoAssignNet` for priority assignment alone or `-DisableSequentialPriority` for net assignment alone. Add `-AnalyzeOnly` to preview or `-WriteReviewCsv` to save review results.
 
 ## Coordinate alignment
 
