@@ -61,10 +61,12 @@ function Add-FileRow([string]$caption,[int]$y,[string]$key,[string]$filter) {
    if ($key -eq 'Output') {
      $dialog=New-Object Windows.Forms.SaveFileDialog
      $dialog.Filter=$filter
+     # The engine requires a fresh output path and reports conflicts in the log.
+     $dialog.OverwritePrompt=$false
      $dialog.FileName=if ($operation.SelectedIndex -eq 1) {'updated_pours.dipxml'} else {'merged_pours.dipxml'}
    }
    else {$dialog=New-Object Windows.Forms.OpenFileDialog;$dialog.Filter=$filter}
-   try { if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { $tb.Text=$dialog.FileName } } finally { $dialog.Dispose() }
+   try { if ($dialog.ShowDialog($form) -eq [Windows.Forms.DialogResult]::OK) { $tb.Text=$dialog.FileName } } finally { $dialog.Dispose() }
  }.GetNewClosure())
  $fields[$key]=$tb
  $fileRows[$key]=@($label,$tb,$btn)
@@ -305,8 +307,12 @@ $verboseBox.AutoSize=$true;
 $form.Controls.Add($verboseBox)
 $progress=New-Object Windows.Forms.ProgressBar;
 $progress.Location=New-Object Drawing.Point(18,722);
-$progress.Size=New-Object Drawing.Size(737,18);
+$progress.Size=New-Object Drawing.Size(220,18);
 $form.Controls.Add($progress)
+$runStatus=New-Object Windows.Forms.Label
+$runStatus.Location=New-Object Drawing.Point(250,722)
+$runStatus.AutoSize=$true
+$form.Controls.Add($runStatus)
 $log=New-Object Windows.Forms.RichTextBox;
 $log.Multiline=$true;
 $log.ReadOnly=$true;
@@ -347,7 +353,7 @@ function Add-LogLine([string]$line) {
   switch -Regex ($line) {
     'ERROR|\[HIGH\]|remains unassigned|\bDecision:\s*Unassigned|\bFAILED\b|\binvalid=[1-9]\d*|ParserError|Exception|Cannot overwrite|Cannot convert' {$color=[Drawing.Color]::FromArgb(255,85,85);break}
     'WARNING|\[REVIEW\]|duplicates=[1-9]\d*|unresolved=[1-9]\d*|DRC REVIEW SUMMARY:\s*[1-9]\d*|Completed with warnings|review required' {$color=[Drawing.Color]::FromArgb(255,218,85);break}
-    'verification.*pass|\bPASS(?:ED)?\b|\bPour\s+\d+\s+assigned\b|\bDecision:\s*(?!Unassigned)\S|ANALYSIS COMPLETE|Merge complete|\bSUCCESS\b|DRC REVIEW SUMMARY:\s*0\b' {$color=[Drawing.Color]::FromArgb(80,232,120);break}
+    'verification.*pass|\bPASS(?:ED)?\b|\bPour\s+\d+\s+assigned\b|\bDecision:\s*(?!Unassigned)\S|ANALYSIS COMPLETE|Merge complete|Update complete|\bSUCCESS\b|DRC REVIEW SUMMARY:\s*0\b' {$color=[Drawing.Color]::FromArgb(80,232,120);break}
     'PROGRESS|Starting merge|SUMMARY|Net assignment:' {$color=[Drawing.Color]::FromArgb(100,181,246);break}
   }
   if ($log.TextLength -gt 1000000) {
@@ -492,13 +498,15 @@ $run.Add_Click({
   if ($script:mergeActive) {return}
   $script:mergeActive=$true
   $run.Enabled=$false
+  $progress.Value=0
+  $runStatus.Text='Preparing...'
   # Preserve individual enabled states, including mode-dependent controls.
   $controlStates=@{}
   $optionsPath=$null
   $preferencesPath=$null
   try {
     foreach ($control in $form.Controls) {
-      if ($control -eq $log -or $control -eq $progress -or $control -eq $run) {continue}
+      if ($control -eq $log -or $control -eq $progress -or $control -eq $runStatus -or $control -eq $run) {continue}
       $controlStates[$control]=$control.Enabled
       $control.Enabled=$false
     }
@@ -508,6 +516,7 @@ $run.Add_Click({
     $update=$script:editingExisting
     $requiredFields=if ($update) {@('Target','Output')} else {@('Target','Source','Output')}
     foreach ($key in $requiredFields) { if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) { throw "Select $key file first." } }
+    if (Test-Path -LiteralPath $fields['Output'].Text) {throw 'Output already exists. Choose a new filename to avoid overwriting prior work.'}
     if ($update -and -not ($seq.Checked -or $auto.Checked)) {throw 'Enable sequential priority or automatic net assignment.'}
     $startMessage=if ($update) {'Starting existing pour update...'} else {'Starting merge...'}
     Add-LogLine $startMessage
@@ -564,7 +573,12 @@ $run.Add_Click({
       if ($options) {
         $preferencesDialog=New-PadPreferenceDialog $form.Font $options
         try {
-          if ($preferencesDialog.Form.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK) {Add-LogLine 'Merge cancelled.';return}
+          if ($preferencesDialog.Form.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK) {
+            $runStatus.Text='Merge cancelled.'
+            Add-LogLine $runStatus.Text
+            Update-LogView
+            return
+          }
           $selections=@(Get-PadPreferenceSelections $preferencesDialog)
         } finally {$preferencesDialog.Form.Dispose()}
         if ($selections.Count) {
@@ -574,7 +588,7 @@ $run.Add_Click({
         }
       }
     }
-    $progress.Value=0
+    $runStatus.Text='Running...'
     $script:hasWarnings=$false
     $script:refreshTimer=[Diagnostics.Stopwatch]::StartNew()
     # A fresh process isolates XML allocations from the persistent GUI.
@@ -593,11 +607,14 @@ $run.Add_Click({
     $message=if ($analyzeOnly) {'Analysis complete. No PCB exported.'}
     elseif ($update) {'Update complete. Open the new PCB XML in DipTrace, repour and run DRC.'}
     else {'Merge complete. Verify the new board in DipTrace and run DRC.'}
-    $status=if ($script:hasWarnings) {'Completed with warnings'} else {'Success'}
-    Add-LogLine "$status - $message"
+    $runStatus.Text=if ($script:hasWarnings) {'Completed with warnings. See the log.'} else {'Completed.'}
+    Add-LogLine $message
     Update-LogView
-    [Windows.Forms.MessageBox]::Show($message,$status) | Out-Null
-  } catch { Add-LogLine "ERROR: $($_.Exception.Message)";Update-LogView;[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Copper pour error') | Out-Null }
+  } catch {
+    $runStatus.Text='Failed. See the log.'
+    Add-LogLine "ERROR: $($_.Exception.Message)"
+    Update-LogView
+  }
   # Restore mode-dependent states on success, validation failure or child failure.
   finally {
     foreach ($tempPath in @($optionsPath,$preferencesPath)) {

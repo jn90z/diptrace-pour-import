@@ -48,6 +48,8 @@ No separate compiler, Python installation or PSScriptAnalyzer installation is re
 
 The original files are not overwritten. Choose a fresh output filename for each export.
 
+The importer shows completion, warnings and errors beside the progress bar and in the log. File selection and pad preferences still open their own windows.
+
 ## Command-line usage
 
 ```powershell
