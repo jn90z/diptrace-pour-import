@@ -12,9 +12,9 @@
 .PARAMETER OutputPath
     New output filename; existing files are rejected.
 .PARAMETER AutoAssignNet
-    Enable conservative top-layer net inference.
+    Enable conservative top-layer net inference (default on).
 .PARAMETER SequentialPriority
-    Assign priorities to newly imported pours only.
+    Assign priorities to newly imported pours only (default on).
 .PARAMETER CircularCenter
     Use destination outline point bounds or the displayed DipTrace origin.
 .PARAMETER AnalyzeOnly
@@ -40,7 +40,8 @@ param(
   [double]$MinimumArea = 0,
   [double]$SpokeWidth = 0.013,
   [int]$Priority = 0,
-  [switch]$SequentialPriority,
+  [switch]$SequentialPriority = $true,
+  [switch]$DisableSequentialPriority,
   [ValidateRange(0,2147483647)][int]$PriorityStart = 100,
   [ValidateSet('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')][string]$PriorityDirection = 'LeftToRight',
   [ValidateSet('Outline','Origin')][string]$CircularCenter='Outline',
@@ -56,8 +57,11 @@ param(
   [switch]$AnalyzeOnly,
   [switch]$WriteReviewCsv,
   [ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
-  [switch]$AutoAssignNet
+  [switch]$AutoAssignNet = $true,
+  [switch]$DisableAutoAssignNet
 )
+if ($DisableAutoAssignNet) {$AutoAssignNet = $false}
+if ($DisableSequentialPriority) {$SequentialPriority = $false}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $culture = [System.Globalization.CultureInfo]::InvariantCulture
