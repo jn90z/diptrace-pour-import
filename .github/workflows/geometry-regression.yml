@@ -24,6 +24,9 @@ jobs:
       - name: Existing copper pour updates
         shell: powershell
         run: .\tests\Test-ExistingPourUpdate.ps1
+      - name: Two-layer copper pours
+        shell: powershell
+        run: .\tests\Test-TwoLayerPours.ps1
       - name: Function documentation coverage
         shell: powershell
         run: |

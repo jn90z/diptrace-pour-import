@@ -99,19 +99,21 @@ try {
   foreach ($mode in @('NetOnly','Defaults')) {
     $updatedPath=Join-Path $directory "$mode.dipxml"
     $options=@('-WriteReviewCsv')
-    if ($mode -eq 'NetOnly') {$options+='-DisableSequentialPriority'}
+    if ($mode -eq 'NetOnly') {$options+=@('-DisableSequentialPriority','-ReplaceExistingNets')}
     Invoke-ExistingUpdate $inputPath $updatedPath $options
     [xml]$updated=Get-Content -LiteralPath $updatedPath -Raw
     Assert-OnlyPourSettingsChanged $original $updated
     $updatedPours=$updated.SelectNodes($xpath)
-    if ($updatedPours[0].GetAttribute('NetId') -ne '0' -or $updatedPours[1].GetAttribute('NetId') -ne '0' -or
+    $expectedTopNet=if ($mode -eq 'NetOnly') {'0'} else {'1'}
+    if ($updatedPours[0].GetAttribute('NetId') -ne $expectedTopNet -or $updatedPours[1].GetAttribute('NetId') -ne '0' -or
         $updatedPours[2].GetAttribute('NetId') -ne '1' -or $updatedPours[3].GetAttribute('NetId') -ne '0') {
       throw 'Clear, unresolved, unsupported or non-top net handling was incorrect.'
     }
     if ($updatedPours[0].HasAttribute('Poured') -or $updatedPours[0].GetAttribute('RegionsDone') -ne 'N' -or
         $updatedPours[2].GetAttribute('Poured') -eq 'Y') {throw 'Affected top-layer fills were not invalidated.'}
     $review=@(Import-Csv -LiteralPath "$updatedPath.review.csv")
-    if (($review.PourId -join ',') -ne '21,3' -or @($review | Where-Object Reason -notmatch 'retained').Count -ne 0) {
+    $expectedReview=if ($mode -eq 'NetOnly') {'5,21,3'} else {'12,5,21,3'}
+    if (($review.PourId -join ',') -ne $expectedReview -or @($review | Where-Object Reason -notmatch 'retained').Count -ne 0) {
       throw 'Unresolved and unsupported decisions were not reported.'
     }
     if ($mode -eq 'NetOnly') {
@@ -126,7 +128,7 @@ try {
   Invoke-ExistingUpdate $inputPath $preview @('-AnalyzeOnly','-PriorityStart','300')
   if (Test-Path -LiteralPath $preview) {throw 'Analyze Only published an output.'}
   $diagnostic=Get-ChildItem -LiteralPath $directory -Filter 'preview.dipxml.*.log' | Get-Content -Raw
-  if ($diagnostic -notmatch 'prioritiesChanged=4; netsChanged=1' -or $diagnostic -notmatch 'ANALYSIS COMPLETE') {
+  if ($diagnostic -notmatch 'prioritiesChanged=4; netsChanged=0' -or $diagnostic -notmatch 'ANALYSIS COMPLETE') {
     throw 'Analyze Only did not report the planned priority and net updates.'
   }
 
