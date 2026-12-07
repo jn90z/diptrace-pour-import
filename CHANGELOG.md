@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.3.1
+- Enable automatic net assignment and sequential priorities by default in the CLI, matching the GUI.
+- Preserve explicit opt-outs in both interfaces.
+- Add synthetic regression checks for default settings and opt-outs.
+- Run regression checks on main and the maintenance branch.
+
 ## v1.3.0 — 2026-12-06
 
 ### Added

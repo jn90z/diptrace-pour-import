@@ -1,6 +1,6 @@
 # DipTrace Copper Pour Importer
 
-**Version 1.3.0 | DipTrace 5.3 | Windows PowerShell 5.1**
+**Version 1.3.1 | DipTrace 5.3 | Windows PowerShell 5.1**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -8,7 +8,11 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 [Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [Source ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) · [Changelog](CHANGELOG.md)
 
-## What's new in v1.3.0
+## What's new in v1.3.1
+
+Automatic net assignment and sequential priorities are now enabled by default in both interfaces. Explicit opt-out switches remain available.
+
+## v1.3.0 improvements
 
 - Improved GENA v2 electrical and geometric evidence while retaining the existing scoring policy.
 - Coordinate alignment preflight, additional geometry scaling and manual offsets.
@@ -72,14 +76,14 @@ Use `-AnalyzeOnly` to evaluate a planned import without writing PCB XML. Omit `-
 | GeometryScale | 1 | Additional scale about the source XML origin |
 | OffsetX / OffsetY | 0 | Additive offsets in destination units |
 | AllowUnitConversion | Off | Permit differing declared XML units |
-| AutoAssignNet | Off (CLI) | Enable conservative net inference |
-| SequentialPriority | Off (CLI) | Assign sequential priorities to new pours |
+| AutoAssignNet | On | Enable conservative net inference; use -DisableAutoAssignNet to opt out |
+| SequentialPriority | On | Assign sequential priorities; use -DisableSequentialPriority to opt out |
 | PriorityStart | 100 | First sequential priority |
 | PriorityDirection | LeftToRight | Spatial ordering |
 | AnalyzeOnly | Off | Preview without PCB export |
 | WriteReviewCsv | Off (CLI) | Write planned assignment review CSV |
 
-The GUI enables automatic net assignment and sequential priorities by default. See script help for additional options.
+Both GUI and CLI enable automatic net assignment and sequential priorities by default. See script help for additional options.
 
 ### Copper settings
 

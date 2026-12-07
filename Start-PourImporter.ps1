@@ -360,7 +360,7 @@ $run.Add_Click({
     if ($seq.Checked) {
       $dir=@('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')[$direction.SelectedIndex]
       $argsList+=@('-SequentialPriority','-PriorityStart',$startPriority.Value.ToString([Globalization.CultureInfo]::InvariantCulture),'-PriorityDirection',$dir)
-    }
+    } else {$argsList+='-DisableSequentialPriority'}
     if ($seq.Checked -and $direction.SelectedIndex -ge 2) {
       $centerMode=@('Outline','Origin')[$center.SelectedIndex]
       $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',([string]($angle.SelectedIndex*90)),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
@@ -379,7 +379,7 @@ $run.Add_Click({
       $argsList+='-AutoAssignNet'
       # Analysis must not reserve the export's review CSV filename.
       if (-not $analyzeOnly) {$argsList+='-WriteReviewCsv'}
-    }
+    } else {$argsList+='-DisableAutoAssignNet'}
     if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}
     if ($convert.Checked) {$argsList+='-AllowUnitConversion'}
     if ($analyzeOnly) {$argsList+='-AnalyzeOnly'}
