@@ -103,23 +103,31 @@ $convert.Checked=$false;
 $convert.Location=New-Object Drawing.Point(18,330);
 $convert.AutoSize=$true;
 $form.Controls.Add($convert)
-$layerLabel=New-Object Windows.Forms.Label;
-$layerLabel.Text='Layer ID for source shapes';
-$layerLabel.Location=New-Object Drawing.Point(18,366);
-$layerLabel.AutoSize=$true;
-$form.Controls.Add($layerLabel)
+$layerOverride=New-Object Windows.Forms.CheckBox;
+$layerOverride.Text='Override shape layer';
+$layerOverride.Location=New-Object Drawing.Point(18,365);
+$layerOverride.AutoSize=$true;
+$form.Controls.Add($layerOverride)
 $layer=New-Object Windows.Forms.NumericUpDown;
 $layer.Location=New-Object Drawing.Point(190,363);
-$layer.Maximum=100;
+$layer.Maximum=[int]::MaxValue;
 $layer.Width=75;
+$layer.Enabled=$false;
 $form.Controls.Add($layer)
-$importControls=$fileRows['Source']+@($modeLabel,$mode,$dup,$convert,$layerLabel,$layer)
+$layerOverride.Add_CheckedChanged({$layer.Enabled=$layerOverride.Checked -and $layerOverride.Enabled})
+$importControls=$fileRows['Source']+@($modeLabel,$mode,$dup,$convert,$layerOverride,$layer)
 $auto=New-Object Windows.Forms.CheckBox;
 $auto.Text='Auto Net Assignment';
 $auto.Checked=$true;
 $auto.Location=New-Object Drawing.Point(325,365);
 $auto.AutoSize=$true;
 $form.Controls.Add($auto)
+$replaceNets=New-Object Windows.Forms.CheckBox
+$replaceNets.Text='Replace existing nets'
+$replaceNets.Location=New-Object Drawing.Point(515,365)
+$replaceNets.AutoSize=$true
+$replaceNets.Visible=$false
+$form.Controls.Add($replaceNets)
 $dimensions=@{}
 $i=0
 foreach ($entry in @(@('Clearance','0.020'),@('LineWidth','0.013'),@('LineSpacing','0.030'),@('SpokeWidth','0.013'))) {
@@ -316,6 +324,7 @@ $form.Controls.Add($log)
 
 $script:editingExisting=$false
 $script:netChoices=@{Import=$true; Update=$true}
+$auto.Add_CheckedChanged({$replaceNets.Enabled=$script:editingExisting -and $auto.Checked})
 $operation.Add_SelectedIndexChanged({
   $previous=if ($script:editingExisting) {'Update'} else {'Import'}
   $script:netChoices[$previous]=$auto.Checked
@@ -323,6 +332,9 @@ $operation.Add_SelectedIndexChanged({
   $selected=if ($script:editingExisting) {'Update'} else {'Import'}
   $auto.Checked=$script:netChoices[$selected]
   foreach ($control in $importControls) {$control.Enabled=-not $script:editingExisting}
+  $layer.Enabled=$layerOverride.Checked -and $layerOverride.Enabled
+  $replaceNets.Visible=$script:editingExisting
+  $replaceNets.Enabled=$script:editingExisting -and $auto.Checked
   $settingsLabel.Text=if ($script:editingExisting) {'Existing pour settings'} else {'Import settings'}
   $run.Text=if ($script:editingExisting) {'Update existing pours'} else {'Merge copper pours'}
 })
@@ -393,8 +405,10 @@ $run.Add_Click({
     $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$fields['Target'].Text,'-OutputPath',$fields['Output'].Text)
     if ($update) {
       $argsList+='-UpdateExistingPours'
+      if ($auto.Checked -and $replaceNets.Checked) {$argsList+='-ReplaceExistingNets'}
     } else {
-      $argsList+=@('-SourcePath',$fields['Source'].Text,'-SourceMode',$mode.SelectedItem.ToString(),'-TargetLayer',$layer.Value.ToString())
+      $argsList+=@('-SourcePath',$fields['Source'].Text,'-SourceMode',$mode.SelectedItem.ToString())
+      if ($layerOverride.Checked) {$argsList+=@('-TargetLayer',$layer.Value.ToString())}
       # Serialize dimensions with invariant culture to match the engine parser.
       foreach ($key in $dimensions.Keys) {
         $value=[double]::Parse($dimensions[$key].Text,[Globalization.CultureInfo]::InvariantCulture)

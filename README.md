@@ -64,7 +64,7 @@ Use `-AnalyzeOnly` to evaluate a planned import without writing PCB XML. Omit `-
 | Option | Default | Purpose |
 |---|---|---|
 | SourceMode | Auto | Auto, Shapes or Pours |
-| TargetLayer | 0 | Destination copper layer ID |
+| TargetLayer | Automatic | Honor each shape's declared layer. Supply a destination layer ID to override converted shapes. Untagged shapes go to Top. |
 | DuplicateMode | Skip | Skip or Allow duplicate outlines |
 | CoordinateAlignment | Preserve | Preserve, Origins or Manual |
 | GeometryScale | 1 | Additional scale about the source XML origin |
@@ -105,14 +105,24 @@ CLI settings use inches by default; `-SettingsUnits` supports inch, mm, mil or t
 3. Choose a priority start value and ordering mode. Clear either assignment checkbox to run the other operation by itself.
 4. Use **Analyze Only** to review the planned changes. Export when ready, then open the result in DipTrace, repour and run DRC.
 
-**Assign sequential pour priorities** and **Auto Net Assignment** start on, and **Analyze Only** starts off. Priority assignment starts at 100, left to right. The existing six ordering modes and circular/radial controls are available. GENA v2 applies clear top-layer results and reports competing, unresolved or unsupported cases for review while retaining their stored net. The output preserves pour IDs, order, outlines, settings and non-pour PCB data. Priority or net changes invalidate cached fills on affected layers for repour.
+**Assign sequential pour priorities** and **Auto Net Assignment** start on, and **Analyze Only** starts off. Priority assignment starts at 100, left to right, and includes the pours on both sides of a two-layer board. The existing six ordering modes and circular/radial controls are available.
+
+GENA v2 evaluates each pour on its own layer. Valid existing net assignments are preserved by default. Select **Replace existing nets** to let clear evidence change an assigned net. Competing, unresolved and unsupported cases retain their stored nets for review.
+
+The output preserves pour IDs, order, outlines, settings and non-pour PCB data. Repour the affected layers after changing priorities or nets. When the board has a single compressed fill cache, the update clears that cache so DipTrace can repour all copper layers.
 
 ```powershell
 .\Merge-DipTracePours.ps1 -UpdateExistingPours -TargetPath '.\board.dipxml' `
   -OutputPath '.\reordered.dipxml' -PriorityStart 100 -PriorityDirection Clockwise
 ```
 
-Use `-DisableAutoAssignNet` for priority assignment alone or `-DisableSequentialPriority` for net assignment alone. Add `-AnalyzeOnly` to preview or `-WriteReviewCsv` to save review results.
+Use `-DisableAutoAssignNet` for priority assignment alone or `-DisableSequentialPriority` for net assignment alone. Add `-ReplaceExistingNets` to allow existing assignments to change, `-AnalyzeOnly` to preview or `-WriteReviewCsv` to save review results.
+
+## Import Top and Bottom pours
+
+In **Import new pours**, open the destination PCB and select a source XML containing copper pours or signal-plane polygons. Existing pours use their source copper layer. Shapes use their declared `LayId` and go to Top when the layer is omitted. The importer maps the source faces to the destination faces, including boards where their numeric IDs differ. Use **Override shape layer** only when you intend to place all imported shapes on one destination layer.
+
+With **Auto Net Assignment** enabled, a source pour's assigned net carries over when the unique net name and placed component-pad membership match the destination. Otherwise, the importer evaluates the pour using destination evidence on its mapped layer. Duplicate outlines on different copper layers are treated as distinct pours.
 
 ## Coordinate alignment
 
@@ -139,7 +149,7 @@ Geometric Evidence Net Assignment ranks existing destination nets using electric
 | Routed copper containment | 7 |
 | Boundary depth | 3 |
 
-The minimum assignment score is 20 and minimum winning margin is 5, subject to eligibility rules and a boundary-depth exception. Improved evidence extraction includes supported trace arcs, stored ratline endpoints, shifted pad copper and sampled custom/compound terminal geometry. Automatic inference is primarily focused on top-layer evidence.
+The minimum assignment score is 20 and minimum winning margin is 5, subject to eligibility rules and a boundary-depth exception. GENA uses pads, trace segments and ratlines on the pour's outer copper layer. Through pads can contribute on both faces. A mixed-layer trace contributes local copper evidence along each face, with direct pad-to-pad credit limited to a continuous same-layer trace.
 
 Assigned new pours are marked poured; unresolved or assignment-disabled new pours remain unpoured. Existing pour states are preserved. Review assignments before manufacturing.
 
@@ -184,6 +194,7 @@ Run the synthetic tests from a full source checkout using Windows PowerShell 5.1
 .\tests\Test-XmlHelpers.ps1
 .\tests\Test-MergeIntegration.ps1
 .\tests\Test-ExistingPourUpdate.ps1
+.\tests\Test-TwoLayerPours.ps1
 ```
 
 The Windows workflow also checks function documentation, PowerShell syntax, PSScriptAnalyzer errors and release archive integrity. The local benchmark utility can compare versions using private inputs; production fixtures, logs and benchmark results must remain outside the repository.
