@@ -8,11 +8,9 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 [Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [Source ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) · [Changelog](CHANGELOG.md)
 
-## What's new in v1.3.1
+## Features
 
-Automatic net assignment and sequential priorities are now enabled by default in both interfaces. Explicit opt-out switches remain available.
-
-## v1.3.0 improvements
+Automatic net assignment and sequential priorities are enabled by default in both interfaces. Explicit opt-out switches remain available.
 
 - Improved GENA v2 electrical and geometric evidence while retaining the existing scoring policy.
 - Coordinate alignment preflight, additional geometry scaling and manual offsets.
@@ -22,7 +20,7 @@ Automatic net assignment and sequential priorities are now enabled by default in
 - Staged export, input immutability and existing PCB object preservation checks.
 - Improved GUI lifecycle, diagnostic logging, formal code documentation and synthetic regression coverage.
 
-The v1.3.0 code has passed the [Windows regression and packaging workflow](https://github.com/jn90z/diptrace-pour-import/actions/runs/47685464473) at commit `67ed234` and has been accepted by the maintainer. Production designs and private validation results are not distributed.
+See [GitHub Actions](https://github.com/jn90z/diptrace-pour-import/actions) for regression results and [CHANGELOG.md](CHANGELOG.md) for version history. Production designs and private validation results are not distributed.
 
 ## Installation
 
@@ -38,12 +36,14 @@ No separate compiler, Python installation or PSScriptAnalyzer installation is re
 
 ## Typical workflow
 
+<!-- Illustration: ![Copper geometry conversion](docs/images/01_geometry.jpg) — uncomment after uploading the JPEG. -->
+
 1. In a blank DipTrace PCB Layout document, import the DXF with the correct units, Add mode, Top conversion, Fill closed areas and Embedded Polygons.
 2. Export that source document as DipTrace PCB XML.
 3. Separately export the original destination PCB as DipTrace PCB XML.
 4. Launch the importer and select the target, source and a new output filename.
-5. Choose the source mode, target layer, alignment, copper settings and priority options.
-6. Use Analyze Only to inspect alignment and planned assignments before export when needed.
+5. Click Export using the preconfigured defaults, or adjust settings if the design requires it.
+6. Use Analyze Only before exporting when alignment or planned assignments need investigation.
 7. Import the resulting XML into DipTrace, review net assignments and warnings, repour, run DRC/connectivity checks and save as a native PCB file.
 
 The original files are not overwritten. Choose a fresh output filename for each export.
@@ -54,18 +54,12 @@ The original files are not overwritten. Choose a fresh output filename for each 
 .\Merge-DipTracePours.ps1 `
   -TargetPath '.\target.dipxml' `
   -SourcePath '.\source.dipxml' `
-  -OutputPath '.\merged.dipxml' `
-  -SourceMode Shapes `
-  -CoordinateAlignment Preserve `
-  -AutoAssignNet `
-  -SequentialPriority `
-  -PriorityStart 100 `
-  -WriteReviewCsv
+  -OutputPath '.\merged.dipxml'
 ```
 
 Use `-AnalyzeOnly` to evaluate a planned import without writing PCB XML. Omit `-WriteReviewCsv` for a preview without a CSV sidecar.
 
-### Main options
+### Default settings — GUI and CLI
 
 | Option | Default | Purpose |
 |---|---|---|
@@ -81,24 +75,32 @@ Use `-AnalyzeOnly` to evaluate a planned import without writing PCB XML. Omit `-
 | PriorityStart | 100 | First sequential priority |
 | PriorityDirection | LeftToRight | Spatial ordering |
 | AnalyzeOnly | Off | Preview without PCB export |
-| WriteReviewCsv | Off (CLI) | Write planned assignment review CSV |
+| CircularCenter | Outline | Center of destination outline bounds |
+| StartAngle | 0° | Starting angle for circular/radial ordering |
+| RadialRotation | Clockwise | Angular order within radial bands |
+| RadialBands | 5 | Number of radial bands |
+| Priority | 0 | Fixed priority only when sequential ordering is disabled |
+| AllowUnsafeAlignment | Off | Explicit override of alignment safety checks |
+| WriteReviewCsv | On (GUI export with auto assignment); Off (CLI) | Write planned assignment review CSV |
 
 Both GUI and CLI enable automatic net assignment and sequential priorities by default. See script help for additional options.
 
 ### Copper settings
 
-| Setting | Default (inch) |
+| Setting | Default |
 |---|---:|
-| Clearance | 0.020 |
-| Board clearance | 0.330 |
-| Line width | 0.013 |
-| Line spacing | 0.030 |
-| Spoke width | 0.013 |
-| Minimum area | 0 |
+| Clearance | 0.020 in |
+| Board clearance | 0.330 in |
+| Line width | 0.013 in |
+| Line spacing | 0.030 in |
+| Spoke width | 0.013 in |
+| Minimum area | 0 in² |
 
 CLI settings use inches by default; `-SettingsUnits` supports inch, mm, mil or target. Verify settings against your design rules.
 
 ## Coordinate alignment
+
+<!-- Illustration: ![Coordinate alignment modes](docs/images/04_alignment.jpg) — uncomment after uploading the JPEG. -->
 
 - **Preserve:** retain the normalized source coordinates.
 - **Origins:** translate incoming geometry using the difference between source and destination XML origins.
@@ -107,6 +109,8 @@ CLI settings use inches by default; `-SettingsUnits` supports inch, mm, mil or t
 Additional scaling is applied about the source origin after declared-unit normalization. Nonunity scaling requires a source origin. Offsets are additive in all modes. Potential 25.4x mismatches are advisory, never automatically corrected. Unsafe alignment can block export; use `-AllowUnsafeAlignment` only after independent verification.
 
 ## GENA v2 — automatic net assignment
+
+<!-- Illustration: ![Pad surface coverage](docs/images/02_coverage.jpg) — uncomment after uploading the JPEG. -->
 
 Geometric Evidence Net Assignment ranks existing destination nets using electrical connectivity and geometric evidence. Legacy v1 comparison is diagnostic only.
 
@@ -127,11 +131,15 @@ See [NET-ASSIGNMENT.md](NET-ASSIGNMENT.md) for algorithm background.
 
 ### Review CSV
 
-Use `-WriteReviewCsv` with `-AutoAssignNet` to produce `<OutputPath>.review.csv`. The GUI requests this automatically for exports with automatic assignment enabled. Analyze Only in the GUI does not reserve the report filename.
+<!-- Illustration: ![Net assignment and pour states](docs/images/03_assignment.jpg) — uncomment after uploading the JPEG. -->
+
+Use `-WriteReviewCsv` with automatic net assignment enabled (the default) to produce `<OutputPath>.review.csv`. The GUI requests this automatically for exports with automatic assignment enabled. Analyze Only in the GUI does not reserve the report filename.
 
 The report records planned decisions, net IDs, locations, reasons and evidence, including HIGH (unresolved) and REVIEW (competing) flags. It is not a DRC certificate. Existing reports are not overwritten.
 
 ## Sequential priorities
+
+<!-- Illustration: ![Six sequential priority modes](docs/images/05_priorities.jpg) — uncomment after uploading the JPEG. -->
 
 New pours can be ordered LeftToRight, RightToLeft, Clockwise, Counterclockwise, OutsideIn or InsideOut. Circular/radial ordering supports outline or origin center, start angle, radial rotation and band count. Existing priorities are preserved; collisions with existing priorities are reported. New sequential priorities are verified for uniqueness and range.
 
