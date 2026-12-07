@@ -1,7 +1,7 @@
 name: Geometry and XML regression
 on:
   push:
-    branches: [main, fix/default-export-settings]
+    branches: [main, fix/default-export-settings, gui-features]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -21,6 +21,9 @@ jobs:
       - name: End-to-end merge and input immutability
         shell: powershell
         run: .\tests\Test-MergeIntegration.ps1
+      - name: Existing copper pour updates
+        shell: powershell
+        run: .\tests\Test-ExistingPourUpdate.ps1
       - name: Function documentation coverage
         shell: powershell
         run: |

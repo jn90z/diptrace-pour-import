@@ -25,6 +25,19 @@ $formFont=New-Object Drawing.Font('Segoe UI',9)
 $form.Font=$formFont
 # --- Input controls ---
 $fields=@{}
+$fileRows=@{}
+$operationLabel=New-Object Windows.Forms.Label
+$operationLabel.Text='Action'
+$operationLabel.Location=New-Object Drawing.Point(18,15)
+$operationLabel.AutoSize=$true
+$form.Controls.Add($operationLabel)
+$operation=New-Object Windows.Forms.ComboBox
+$operation.DropDownStyle='DropDownList'
+[void]$operation.Items.AddRange(@('Import new pours','Update existing pours'))
+$operation.SelectedIndex=0
+$operation.Location=New-Object Drawing.Point(92,12)
+$operation.Width=240
+$form.Controls.Add($operation)
 <#
 .SYNOPSIS
     Create a labeled path field and browse button. Capture row-specific values in the click closure and dispose each dialog after use.
@@ -45,15 +58,20 @@ function Add-FileRow([string]$caption,[int]$y,[string]$key,[string]$filter) {
  $btn.Size=New-Object Drawing.Size(100,29);
  $form.Controls.Add($btn)
  $btn.Add_Click({
-   if ($key -eq 'Output') { $dialog=New-Object Windows.Forms.SaveFileDialog;$dialog.Filter=$filter;$dialog.FileName='merged_pours.dipxml' }
+   if ($key -eq 'Output') {
+     $dialog=New-Object Windows.Forms.SaveFileDialog
+     $dialog.Filter=$filter
+     $dialog.FileName=if ($operation.SelectedIndex -eq 1) {'updated_pours.dipxml'} else {'merged_pours.dipxml'}
+   }
    else {$dialog=New-Object Windows.Forms.OpenFileDialog;$dialog.Filter=$filter}
    try { if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { $tb.Text=$dialog.FileName } } finally { $dialog.Dispose() }
  }.GetNewClosure())
  $fields[$key]=$tb
+ $fileRows[$key]=@($label,$tb,$btn)
 }
-Add-FileRow '1. Existing PCB layout (.dipxml)' 16 'Target' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
-Add-FileRow '2. Source pours or DXF-converted shapes (.dipxml)' 94 'Source' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
-Add-FileRow '3. New merged board output (.dipxml)' 172 'Output' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml'
+Add-FileRow 'Complete PCB layout XML (.dipxml)' 50 'Target' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
+Add-FileRow 'Source pours or DXF-converted shapes (.dipxml)' 113 'Source' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
+Add-FileRow 'New PCB XML output (.dipxml)' 176 'Output' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml'
 $settingsLabel=New-Object Windows.Forms.Label;
 $settingsLabel.Text='Import settings';
 $headingFont=New-Object Drawing.Font('Segoe UI',10,[Drawing.FontStyle]::Bold);
@@ -95,6 +113,7 @@ $layer.Location=New-Object Drawing.Point(190,363);
 $layer.Maximum=100;
 $layer.Width=75;
 $form.Controls.Add($layer)
+$importControls=$fileRows['Source']+@($modeLabel,$mode,$dup,$convert,$layerLabel,$layer)
 $auto=New-Object Windows.Forms.CheckBox;
 $auto.Text='Auto Net Assignment';
 $auto.Checked=$true;
@@ -116,6 +135,7 @@ foreach ($entry in @(@('Clearance','0.020'),@('LineWidth','0.013'),@('LineSpacin
   $t.Width=100;
   $form.Controls.Add($t);
   $dimensions[$entry[0]]=$t
+  $importControls+=@($l,$t)
   $i++
 }
 $note=New-Object Windows.Forms.Label;
@@ -230,6 +250,7 @@ foreach ($axis in @('X','Y')) {
   $tb.Enabled=$true
   $form.Controls.Add($tb)
   $offsetFields[$axis]=$tb
+  $importControls+=@($l,$tb)
 }
 
 $offsetLabel=New-Object Windows.Forms.Label
@@ -254,6 +275,7 @@ $unsafe.Text='Allow unsafe alignment (review required)'
 $unsafe.Location=New-Object Drawing.Point(355,630)
 $unsafe.AutoSize=$true
 $form.Controls.Add($unsafe)
+$importControls+=@($alignLabel,$alignment,$offsetLabel,$scaleLabel,$geometryScale,$unsafe)
 # --- Execution and diagnostic controls ---
 $run=New-Object Windows.Forms.Button;
 $run.Text='Merge copper pours';
@@ -290,6 +312,19 @@ $log.Location=New-Object Drawing.Point(18,748);
 $log.Size=New-Object Drawing.Size(737,167);
 $log.Anchor='Top,Left,Right,Bottom';
 $form.Controls.Add($log)
+
+$script:editingExisting=$false
+$script:netChoices=@{Import=$true; Update=$false}
+$operation.Add_SelectedIndexChanged({
+  $previous=if ($script:editingExisting) {'Update'} else {'Import'}
+  $script:netChoices[$previous]=$auto.Checked
+  $script:editingExisting=$operation.SelectedIndex -eq 1
+  $selected=if ($script:editingExisting) {'Update'} else {'Import'}
+  $auto.Checked=$script:netChoices[$selected]
+  foreach ($control in $importControls) {$control.Enabled=-not $script:editingExisting}
+  $settingsLabel.Text=if ($script:editingExisting) {'Existing pour settings'} else {'Import settings'}
+  $run.Text=if ($script:editingExisting) {'Update existing pours'} else {'Merge copper pours'}
+})
 <#
 .SYNOPSIS
     Append a color-coded diagnostic and trim old displayed text when the log grows large. Full disk logs are maintained by the child engine.
@@ -346,15 +381,36 @@ $run.Add_Click({
     # Capture mode before invoking the child; completion messaging must use
     # the same mode that was passed to the engine.
     $analyzeOnly=$preview.Checked
-    foreach ($key in @('Target','Source','Output')) { if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) { throw "Select $key file first." } }
-    Add-LogLine "Starting merge..."
+    $update=$script:editingExisting
+    $requiredFields=if ($update) {@('Target','Output')} else {@('Target','Source','Output')}
+    foreach ($key in $requiredFields) { if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) { throw "Select $key file first." } }
+    if ($update -and -not ($seq.Checked -or $auto.Checked)) {throw 'Enable sequential priority or automatic net assignment.'}
+    $startMessage=if ($update) {'Starting existing pour update...'} else {'Starting merge...'}
+    Add-LogLine $startMessage
     # Pass paths as separate arguments, not interpolated command text.
     # The engine is authoritative for file and geometry validation.
-    $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$fields['Target'].Text,'-SourcePath',$fields['Source'].Text,'-OutputPath',$fields['Output'].Text,'-SourceMode',$mode.SelectedItem.ToString(),'-TargetLayer',$layer.Value.ToString())
-    # Serialize dimensions with invariant culture to match the engine parser.
-    foreach ($key in $dimensions.Keys) {
-      $value=[double]::Parse($dimensions[$key].Text,[Globalization.CultureInfo]::InvariantCulture)
-      $argsList+=@("-$key",$value.ToString([Globalization.CultureInfo]::InvariantCulture))
+    $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$fields['Target'].Text,'-OutputPath',$fields['Output'].Text)
+    if ($update) {
+      $argsList+='-UpdateExistingPours'
+    } else {
+      $argsList+=@('-SourcePath',$fields['Source'].Text,'-SourceMode',$mode.SelectedItem.ToString(),'-TargetLayer',$layer.Value.ToString())
+      # Serialize dimensions with invariant culture to match the engine parser.
+      foreach ($key in $dimensions.Keys) {
+        $value=[double]::Parse($dimensions[$key].Text,[Globalization.CultureInfo]::InvariantCulture)
+        $argsList+=@("-$key",$value.ToString([Globalization.CultureInfo]::InvariantCulture))
+      }
+      # Offsets are additive in destination units in all alignment modes.
+      $argsList+=@('-CoordinateAlignment',@('Preserve','Origins','Manual')[$alignment.SelectedIndex])
+      foreach ($axis in @('X','Y')) {
+        $v=[double]::Parse($offsetFields[$axis].Text,[Globalization.CultureInfo]::InvariantCulture)
+        $argsList+=@("-Offset$axis",$v.ToString([Globalization.CultureInfo]::InvariantCulture))
+      }
+      $scaleValue=[double]::Parse($geometryScale.Text,[Globalization.CultureInfo]::InvariantCulture)
+      if ($scaleValue -le 0 -or [double]::IsNaN($scaleValue) -or [double]::IsInfinity($scaleValue)) {throw 'Geometry scale must be finite and positive.'}
+      $argsList+=@('-GeometryScale',$scaleValue.ToString([Globalization.CultureInfo]::InvariantCulture))
+      if ($unsafe.Checked) {$argsList+='-AllowUnsafeAlignment'}
+      if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}
+      if ($convert.Checked) {$argsList+='-AllowUnitConversion'}
     }
     # Translate display selection indexes to the engine's stable enum values.
     if ($seq.Checked) {
@@ -365,23 +421,11 @@ $run.Add_Click({
       $centerMode=@('Outline','Origin')[$center.SelectedIndex]
       $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',([string]($angle.SelectedIndex*90)),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
     }
-    # Offsets are always additive in destination units, regardless of mode.
-    $argsList+=@('-CoordinateAlignment',@('Preserve','Origins','Manual')[$alignment.SelectedIndex])
-    foreach ($axis in @('X','Y')) {
-      $v=[double]::Parse($offsetFields[$axis].Text,[Globalization.CultureInfo]::InvariantCulture)
-      $argsList+=@("-Offset$axis",$v.ToString([Globalization.CultureInfo]::InvariantCulture))
-    }
-    $scaleValue=[double]::Parse($geometryScale.Text,[Globalization.CultureInfo]::InvariantCulture)
-    if ($scaleValue -le 0 -or [double]::IsNaN($scaleValue) -or [double]::IsInfinity($scaleValue)) {throw 'Geometry scale must be finite and positive.'}
-    $argsList+=@('-GeometryScale',$scaleValue.ToString([Globalization.CultureInfo]::InvariantCulture))
-    if ($unsafe.Checked) {$argsList+='-AllowUnsafeAlignment'}
     if ($auto.Checked) {
       $argsList+='-AutoAssignNet'
       # Analysis must not reserve the export's review CSV filename.
       if (-not $analyzeOnly) {$argsList+='-WriteReviewCsv'}
     } else {$argsList+='-DisableAutoAssignNet'}
-    if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}
-    if ($convert.Checked) {$argsList+='-AllowUnitConversion'}
     if ($analyzeOnly) {$argsList+='-AnalyzeOnly'}
     if ($verboseBox.Checked) {$argsList+='-Verbose'}
     $progress.Value=0
@@ -398,14 +442,16 @@ $run.Add_Click({
     # Capture immediately: later UI event processing must not replace this status.
     $mergeExitCode=$LASTEXITCODE
     Update-LogView
-    if ($mergeExitCode -ne 0) { throw 'Merge failed. Review the log for details.' }
+    if ($mergeExitCode -ne 0) { throw 'The operation failed. Review the log for details.' }
     $progress.Value=100
-    $message=if ($analyzeOnly) {'Analysis complete. No PCB exported.'} else {'Merge complete. Verify the new board in DipTrace and run DRC.'}
+    $message=if ($analyzeOnly) {'Analysis complete. No PCB exported.'}
+    elseif ($update) {'Update complete. Open the new PCB XML in DipTrace, repour and run DRC.'}
+    else {'Merge complete. Verify the new board in DipTrace and run DRC.'}
     $status=if ($script:hasWarnings) {'Completed with warnings'} else {'Success'}
     Add-LogLine "$status - $message"
     Update-LogView
     [Windows.Forms.MessageBox]::Show($message,$status) | Out-Null
-  } catch { Add-LogLine "ERROR: $($_.Exception.Message)";Update-LogView;[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Merge error') | Out-Null }
+  } catch { Add-LogLine "ERROR: $($_.Exception.Message)";Update-LogView;[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Copper pour error') | Out-Null }
   # Restore mode-dependent states on success, validation failure or child failure.
   finally {
     foreach ($control in $controlStates.Keys) {
