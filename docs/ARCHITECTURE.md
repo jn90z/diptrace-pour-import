@@ -9,12 +9,15 @@ Windows PowerShell 5.1 is the supported runtime. Start-PourImporter.ps1 owns UI 
 | Stage | Entry points | Contract |
 |---|---|---|
 | XML ingestion | Read-DipXml, Get-DocumentUnit, Get-Factor | Read independent documents; reject unsupported units and DTDs. |
+| Copper layers | Get-CopperLayers, Get-CopperLayerMap, Resolve-PourLayer | Map declared source copper to the destination stack before alignment, evidence lookup and duplicate filtering. |
 | Alignment | Get-CoordinateTransform, Convert-CoordinateValue | Resolve one affine transform in destination units; never move destination objects. |
 | Geometry | Convert-Shape, Assert-PourPolygon, Get-PolygonSignature | Prepare incoming outlines; reject invalid rings; signatures are not Boolean equivalence. |
-| Evidence | Get-PadEvidence, Get-RouteEvidence, New-EvidenceIndex | Read destination evidence; conservative bounds are only candidate filters. |
+| Evidence | Get-PadEvidence, Get-RouteEvidence, New-LayerEvidenceIndexes | Read destination evidence in layer-local indexes, including reflected bottom-side pad geometry. |
+| Pad preferences | Get-PadOptionCatalog, Read-PadPreferenceWeights, New-PadPreferenceDialog | Display the footprint's pad number and note for matching parts. Resolve selections to placed pad IDs in the engine and weight same-layer geometry. |
 | Classification | Get-SharedPourEvidence, Invoke-WeightedNetAssignment | Collect once; rank existing net IDs; unresolved remains -1. Legacy comparison is diagnostic. |
-| Priority | Set-SequentialPourPriority | Mutate new pour priorities only; stable ID breaks ties. |
-| Export | Get-NonPourFingerprint and staged export orchestration | Verify original objects and new states before moving a staged file to a new output path. |
+| Priority | Set-SequentialPourPriority | Assign priorities to the supplied candidates using a stable pour ID to break ties. |
+| Existing-pour updates | Update-BoardCopperPours | Use one complete PCB document. Preserve known net assignments by default and invalidate fills after an assignment changes. Clear the whole cache when DipTrace stores all fills together. |
+| Export | Get-NonPourFingerprint, Export-VerifiedBoard | Verify the operation's expected pour state and the non-pour fingerprint before moving a staged file to a new output path. |
 
 The engine uses script-scoped indexes, profiling counters and a single-polygon cache. These are per-invocation state, not reusable across boards. Do not mutate a cached vertex array in place. The compiled geometry class operates on managed arrays; the XML fingerprint helper disposes its streams and readers. The GUI restores controls in finally and disposes explicitly owned fonts.
 
