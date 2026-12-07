@@ -126,6 +126,18 @@ In **Import new pours**, open the destination PCB and select a source XML contai
 
 With **Auto Net Assignment** enabled, a source pour's assigned net carries over when the unique net name and placed component-pad membership match the destination. Otherwise, the importer evaluates the pour using destination evidence on its mapped layer. Duplicate outlines on different copper layers are treated as distinct pours.
 
+### Favor a pad during import
+
+1. Select **Import new pours**, leave **Auto Net Assignment** enabled and click **Merge copper pours**.
+2. In **Pad preferences**, filter by part, value, footprint, displayed pad number, pin note or example reference. Choose **Favor** or **Strong** on the pad you want GENA to prefer. Leave rows at **None** to use the default scoring.
+3. Choose **Continue** to apply the selections for this run. **Analyze Only** lets you preview the weighted decisions before export.
+
+For example, select `J2835` pad `1` with note `K` for the 2835 thermal cathode. For an `NSSM573AT` RGB footprint, select displayed pad `2` with note `CATHODE_(RED)` to favor the red thermal cathode. Use the labels in your board export to identify the right pad. Where the export lacks a displayed number, the window shows its internal ID explicitly.
+
+Preferences apply across matching parts, values and footprints. GENA adds up to 10 points for **Favor** or 20 for **Strong** based on same-layer evidence. For a hand-drawn pour that misses the pad center, at least 25% pad coverage and an attached trace inside the polygon can qualify the net. Preference-assisted assignments appear in review output. Verified source net assignments carry over directly.
+
+For CLI use, `-ListPadOptions -TargetPath board.dipxml` prints the board's choices as JSON. Pass `-PadPreferencesPath` during import with a JSON array containing the selected `Key` strings and a numeric `Weight` of `10` or `20` for each choice.
+
 ## Coordinate alignment
 
 <!-- Illustration: ![Coordinate alignment modes](docs/images/04_alignment.jpg) — uncomment after uploading the JPEG. -->
@@ -197,6 +209,7 @@ Run the synthetic tests from a full source checkout using Windows PowerShell 5.1
 .\tests\Test-MergeIntegration.ps1
 .\tests\Test-ExistingPourUpdate.ps1
 .\tests\Test-TwoLayerPours.ps1
+.\tests\Test-PadPreferences.ps1
 ```
 
 The Windows workflow also checks function documentation, PowerShell syntax, PSScriptAnalyzer errors and release archive integrity. The local benchmark utility can compare versions using private inputs; production fixtures, logs and benchmark results must remain outside the repository.

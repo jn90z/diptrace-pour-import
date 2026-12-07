@@ -369,6 +369,115 @@ function Update-LogView {
   $log.ScrollToCaret()
   [Windows.Forms.Application]::DoEvents()
 }
+<#
+.SYNOPSIS
+    Create the pad preference window and its filterable choices.
+.DESCRIPTION
+    Each row represents a pad across matching parts. The engine supplies labels
+    from the destination PCB and owns the mapping back to electrical evidence.
+#>
+function New-PadPreferenceDialog([Drawing.Font]$Font,[object[]]$Options) {
+  $dialog=New-Object Windows.Forms.Form
+  $dialog.Text='Pad preferences'
+  $dialog.StartPosition='CenterParent'
+  $dialog.Size=New-Object Drawing.Size(1040,565)
+  $dialog.MinimumSize=New-Object Drawing.Size(760,420)
+  $dialog.Font=$Font
+  try {
+    $layout=New-Object Windows.Forms.TableLayoutPanel
+    $layout.Dock='Fill'
+    $layout.Padding=New-Object Windows.Forms.Padding(12)
+    $layout.ColumnCount=1
+    $layout.RowCount=4
+    [void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+    [void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+    [void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',100)))
+    [void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+    $dialog.Controls.Add($layout)
+
+    $instructions=New-Object Windows.Forms.Label
+    $instructions.AutoSize=$true
+    $instructions.Text='Favor a pad on matching parts, or leave it at None. Preferences apply when net assignment finds geometric evidence.'
+    $layout.Controls.Add($instructions,0,0)
+    $search=New-Object Windows.Forms.FlowLayoutPanel
+    $search.AutoSize=$true
+    $filterLabel=New-Object Windows.Forms.Label
+    $filterLabel.AutoSize=$true
+    $filterLabel.Text='Filter pads'
+    $filterLabel.Margin=New-Object Windows.Forms.Padding(3,7,5,3)
+    $filter=New-Object Windows.Forms.TextBox
+    $filter.Width=290
+    $search.Controls.AddRange(@($filterLabel,$filter))
+    $layout.Controls.Add($search,0,1)
+
+    $grid=New-Object Windows.Forms.DataGridView
+    $grid.Dock='Fill'
+    $grid.RowHeadersVisible=$false
+    $grid.AllowUserToAddRows=$false
+    $grid.AllowUserToDeleteRows=$false
+    $grid.AutoSizeColumnsMode='Fill'
+    foreach ($caption in @('Part','Value','Footprint','Pad','Pin / note','Example')) {
+      $column=New-Object Windows.Forms.DataGridViewTextBoxColumn
+      $column.HeaderText=$caption
+      $column.ReadOnly=$true
+      $column.SortMode='Automatic'
+      $column.FillWeight=switch ($caption) {'Pad' {42} 'Example' {55} default {100}}
+      [void]$grid.Columns.Add($column)
+    }
+    $preference=New-Object Windows.Forms.DataGridViewComboBoxColumn
+    $preference.HeaderText='Preference'
+    $preference.FillWeight=78
+    $preference.MinimumWidth=104
+    $preference.Items.AddRange(@('None','Favor','Strong'))
+    [void]$grid.Columns.Add($preference)
+    foreach ($option in $Options) {
+      $index=$grid.Rows.Add(@($option.Part,$option.Value,$option.Footprint,$option.Pad,$option.Label,$option.Example,'None'))
+      $grid.Rows[$index].Tag=$option
+    }
+    $filter.Add_TextChanged({
+      [void]$grid.EndEdit()
+      $grid.CurrentCell=$null
+      $query=$filter.Text.Trim()
+      foreach ($row in $grid.Rows) {
+        $option=$row.Tag
+        $text=@($option.Part,$option.Value,$option.Footprint,$option.Pad,$option.Label,$option.Example) -join ' '
+        $row.Visible=$text.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0
+      }
+    }.GetNewClosure())
+    $layout.Controls.Add($grid,0,2)
+
+    $buttons=New-Object Windows.Forms.FlowLayoutPanel
+    $buttons.Dock='Fill'
+    $buttons.AutoSize=$true
+    $buttons.FlowDirection='RightToLeft'
+    $continueButton=New-Object Windows.Forms.Button
+    $continueButton.Text='Continue'
+    $continueButton.AutoSize=$true
+    $continueButton.DialogResult='OK'
+    $cancelButton=New-Object Windows.Forms.Button
+    $cancelButton.Text='Cancel'
+    $cancelButton.AutoSize=$true
+    $cancelButton.DialogResult='Cancel'
+    $buttons.Controls.AddRange(@($continueButton,$cancelButton))
+    $layout.Controls.Add($buttons,0,3)
+    $dialog.AcceptButton=$continueButton
+    $dialog.CancelButton=$cancelButton
+    return [pscustomobject]@{Form=$dialog;Filter=$filter;Grid=$grid;PreferenceColumn=$preference}
+  } catch {$dialog.Dispose();throw}
+}
+<#
+.SYNOPSIS
+    Read the selected pad options, including selections hidden by the filter.
+#>
+function Get-PadPreferenceSelections($Dialog) {
+  [void]$Dialog.Grid.EndEdit()
+  foreach ($row in $Dialog.Grid.Rows) {
+    switch ($row.Cells[$Dialog.PreferenceColumn.Index].Value) {
+      'Favor' {[pscustomobject]@{Key=$row.Tag.Key;Weight=10}}
+      'Strong' {[pscustomobject]@{Key=$row.Tag.Key;Weight=20}}
+    }
+  }
+}
 # --- Child-process lifecycle and reentry protection ---
 $script:mergeActive=$false
 # Prevent disposal of controls while the child process is still streaming diagnostics.
@@ -385,6 +494,8 @@ $run.Add_Click({
   $run.Enabled=$false
   # Preserve individual enabled states, including mode-dependent controls.
   $controlStates=@{}
+  $optionsPath=$null
+  $preferencesPath=$null
   try {
     foreach ($control in $form.Controls) {
       if ($control -eq $log -or $control -eq $progress -or $control -eq $run) {continue}
@@ -443,6 +554,26 @@ $run.Add_Click({
     } else {$argsList+='-DisableAutoAssignNet'}
     if ($analyzeOnly) {$argsList+='-AnalyzeOnly'}
     if ($verboseBox.Checked) {$argsList+='-Verbose'}
+    if (-not $update -and $auto.Checked) {
+      Add-LogLine 'Reading destination pads...'
+      Update-LogView
+      $optionsPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-pad-options-'+[guid]::NewGuid().ToString('N')+'.json')
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $merge -ListPadOptions -TargetPath $fields['Target'].Text -PadOptionsPath $optionsPath
+      if ($LASTEXITCODE -ne 0) {throw 'Could not read the pads in the destination PCB XML.'}
+      $options=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($optionsPath)) -ErrorAction Stop
+      if ($options) {
+        $preferencesDialog=New-PadPreferenceDialog $form.Font $options
+        try {
+          if ($preferencesDialog.Form.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK) {Add-LogLine 'Merge cancelled.';return}
+          $selections=@(Get-PadPreferenceSelections $preferencesDialog)
+        } finally {$preferencesDialog.Form.Dispose()}
+        if ($selections.Count) {
+          $preferencesPath=[IO.Path]::GetTempFileName()
+          [IO.File]::WriteAllText($preferencesPath,(ConvertTo-Json -InputObject $selections -Compress))
+          $argsList+=@('-PadPreferencesPath',$preferencesPath)
+        }
+      }
+    }
     $progress.Value=0
     $script:hasWarnings=$false
     $script:refreshTimer=[Diagnostics.Stopwatch]::StartNew()
@@ -469,6 +600,9 @@ $run.Add_Click({
   } catch { Add-LogLine "ERROR: $($_.Exception.Message)";Update-LogView;[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Copper pour error') | Out-Null }
   # Restore mode-dependent states on success, validation failure or child failure.
   finally {
+    foreach ($tempPath in @($optionsPath,$preferencesPath)) {
+      if ($tempPath) {Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue}
+    }
     foreach ($control in $controlStates.Keys) {
       $control.Enabled=$controlStates[$control]
     }

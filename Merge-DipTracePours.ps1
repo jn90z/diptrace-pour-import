@@ -18,6 +18,13 @@
     Enable conservative net inference on the outer copper layers (default on).
 .PARAMETER ReplaceExistingNets
     In update mode, let clear inference replace a valid existing net.
+.PARAMETER ListPadOptions
+    Read the destination PCB and list the pad options available for import preferences.
+.PARAMETER PadOptionsPath
+    Write the pad options as UTF-8 JSON to a new file. Omit to print JSON.
+.PARAMETER PadPreferencesPath
+    Apply optional pad preferences from a JSON array of Key and Weight entries
+    during import. Weights are 10 (Favor) or 20 (Strong).
 .PARAMETER TargetLayer
     Override the destination layer for converted source shapes. By default
     the importer uses each shape's declared copper layer, or Top if omitted.
@@ -39,7 +46,10 @@
 param(
   [Parameter(Mandatory)][string]$TargetPath,
   [Parameter(Mandatory,ParameterSetName='Import')][string]$SourcePath,
-  [Parameter(Mandatory)][string]$OutputPath,
+  [Parameter(Mandatory,ParameterSetName='Import')][Parameter(Mandatory,ParameterSetName='Update')][string]$OutputPath,
+  [Parameter(Mandatory,ParameterSetName='ListPads')][switch]$ListPadOptions,
+  [Parameter(ParameterSetName='ListPads')][string]$PadOptionsPath,
+  [Parameter(ParameterSetName='Import')][string]$PadPreferencesPath,
   [Parameter(ParameterSetName='Import')][ValidateSet('Auto','Pours','Shapes')][string]$SourceMode = 'Auto',
   [Parameter(ParameterSetName='Import')][ValidateSet('Skip','Allow')][string]$DuplicateMode = 'Skip',
   [Parameter(ParameterSetName='Import')][int]$TargetLayer = 0,
@@ -98,6 +108,103 @@ function Read-DipXml([string]$Path) {
   if ($doc.DocumentElement.LocalName -ne 'Source' -or $doc.DocumentElement.GetAttribute('Type') -ne 'DipTrace-PCB') { throw "Not a DipTrace PCB XML document: $Path" }
   if ($null -eq $doc.SelectSingleNode('/Source/Board')) { throw "Missing /Source/Board: $Path" }
   return $doc
+}
+<#
+.SYNOPSIS
+    Read a trimmed label from an optional XML child element.
+#>
+function Get-PadOptionText([System.Xml.XmlElement]$Element,[string]$Path) {
+  $child=$Element.SelectSingleNode($Path)
+  if ($child) {return $child.InnerText.Trim()}
+  return ''
+}
+<#
+.SYNOPSIS
+    Group connected placed pads by part, value, footprint and displayed pad identity.
+.DESCRIPTION
+    Resolve placed Pad Id against the footprint, then read the separate Number
+    and Note fields. Names, numbers and notes are display data. Only PadKeys use
+    internal IDs to join the selected option to geometry evidence.
+#>
+function Get-PadOptionCatalog([System.Xml.XmlDocument]$Document) {
+  $patterns=@{}
+  foreach ($pattern in $Document.SelectNodes('/Source/Library//Pattern[@PatternStyle]')) {
+    $pads=@{}
+    foreach ($pad in $pattern.SelectNodes('./Pads/Pad')) {$pads[$pad.GetAttribute('Id')]=$pad}
+    $patterns[$pattern.GetAttribute('PatternStyle')]=[pscustomobject]@{Name=(Get-PadOptionText $pattern './Name');Pads=$pads}
+  }
+  $netIds=@{}
+  foreach ($net in $Document.SelectNodes('/Source/Board/Nets/Net')) {
+    $id=$net.GetAttribute('Id')
+    if ($id -and $id -ne '-1') {$netIds[$id]=$true}
+  }
+  $options=New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+  foreach ($component in $Document.SelectNodes('/Source/Board/Components/Component[@Side="Top" or @Side="Bottom"]')) {
+    $style=$component.GetAttribute('PatternStyle')
+    if (-not $patterns.ContainsKey($style)) {continue}
+    $pattern=$patterns[$style]
+    $part=Get-PadOptionText $component './Name'
+    $value=Get-PadOptionText $component './Value'
+    $refDes=Get-PadOptionText $component './RefDes'
+    $footprint=if ($pattern.Name) {$pattern.Name} else {$style}
+    foreach ($placed in $component.SelectNodes('./Pads/Pad')) {
+      $id=$placed.GetAttribute('Id')
+      if (-not $pattern.Pads.ContainsKey($id) -or -not $netIds.ContainsKey($placed.GetAttribute('NetId')) -or
+          $placed.SelectSingleNode('./BlockLayers | ./BlindLayers')) {continue}
+      $pad=$pattern.Pads[$id]
+      $number=Get-PadOptionText $pad './Number'
+      $note=Get-PadOptionText $pad './Note'
+      if (-not $note) {$note=Get-PadOptionText $pad './Name'}
+      # Keep fallback identities distinct from displayed numbers that happen to equal an ID.
+      $identity=if ($number) {$number} else {$id}
+      $key=ConvertTo-Json -Compress -InputObject @($part,$value,$footprint,[bool]$number,$identity,$note)
+      if (-not $options.ContainsKey($key)) {
+        $options[$key]=[pscustomobject]@{Key=$key;Part=$part;Value=$value;Footprint=$footprint;
+          Pad=$(if ($number) {$number} else {"ID $id"});Label=$note;Example=$refDes;
+          PadKeys=(New-Object 'System.Collections.Generic.List[string]')}
+      }
+      $options[$key].PadKeys.Add($component.GetAttribute('Id')+':'+$id)
+    }
+  }
+  return $options
+}
+<#
+.SYNOPSIS
+    Read selected options and map their bounded weights to placed pad identities.
+.DESCRIPTION
+    Reject unknown or repeated option keys before processing any pour. The keys
+    include the part and displayed pad identity so row ordering cannot misapply a selection.
+#>
+function Read-PadPreferenceWeights([string]$Path,[System.Xml.XmlDocument]$Document) {
+  $json=[IO.File]::ReadAllText([IO.Path]::GetFullPath($Path)).Trim()
+  if (-not $json.StartsWith('[') -or -not $json.EndsWith(']')) {throw 'Pad preferences must be a JSON array.'}
+  $selected=ConvertFrom-Json -InputObject $json -ErrorAction Stop
+  $catalog=Get-PadOptionCatalog $Document
+  $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+  $weights=@{}
+  foreach ($entry in $selected) {
+    if ($null -eq $entry -or -not $entry.PSObject.Properties['Key'] -or -not $entry.PSObject.Properties['Weight'] -or
+        $entry.Key -isnot [string] -or $entry.Weight -isnot [ValueType] -or $entry.Weight -is [bool] -or
+        $entry.Weight -notin @(10,20) -or -not $catalog.ContainsKey($entry.Key) -or -not $seen.Add($entry.Key)) {
+      throw 'Invalid or outdated pad preference. Load the destination PCB and select its pads again.'
+    }
+    foreach ($padKey in $catalog[$entry.Key].PadKeys) {$weights[$padKey]=[int]$entry.Weight}
+  }
+  return $weights
+}
+
+if ($PSCmdlet.ParameterSetName -eq 'ListPads') {
+  if (-not $ListPadOptions) {throw 'Enable ListPadOptions to list the destination pads.'}
+  $catalog=Get-PadOptionCatalog (Read-DipXml $TargetPath)
+  $rows=@($catalog.Values | Sort-Object Part,Value,Footprint,Pad,Label | Select-Object Key,Part,Value,Footprint,Pad,Label,Example)
+  $json=ConvertTo-Json -InputObject $rows -Compress
+  if (-not $PadOptionsPath) {Write-Output $json;return}
+  $stream=[IO.File]::Open([IO.Path]::GetFullPath($PadOptionsPath),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+  try {
+    $bytes=[Text.Encoding]::UTF8.GetBytes($json)
+    $stream.Write($bytes,0,$bytes.Length)
+  } finally {$stream.Dispose()}
+  return
 }
 <#
 .SYNOPSIS
@@ -1655,7 +1762,7 @@ function Get-SharedPourEvidence($pour) {
     }
   })
   $script:routeProfile.ConnectivityTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$profileStart)
-  return [pscustomobject]@{vertices=$vertices;xs=$xs;ys=$ys;lay=$lay;hits=$hits;groups=$groups;details=$details;location=$location;padDetails=$padDetails;depths=$depths;metrics=$metrics;routeDetails=$routeDetails;coverage=$coverage;coverageGroups=$coverageGroups;connected=$connected}
+  return [pscustomobject]@{vertices=$vertices;xs=$xs;ys=$ys;lay=$lay;hits=$hits;groups=$groups;details=$details;location=$location;padDetails=$padDetails;depths=$depths;metrics=$metrics;routeDetails=$routeDetails;coverage=$coverage;coverageGroups=$coverageGroups;connected=$connected;containedRoutes=$containedRoutes}
 }
 
 <#
@@ -1744,14 +1851,52 @@ function Invoke-GeometricEvidenceNetAssignment($shared) {
 }
 <#
 .SYNOPSIS
+    Calculate the largest selected-pad bonus supported by this pour for each net.
+.DESCRIPTION
+    Enclosed pad centers receive the selected weight. Pads reached only by copper
+    coverage receive a fraction of it. A second map records the full selected
+    weight when at least a quarter of the pad overlaps and a direct trace attached
+    to that pad also runs inside the pour. The maximum prevents stacking.
+#>
+function Get-PadPreferenceBonuses($Shared,[hashtable]$PadWeights) {
+  $bonuses=@{}
+  $routedBonuses=@{}
+  if ($PadWeights.Count -eq 0) {return [pscustomobject]@{ByNet=$bonuses;RoutedByNet=$routedBonuses}}
+  $tracePads=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+  foreach ($route in $Shared.containedRoutes) {
+    if ($route.Kind -ne 'Trace' -or -not $route.PadA -or -not $route.PadB) {continue}
+    [void]$tracePads.Add($route.PadA)
+    [void]$tracePads.Add($route.PadB)
+  }
+  $minimumRoutedCoverage=0.25
+  foreach ($entry in $Shared.coverage) {
+    if ($PadWeights.ContainsKey($entry.Pad.Key)) {
+      $weight=[double]$PadWeights[$entry.Pad.Key]
+      $bonus=$weight*$entry.Fraction
+      $bonuses[$entry.Net]=[Math]::Max([double]$bonuses[$entry.Net],$bonus)
+      if ($entry.Fraction -ge $minimumRoutedCoverage -and $tracePads.Contains($entry.Pad.Key)) {
+        $routedBonuses[$entry.Net]=[Math]::Max([double]$routedBonuses[$entry.Net],$weight)
+      }
+    }
+  }
+  foreach ($pad in $Shared.hits) {
+    if ($PadWeights.ContainsKey($pad.Key)) {
+      $bonuses[$pad.Net]=[Math]::Max([double]$bonuses[$pad.Net],[double]$PadWeights[$pad.Key])
+    }
+  }
+  return [pscustomobject]@{ByNet=$bonuses;RoutedByNet=$routedBonuses}
+}
+<#
+.SYNOPSIS
     Rank existing net candidates using GENA v2 weighted evidence.
 .DESCRIPTION
     Normalize features within this pour, then apply the fixed 100-point budget.
     Eligibility and margin gates are separate from ranking. Competing indicates
     required review, not necessarily an incorrect assignment. NetId -1 means unresolved.
-    The legacy classifier is diagnostic only.
+    Preferences can also qualify a net when a selected pad has measurable overlap
+    and an attached trace passes inside the pour. The legacy classifier remains diagnostic.
 #>
-function Invoke-WeightedNetAssignment($shared) {
+function Invoke-WeightedNetAssignment($shared,[hashtable]$PadWeights=@{}) {
   # Keep scoring and review policy local to this classifier; diagnostics use
   # the same weights as the ranking calculation.
   $ratWeight=35; $surfaceWeight=25; $centerWeight=20
@@ -1770,6 +1915,7 @@ function Invoke-WeightedNetAssignment($shared) {
   $routeDetails=$shared.routeDetails
   $coverage=$shared.coverage
   $connected=$shared.connected
+  $padBonuses=Get-PadPreferenceBonuses $shared $PadWeights
   # All candidates are evaluated before selecting a winner.
   $ids=@(@($groups | ForEach-Object {$_.Name})+@($coverage | ForEach-Object {$_.Net})+@($metrics.Keys) | Sort-Object -Unique)
   $maxCenters=1.0
@@ -1818,14 +1964,21 @@ function Invoke-WeightedNetAssignment($shared) {
     $center=$count/$maxCenters
     $surface=$sum/$maxCoverage
     # Correlated pad features share a fixed 45-point budget.
-    $score=$ratWeight*$rat+$surfaceWeight*$surface+$centerWeight*$center+$traceWeight*$trace+$copperWeight*$copper+$depthWeight*$depth
-    $eligible=($count -ge 2 -or $rat -gt 0 -or $trace -gt 0 -or ($count -eq 1 -and $routeMetric -and $routeMetric.TraceLength -gt 0))
+    $baseScore=$ratWeight*$rat+$surfaceWeight*$surface+$centerWeight*$center+$traceWeight*$trace+$copperWeight*$copper+$depthWeight*$depth
+    $geometricallyEligible=($count -ge 2 -or $rat -gt 0 -or $trace -gt 0 -or ($count -eq 1 -and $routeMetric -and $routeMetric.TraceLength -gt 0))
+    $routedPreference=[double]$padBonuses.RoutedByNet[$id]
+    $usesRoutedPreference=$routedPreference -gt 0 -and (-not $geometricallyEligible -or $baseScore -lt $minimumScore)
+    $eligible=$geometricallyEligible -or $usesRoutedPreference
+    $bonus=if ($usesRoutedPreference) {$routedPreference}
+      elseif ($geometricallyEligible -and $baseScore -ge $minimumScore) {[double]$padBonuses.ByNet[$id]}
+      else {0.0}
     $name=if ($null -ne $padGroup) {$padGroup.Group[0].Name} elseif ($null -ne $firstCoverage) {$firstCoverage.Pad.Name} elseif ($routeMetric) {$routeMetric.Name} else {[string]$id}
-    [pscustomobject]@{Id=[string]$id;Name=$name;Score=$score;Eligible=$eligible;Centers=$count;Rat=$rat;Surface=$surface;Center=$center;Trace=$trace;Copper=$copper;Depth=$depth}
+    [pscustomobject]@{Id=[string]$id;Name=$name;Score=($baseScore+$bonus);BaseScore=$baseScore;PadBonus=$bonus;UsesRoutedPreference=$usesRoutedPreference;Eligible=$eligible;Centers=$count;Rat=$rat;Surface=$surface;Center=$center;Trace=$trace;Copper=$copper;Depth=$depth}
   })
   $ranked=@($ranked | Sort-Object @{Expression='Score';Descending=$true},Id)
   foreach ($candidate in $ranked) {
     $padDetails+="Weighted evidence: $($candidate.Name) (NetId=$($candidate.Id)); score=$(Num $candidate.Score); eligible=$($candidate.Eligible); rat=$(Num ($ratWeight*$candidate.Rat)); coverage=$(Num ($surfaceWeight*$candidate.Surface)); centers=$(Num ($centerWeight*$candidate.Center)); directTrace=$(Num ($traceWeight*$candidate.Trace)); copper=$(Num ($copperWeight*$candidate.Copper)); depth=$(Num ($depthWeight*$candidate.Depth))"
+    if ($candidate.PadBonus -gt 0) {$padDetails+="Pad preference: $($candidate.Name) (NetId=$($candidate.Id)); geometry=$(Num $candidate.BaseScore); bonus=$(Num $candidate.PadBonus)"}
   }
   $id='-1';$name='Unassigned';$review=$true;$reason='Weighted evidence insufficient'
   if ($ranked.Count) {
@@ -1836,12 +1989,14 @@ function Invoke-WeightedNetAssignment($shared) {
     if ($best.Eligible -and $best.Score -ge $minimumScore -and $margin -ge $minimumMargin) {
       $id=$best.Id;$name=$best.Name
       $meaningfulCompetitors=@($ranked | Where-Object {$_.Id -ne $best.Id -and ($_.Centers -gt 0 -or $_.Surface -gt 0 -or $_.Rat -gt 0 -or $_.Trace -gt 0)})
-      $review=($best.Score -lt $reviewScore -or $margin -lt $reviewMargin -or $meaningfulCompetitors.Count -gt 0)
+      $review=($best.BaseScore -lt $reviewScore -or $margin -lt $reviewMargin -or $meaningfulCompetitors.Count -gt 0 -or $best.PadBonus -gt 0)
       $reason="Weighted evidence score=$(Num $best.Score); margin=$(Num $margin)"
+      if ($best.PadBonus -gt 0) {$reason+="; pad preference +$(Num $best.PadBonus); review required"}
+      if ($best.UsesRoutedPreference) {$reason+=' (selected pad overlaps and connects to a trace inside the pour)'}
     } else {$reason="Weighted evidence rejected: best=$($best.Name); score=$(Num $best.Score); margin=$(Num $margin); eligible=$($best.Eligible)"}
   }
   # Validated depth constraint: two single-pad nets, no stronger endpoint connectivity.
-  if ($groups.Count -eq 2 -and $groups[0].Count -eq 1 -and $groups[1].Count -eq 1 -and $depths.Count -eq 2 -and @($ranked | Where-Object {$_.Rat -gt 0 -or $_.Trace -gt 0}).Count -eq 0) {
+  if ($groups.Count -eq 2 -and $groups[0].Count -eq 1 -and $groups[1].Count -eq 1 -and $depths.Count -eq 2 -and @($ranked | Where-Object {$_.Rat -gt 0 -or $_.Trace -gt 0 -or $_.PadBonus -gt 0}).Count -eq 0) {
     $span=[Math]::Min($xs.Maximum-$xs.Minimum,$ys.Maximum-$ys.Minimum)
     if ($span -gt 0 -and $depths[0].Depth -ge $depthRatio*$depths[1].Depth -and ($depths[0].Depth-$depths[1].Depth) -ge $depthSpanFraction*$span) {
       $winner=$depths[0].Group
@@ -1881,10 +2036,10 @@ function Report([string]$Message) {
 .SYNOPSIS
     Run the shared weighted GENA policy and flag disagreements with the legacy classifier.
 #>
-function Get-PourNetDecision([System.Xml.XmlElement]$Pour) {
+function Get-PourNetDecision([System.Xml.XmlElement]$Pour,[hashtable]$PadWeights=@{}) {
   $shared=Get-SharedPourEvidence $Pour
   $legacy=Invoke-GeometricEvidenceNetAssignment $shared
-  $choice=Invoke-WeightedNetAssignment $shared
+  $choice=Invoke-WeightedNetAssignment $shared $PadWeights
   Report "Algorithm comparison: legacy=$($legacy.Name) (NetId=$($legacy.Id)); weighted=$($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
   if ($legacy.Id -ne $choice.Id) {
     $choice.Competing=$true
@@ -2273,6 +2428,11 @@ $fingerprintCompileMs=$initStage.Elapsed.TotalMilliseconds
 $initStage.Restart()
 $target=Read-DipXml $targetFull
 $targetLoadMs=$initStage.Elapsed.TotalMilliseconds
+$padWeights=@{}
+if ($AutoAssignNet -and $PadPreferencesPath) {
+  $padWeights=Read-PadPreferenceWeights $PadPreferencesPath $target
+  Report "Pad preferences applied to $($padWeights.Count) placed pads for geometric net assignment."
+}
 $initStage.Restart()
 $baselineFingerprint=Get-NonPourFingerprint $target -ExcludePackedPourFill:$updating
 if ($updating) {
@@ -2565,7 +2725,7 @@ foreach ($item in $items) {
     Report "Pour $nextId assigned $($verified.Name) (NetId=$($verified.Id)) from verified source net membership on layer $layerId"
   } elseif ($AutoAssignNet -and $script:layerEvidence.ContainsKey($layerId)) {
     $netTimer=[Diagnostics.Stopwatch]::StartNew()
-    $choice=Get-PourNetDecision $new
+    $choice=Get-PourNetDecision $new $padWeights
     $netMilliseconds+=$netTimer.Elapsed.TotalMilliseconds
     $new.SetAttribute('NetId',$choice.Id)
     if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }
