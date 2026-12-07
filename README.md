@@ -8,6 +8,8 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 [Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [Source ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) · [Changelog](CHANGELOG.md)
 
+Use the [PCB Layout plugin](plugin/README.md) to import pours into the active DipTrace project.
+
 ## Features
 
 Automatic net assignment and sequential priorities are enabled by default in both interfaces. Explicit opt-out switches remain available.
@@ -178,7 +180,7 @@ The Windows workflow also checks function documentation, PowerShell syntax, PSSc
 - Imported overlapping pours remain separate; exact Boolean union is not implemented.
 - Some mirrored/bottom-side placements, layer-specific pad stacks and unsupported pad shapes require further work.
 - Absolute geometric tolerances remain document-unit dependent.
-- GENA v3 and native plugin integration are separate development efforts.
+- GENA v3 is a separate development effort. The PCB Layout plugin uses the weighted v2 engine.
 - Automated checks do not certify every DipTrace XML representation or electrical design.
 
 **Always inspect imported geometry and net assignments, repour and run DRC in DipTrace before manufacturing.**

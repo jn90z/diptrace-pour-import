@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Source Type="DipTrace_Pcb_Plugin" Name="Copper Pour Importer" ExeFile="CopperPourImporter.exe"
+        Hint="Import copper pours into the active PCB">
+  <Settings>
+    <ExpMode>All</ExpMode>
+    <ImpMode>Edit</ImpMode>
+    <Comp>None</Comp>
+    <Net>None</Net>
+    <Shape>None</Shape>
+    <Plane>Selected</Plane>
+    <Table>None</Table>
+    <Dim>None</Dim>
+    <Diff>None</Diff>
+    <Board>None</Board>
+    <Trace>None</Trace>
+    <Stamp>No</Stamp>
+  </Settings>
+</Source>

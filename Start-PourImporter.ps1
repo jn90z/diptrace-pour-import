@@ -5,12 +5,19 @@
 .DESCRIPTION
     Collect import settings and stream diagnostics from a separate PowerShell
     engine process. The GUI does not perform PCB geometry calculations.
+.PARAMETER PluginWorkspace
+    Temporary workspace supplied by the DipTrace plugin launcher.
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\Start-PourImporter.ps1
 .NOTES
     Windows PowerShell 5.1 and Windows Forms are required.
 #>
 
+[CmdletBinding()]
+param([string]$PluginWorkspace)
+
+$pluginMode=-not [string]::IsNullOrEmpty($PluginWorkspace)
+$script:pluginPrepared=$false
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -51,9 +58,20 @@ function Add-FileRow([string]$caption,[int]$y,[string]$key,[string]$filter) {
  }.GetNewClosure())
  $fields[$key]=$tb
 }
-Add-FileRow '1. Existing PCB layout (.dipxml)' 16 'Target' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
-Add-FileRow '2. Source pours or DXF-converted shapes (.dipxml)' 94 'Source' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
-Add-FileRow '3. New merged board output (.dipxml)' 172 'Output' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml'
+if ($pluginMode) {
+  $activeBoard=New-Object Windows.Forms.Label
+  $activeBoard.Text='1. Destination is the active DipTrace PCB'
+  $activeBoard.Location=New-Object Drawing.Point(18,16)
+  $activeBoard.AutoSize=$true
+  $form.Controls.Add($activeBoard)
+} else {
+  Add-FileRow '1. Existing PCB layout (.dipxml)' 16 'Target' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
+}
+if ($pluginMode) {$sourceRow=50} else {$sourceRow=94}
+Add-FileRow '2. Source pours or DXF-converted shapes (.dipxml)' $sourceRow 'Source' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
+if (-not $pluginMode) {
+  Add-FileRow '3. New merged board output (.dipxml)' 172 'Output' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml'
+}
 $settingsLabel=New-Object Windows.Forms.Label;
 $settingsLabel.Text='Import settings';
 $headingFont=New-Object Drawing.Font('Segoe UI',10,[Drawing.FontStyle]::Bold);
@@ -256,7 +274,7 @@ $unsafe.AutoSize=$true
 $form.Controls.Add($unsafe)
 # --- Execution and diagnostic controls ---
 $run=New-Object Windows.Forms.Button;
-$run.Text='Merge copper pours';
+$run.Text=if ($pluginMode) {'Prepare import'} else {'Merge copper pours'}
 $run.Location=New-Object Drawing.Point(18,680);
 $run.Size=New-Object Drawing.Size(180,36);
 $run.BackColor=[Drawing.Color]::FromArgb(35,106,177);
@@ -272,6 +290,16 @@ $verboseBox.Text='Verbose logging';
 $verboseBox.Location=New-Object Drawing.Point(480,682);
 $verboseBox.AutoSize=$true;
 $form.Controls.Add($verboseBox)
+if ($pluginMode) {
+  $cancel=New-Object Windows.Forms.Button
+  $cancel.Text='Cancel'
+  $cancel.Location=New-Object Drawing.Point(645,680)
+  $cancel.Size=New-Object Drawing.Size(110,36)
+  $cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel
+  $form.Controls.Add($cancel)
+  $form.CancelButton=$cancel
+  $preview.Text='Analyze only'
+}
 $progress=New-Object Windows.Forms.ProgressBar;
 $progress.Location=New-Object Drawing.Point(18,722);
 $progress.Size=New-Object Drawing.Size(737,18);
@@ -290,6 +318,17 @@ $log.Location=New-Object Drawing.Point(18,748);
 $log.Size=New-Object Drawing.Size(737,167);
 $log.Anchor='Top,Left,Right,Bottom';
 $form.Controls.Add($log)
+if ($pluginMode) {
+  # The host supplies the target and output, so remove their unused vertical space.
+  foreach ($control in $form.Controls) {
+    if ($control.Top -ge 250) {$control.Top-=130}
+  }
+  $log.Anchor='Top,Left,Right'
+  $form.MinimumSize=[Drawing.Size]::new(790,520)
+  $screen=[Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position)
+  $form.Size=[Drawing.Size]::new(790,[Math]::Min(840,$screen.WorkingArea.Height))
+  $form.AutoScroll=$true
+}
 <#
 .SYNOPSIS
     Append a color-coded diagnostic and trim old displayed text when the log grows large. Full disk logs are maintained by the child engine.
@@ -337,6 +376,7 @@ $run.Add_Click({
   $run.Enabled=$false
   # Preserve individual enabled states, including mode-dependent controls.
   $controlStates=@{}
+  $showImportReview=$false
   try {
     foreach ($control in $form.Controls) {
       if ($control -eq $log -or $control -eq $progress -or $control -eq $run) {continue}
@@ -346,11 +386,21 @@ $run.Add_Click({
     # Capture mode before invoking the child; completion messaging must use
     # the same mode that was passed to the engine.
     $analyzeOnly=$preview.Checked
-    foreach ($key in @('Target','Source','Output')) { if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) { throw "Select $key file first." } }
+    $sourcePath=$fields['Source'].Text
+    if ($pluginMode) {
+      $targetPath=Join-Path $PluginWorkspace 'target.dipxml'
+      $outputPath=Join-Path $PluginWorkspace ('attempt-'+[guid]::NewGuid().ToString('N')+'.dipxml')
+    } else {
+      $targetPath=$fields['Target'].Text
+      $outputPath=$fields['Output'].Text
+    }
+    foreach ($file in @{Target=$targetPath; Source=$sourcePath; Output=$outputPath}.GetEnumerator()) {
+      if ([string]::IsNullOrWhiteSpace($file.Value)) {throw "Select $($file.Key) file first."}
+    }
     Add-LogLine "Starting merge..."
     # Pass paths as separate arguments, not interpolated command text.
     # The engine is authoritative for file and geometry validation.
-    $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$fields['Target'].Text,'-SourcePath',$fields['Source'].Text,'-OutputPath',$fields['Output'].Text,'-SourceMode',$mode.SelectedItem.ToString(),'-TargetLayer',$layer.Value.ToString())
+    $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$targetPath,'-SourcePath',$sourcePath,'-OutputPath',$outputPath,'-SourceMode',$mode.SelectedItem.ToString(),'-TargetLayer',$layer.Value.ToString())
     # Serialize dimensions with invariant culture to match the engine parser.
     foreach ($key in $dimensions.Keys) {
       $value=[double]::Parse($dimensions[$key].Text,[Globalization.CultureInfo]::InvariantCulture)
@@ -375,11 +425,9 @@ $run.Add_Click({
     if ($scaleValue -le 0 -or [double]::IsNaN($scaleValue) -or [double]::IsInfinity($scaleValue)) {throw 'Geometry scale must be finite and positive.'}
     $argsList+=@('-GeometryScale',$scaleValue.ToString([Globalization.CultureInfo]::InvariantCulture))
     if ($unsafe.Checked) {$argsList+='-AllowUnsafeAlignment'}
-    if ($auto.Checked) {
-      $argsList+='-AutoAssignNet'
-      # Analysis must not reserve the export's review CSV filename.
-      if (-not $analyzeOnly) {$argsList+='-WriteReviewCsv'}
-    } else {$argsList+='-DisableAutoAssignNet'}
+    if ($auto.Checked) {$argsList+='-AutoAssignNet'} else {$argsList+='-DisableAutoAssignNet'}
+    # Analysis must not reserve the export's review CSV filename.
+    if (-not $analyzeOnly -and ($pluginMode -or $auto.Checked)) {$argsList+='-WriteReviewCsv'}
     if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}
     if ($convert.Checked) {$argsList+='-AllowUnitConversion'}
     if ($analyzeOnly) {$argsList+='-AnalyzeOnly'}
@@ -388,7 +436,7 @@ $run.Add_Click({
     $script:hasWarnings=$false
     $script:refreshTimer=[Diagnostics.Stopwatch]::StartNew()
     # A fresh process isolates XML allocations from the persistent GUI.
-    & powershell.exe @argsList 2>&1 | ForEach-Object {
+    & (Join-Path $PSHOME 'powershell.exe') @argsList 2>&1 | ForEach-Object {
       $line=$_.ToString()
       Add-LogLine $line
       if ($line -match 'PROGRESS (\d+)/(\d+)') { $progress.Value=[int][Math]::Min(100,100*[double]$Matches[1]/[double]$Matches[2]) }
@@ -400,6 +448,14 @@ $run.Add_Click({
     Update-LogView
     if ($mergeExitCode -ne 0) { throw 'Merge failed. Review the log for details.' }
     $progress.Value=100
+    if ($pluginMode -and -not $analyzeOnly) {
+      $preparedPath=Join-Path $PluginWorkspace 'merged.dipxml'
+      [IO.File]::Copy(($outputPath+'.review.csv'),($preparedPath+'.review.csv'),$true)
+      [IO.File]::Move($outputPath,$preparedPath)
+      $script:pluginPrepared=$true
+      $showImportReview=$true
+      return
+    }
     $message=if ($analyzeOnly) {'Analysis complete. No PCB exported.'} else {'Merge complete. Verify the new board in DipTrace and run DRC.'}
     $status=if ($script:hasWarnings) {'Completed with warnings'} else {'Success'}
     Add-LogLine "$status - $message"
@@ -413,8 +469,10 @@ $run.Add_Click({
     }
     $script:mergeActive=$false
     $run.Enabled=$true
+    if ($showImportReview) {$form.Close()}
   }
 })
 # The form owns its child controls; the explicitly created fonts are disposed
 # separately after the modal window closes.
 try { [void]$form.ShowDialog() } finally { $form.Dispose();$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }
+if ($script:pluginPrepared) {exit 10}

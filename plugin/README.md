@@ -1,62 +1,40 @@
-# DipTrace PCB Layout plugin — development starting point
+# DipTrace PCB Layout plugin
 
-Status: research and design, December 2026. Target DipTrace 5.3 on Windows. Independent third-party plugin, not endorsed by Novarm.
+Copper Pour Importer adds pours from a DipTrace PCB XML source to the active PCB. The plugin uses the v1.3.1 importer engine, including weighted GENA v2, coordinate alignment, duplicate handling and sequential priorities. GENA and priority ordering start enabled.
 
-## Official references
+## Install
 
-- [Plugin specification, pp. 3–4](https://www.diptrace.com/books/DipTrace_Plugins.pdf)
-- [PCB XML specification, section 7: exchange and import merge](https://diptrace.com/support/tutorials/xml_specs_PCB_html/)
-- [Tutorials and SDK context pack](https://www.diptrace.com/support/tutorials/)
-- [DipTrace 5.3 help, section 3.14](https://www.diptrace.com/support/tutorials/help_html/)
+1. Close DipTrace PCB Layout. Extract the plugin ZIP.
+2. Copy the extracted `CopperPourImporter` folder into your DipTrace installation's `Plugins\PCB` directory. For example, use `C:\Program Files\DipTrace\Plugins\PCB\CopperPourImporter` when DipTrace is installed in its default location. Windows may prompt for permission to copy into Program Files.
+3. Restart PCB Layout. Open a copy of a board and choose **Tools → Plugins → Copper Pour Importer**.
 
-The documented contract is an external EXE, launched with an exchange-file path. The host reads settings.xml at module startup. The EXE returns edited XML at the supplied path. The official sample sources and AI context archive should be inspected before finalizing the settings file; neither archive has been inspected in this research pass.
+The folder must contain `settings.xml`, `CopperPourImporter.exe`, `Start-PourImporter.ps1` and `Merge-DipTracePours.ps1` together. The plugin targets DipTrace 5.3 on Windows with .NET Framework 4.8 and Windows PowerShell 5.1. The .NET SDK is needed only to build the package. Use a short installation path if the host has trouble launching the EXE.
 
-## Architecture and scope
+## Import
 
-Start with a small C# WinForms executable (candidate target .NET Framework 4.8, verify installed runtime) that invokes the existing PowerShell merge engine in a separate process. Keep one authoritative GENA implementation. Later migrate shared engine functions into typed C# only after parity testing. No injected DLL or proprietary API is required.
+1. Create a source XML by exporting either existing source pours or filled shapes converted from DXF. The active project supplies the destination.
+2. Select the source. Adjust alignment, dimensions, priorities, and automatic assignment as needed.
+3. Use **Analyze only** to inspect diagnostics, or choose **Prepare import** to see the proposed net, layer, priority and review status for each new pour.
+4. Inspect the proposed assignments, then choose **Apply** or **Cancel**. Apply returns that batch of outlines to DipTrace.
+5. Check the additions and their intended connections, repour, run DRC and the connectivity check, and save the board.
 
-Proposed installed folder:
-    <DipTrace installation>/Plugins/PCB/CopperPourImporter/
-        settings.xml
-        CopperPourImporter.exe
-        Merge-DipTracePours.ps1
-        LICENSE
-        NOTICE.md
+Cancel or close before Apply to leave the live board as it was. Reopen the plugin to revise options after reviewing a batch. Detailed engine logs are local under `%LOCALAPPDATA%\DipTrace\PluginLogs`, with a temporary-folder fallback. Logs can contain design identifiers and coordinates. Existing XML import settings and geometry limitations are described in the [standalone README](https://github.com/jn90z/diptrace-pour-import/blob/main/README.md).
 
-Proposed settings contract (not an installable settings.xml yet):
-- Source Type: DipTrace_Pcb_Plugin
-- Name: Copper Pour Importer
-- ExeFile: CopperPourImporter.exe
-- ExpMode: All, initially, to retain complete geometry, library and net evidence.
-- ImpMode: Edit; Plane: All; Comp, Net, Shape, Table, Dim, Diff, Board, Trace: None; Stamp: No.
-- Confirm actual export/import section nesting and flags against installed sample settings.xml and SDK. Never use whole-board import mode All for the production adapter.
+## Build and verify
 
-## Exchange adapter
+Run from the repository root with the .NET 8 SDK on Windows:
 
-1. Validate single host-supplied exchange path and parse XML with DTD disabled. Never trust a file solely because its name is plugin_exchange.xml.
-2. Use a private temporary workspace; preserve the original exchange until explicit Apply.
-3. Present source XML picker, alignment, copper settings, priorities, auto assignment, Analyze and Apply/Cancel. Destination is supplied by host, not selected by user.
-4. Run existing engine against original exchange and separate output path. Wait for child process; capture diagnostics and exit status. No shell command concatenation.
-5. Verify full merged output using existing integrity checks. Extract only newly added pours using verified baseline identity/count. Do not use arbitrary XML differences as authorization.
-6. Construct an Edit-mode payload with only approved new pours; omit their top-level Id attributes so DipTrace allocates IDs. Retain destination NetId references and verify host interpretation. Preserve required XML envelope and metadata per SDK. Do not include existing pours or unrelated object lists in the returned patch. Do not strip nested IDs indiscriminately.
-7. Validate patch, then replace exchange file using a same-volume staged file and atomic replacement where supported. No mutation on failure, Analyze or Cancel before commit. Verify host behavior on unchanged exchange and exit codes; do not assume nonzero exit suppresses import. Establish safe no-op payload if necessary before enabling Apply.
-8. DipTrace imports the result; inspect new pours, repour and run DRC/connectivity. Test undo and save behavior; do not assume host supports transactional rollback.
+```powershell
+.\plugin\Build-Plugin.ps1
+dotnet run --configuration Release --project .\plugin\tests\ExchangeTests.csproj -- "$PWD"
+```
 
-The current standalone engine generates sequential pour IDs and full XML. It must not be pointed directly at the host exchange as output. The adapter must implement the documented Edit-mode identity contract and avoid whole-list replacement. Net and trace lists must not be imported accidentally.
+The build verifies the archive contents and writes the ZIP and SHA-256 file to `plugin\dist`. The Windows plugin workflow builds and uploads the installable archive after running the exchange tests.
 
-## Milestones
+The launcher uses the official SDK's complete-export and Edit-import contract. It reads a private snapshot, reuses the standalone engine and checks both the existing pours and the rest of the merged board. The return payload contains only the new selected pours with host-allocated IDs. Apply verifies a staged sibling XML file before replacing the host exchange, and a no-op leaves the original content and timestamp intact. [DipTrace plugin specification](https://www.diptrace.com/books/DipTrace_Plugins.pdf) · [Official SDK context pack](https://www.diptrace.com/docs/plugin_sdk.zip)
 
-- P0: inspect installed sample settings and SDK; implement read-only diagnostic EXE with import disabled; verify menu discovery, argument quoting, Unicode paths, export completeness and process lifetime.
-- P1: synthetic sacrificial board, single new pour, Edit-mode patch; verify allocated ID, net references, existing objects, cancellation, errors, fill state and undo.
-- P2: integrate unchanged GENA v2 engine; add preview, Apply, logs and explicit review; compare standalone vs plugin geometry/net/settings/priority results.
-- P3: support multiple pours, existing pours, alignment, circular priorities, duplicate handling, large boards and repeated invocation. Test 5.3 variants and supported Windows architectures.
-- P4: optional selected-shape conversion directly in active board; retain original shapes initially. Any deletion must be explicitly authorized and tested separately using documented Enabled flag semantics.
-- P5: reproducible Windows CI build, synthetic integration fixtures, install/uninstall instructions and ZIP packaging. No proprietary production board fixtures or vendor sample redistribution without license review.
+## DipTrace host acceptance
 
-## Acceptance gates
+Use a disposable copy of a DipTrace 5.3 project with an existing filled pour and routed nets. Confirm menu registration, window visibility, successful Analyze and Cancel, and repeated launch. Apply a batch with a net-assigned outline and an unresolved outline. Check new IDs, layer and net identity, and preservation of board routing and existing pours. Repour, run DRC/connectivity, then verify Undo and reopen. Repeat with a path containing spaces. The automated exchange tests cover the adapter and engine. The host acceptance check verifies DipTrace's actual Edit import behavior.
 
-No production use until host round-trip tests confirm preservation of components, nets, traces, shapes, existing pours and settings; new IDs do not collide; cancel/error does not change active board; intended assignments and fill states match standalone baseline; DRC and connectivity are reviewed. Compare XML semantics, not just successful process exit. No statistical model changes on this branch.
-
-## Next inputs
-
-Obtain the installed PCB plugin sample settings.xml and source, plus the official SDK context pack. Record exact DipTrace version and test on a disposable PCB. This branch currently contains a plan, not a compiled or installable plugin.
+To uninstall, close PCB Layout, remove the `CopperPourImporter` directory from `Plugins\PCB`, and restart PCB Layout.
