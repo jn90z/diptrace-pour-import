@@ -2145,22 +2145,35 @@ function Update-BoardCopperPours {
   }
 
   if ($AssignNets) {
-    Report 'Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (outer copper layers)'
     $copperLayers=Get-CopperLayers $Board
-    $activeLayers=@($pours | ForEach-Object {$_.GetAttribute('Lay')} | Where-Object {$_ -in $copperLayers.Outer} | Select-Object -Unique)
     $existingNetIds=New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($net in $Board.SelectNodes('/Source/Board/Nets/Net')) {
-      [void]$existingNetIds.Add($net.GetAttribute('Id'))
+      $netId=$net.GetAttribute('Id')
+      if ($netId -and $netId -ne '-1') {[void]$existingNetIds.Add($netId)}
     }
-    if ($activeLayers.Count) {
-      $pads=Get-PadEvidence $Board $copperLayers
-      $script:layerEvidence=New-LayerEvidenceIndexes $pads @(Get-RouteEvidence $Board $pads $activeLayers) $activeLayers -IncludeRoutes
-    }
-    for ($i=0;$i -lt $pours.Count;$i++) {
-      $item=$i+1
-      if ($item -eq 1 -or $item % 25 -eq 0 -or $item -eq $pours.Count) {Report "PROGRESS $item/$($pours.Count)"}
+    $preservedAssigned=0
+    $activeLayers=New-Object 'System.Collections.Generic.HashSet[string]'
+    $pendingIndexes=@(for ($i=0;$i -lt $pours.Count;$i++) {
       $pour=$pours[$i]
-      if ($pour.GetAttribute('Lay') -notin $activeLayers) {$netsSkipped++;continue}
+      $layerId=$pour.GetAttribute('Lay')
+      if (-not $ReplaceNets -and $existingNetIds.Contains($pour.GetAttribute('NetId'))) {$preservedAssigned++;continue}
+      if ($layerId -notin $copperLayers.Outer) {$netsSkipped++;continue}
+      [void]$activeLayers.Add($layerId)
+      $i
+    })
+    Report "Existing net assignment: $preservedAssigned retained; $($pendingIndexes.Count) to evaluate on outer copper layers"
+    if ($pendingIndexes.Count) {
+      Report 'Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (outer copper layers)'
+      $pads=Get-PadEvidence $Board $copperLayers
+      $layers=@($activeLayers | ForEach-Object {$_})
+      $script:layerEvidence=New-LayerEvidenceIndexes $pads @(Get-RouteEvidence $Board $pads $layers) $layers -IncludeRoutes
+    }
+    $processed=0
+    foreach ($i in $pendingIndexes) {
+      $processed++
+      if ($processed -eq 1 -or $processed % 25 -eq 0 -or $processed -eq $pendingIndexes.Count) {Report "PROGRESS $processed/$($pendingIndexes.Count)"}
+      $pour=$pours[$i]
+      $item=$i+1
       $id=$pourIds[$i]
       $oldNet=$pour.GetAttribute('NetId')
       try {Assert-PourPolygon $pour} catch {
@@ -2172,10 +2185,6 @@ function Update-BoardCopperPours {
         continue
       }
       $choice=Get-PourNetDecision $pour
-      if ($choice.Id -ne '-1' -and $choice.Id -ne $oldNet -and -not $ReplaceNets -and $existingNetIds.Contains($oldNet)) {
-        $choice.Competing=$true
-        $choice.Reason+=' Replacing assigned nets is disabled.'
-      }
       if ($choice.Id -eq '-1' -or $choice.Competing) {
         $choice.Reason+=" Existing NetId=$oldNet retained."
         Report "WARNING pour ${id}: $($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
