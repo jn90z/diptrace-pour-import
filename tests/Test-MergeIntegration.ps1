@@ -182,7 +182,7 @@ try {
   $targetHash=(Get-FileHash $target).Hash
   $output2=Join-Path $dir 'assigned.dipxml'
   # A fresh process avoids reusing compiled types and script state.
-  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $output2 -SourceMode Shapes -AutoAssignNet
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $output2 -SourceMode Shapes
   if ($LASTEXITCODE -ne 0) {throw 'Automatic assignment merge failed'}
   $logs=@(Get-ChildItem -LiteralPath $dir -Filter 'assigned.dipxml.*.log')
   if ($logs.Count -ne 1) {throw 'Expected one assignment log'}
@@ -191,6 +191,13 @@ try {
   [xml]$assigned=Get-Content -LiteralPath $output2 -Raw
   $assignedPour=$assigned.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]')
   if ($assignedPour.GetAttribute('NetId') -ne '0' -or $assignedPour.GetAttribute('Poured') -ne 'Y' -or $assignedPour.GetAttribute('RegionsDone') -ne 'Y') {throw 'Expected assigned and poured TEST_A'}
+  if ($assignedPour.GetAttribute('Priority') -ne '100') {throw 'Default sequential priority failed'}
+  $disabledOutput=Join-Path $dir 'disabled-defaults.dipxml'
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $source -OutputPath $disabledOutput -SourceMode Shapes -DisableAutoAssignNet -DisableSequentialPriority
+  if ($LASTEXITCODE -ne 0) {throw 'Explicit opt-out merge failed'}
+  [xml]$disabledResult=Get-Content -LiteralPath $disabledOutput -Raw
+  $disabledPour=$disabledResult.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]')
+  if ($disabledPour.GetAttribute('NetId') -ne '-1' -or $disabledPour.GetAttribute('Poured') -ne 'N' -or $disabledPour.GetAttribute('Priority') -ne '0') {throw 'Explicit opt-out failed'}
   if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $source).Hash -ne $sourceHash) {throw 'Automatic assignment changed input'}
   [xml]$expected=$targetXml
   foreach ($d in @($expected,$assigned)) {
