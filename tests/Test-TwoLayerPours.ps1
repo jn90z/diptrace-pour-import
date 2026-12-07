@@ -112,9 +112,10 @@ try {
   $shapes.Save($complete)
   $completeHash=(Get-FileHash -LiteralPath $complete).Hash
   $updatedPath=Join-Path $directory 'updated.dipxml'
-  Invoke-TestBoard $updatedPath @('-UpdateExistingPours','-TargetPath',$complete,'-PriorityStart','200')
+  Invoke-TestBoard $updatedPath @('-UpdateExistingPours','-TargetPath',$complete,'-PriorityStart','200','-WriteReviewCsv')
   [xml]$updated=Get-Content -LiteralPath $updatedPath -Raw
   Assert-LayerAndNet $updated '7:40,3:40'
+  if (@(Import-Csv -LiteralPath "$updatedPath.review.csv").Count -ne 0) {throw 'A pour with a valid stored net was flagged in the default update.'}
   if ($updated.SelectSingleNode('/Source/Board/CopperPourFillsZ')) {throw 'A stale packed fill cache survived.'}
   if ($updated.SelectNodes("${xpath}[@RegionsDone='N']").Count -ne 2) {throw 'Both faces must be scheduled for repour.'}
   $priorities=@($updated.SelectNodes($xpath) | ForEach-Object {$_.GetAttribute('Priority')})

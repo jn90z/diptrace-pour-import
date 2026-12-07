@@ -107,7 +107,7 @@ CLI settings use inches by default; `-SettingsUnits` supports inch, mm, mil or t
 
 **Assign sequential pour priorities** and **Auto Net Assignment** start on, and **Analyze Only** starts off. Priority assignment starts at 100, left to right, and includes the pours on both sides of a two-layer board. The existing six ordering modes and circular/radial controls are available.
 
-GENA v2 evaluates each pour on its own layer. Valid existing net assignments are preserved by default. Select **Replace existing nets** to let clear evidence change an assigned net. Competing, unresolved and unsupported cases retain their stored nets for review.
+GENA v2 uses evidence from each pour's own layer. By default it evaluates missing or invalid net assignments and keeps valid ones. Select **Replace existing nets** to also evaluate assigned pours and apply clear results. Competing, unresolved and unsupported cases retain their stored nets for review.
 
 The output preserves pour IDs, order, outlines, settings and non-pour PCB data. Repour the affected layers after changing priorities or nets. When the board has a single compressed fill cache, the update clears that cache so DipTrace can repour all copper layers.
 

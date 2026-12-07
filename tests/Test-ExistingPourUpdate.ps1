@@ -112,9 +112,10 @@ try {
     if ($updatedPours[0].HasAttribute('Poured') -or $updatedPours[0].GetAttribute('RegionsDone') -ne 'N' -or
         $updatedPours[2].GetAttribute('Poured') -eq 'Y') {throw 'Affected top-layer fills were not invalidated.'}
     $review=@(Import-Csv -LiteralPath "$updatedPath.review.csv")
-    $expectedReview=if ($mode -eq 'NetOnly') {'5,21,3'} else {'12,5,21,3'}
-    if (($review.PourId -join ',') -ne $expectedReview -or @($review | Where-Object Reason -notmatch 'retained').Count -ne 0) {
-      throw 'Unresolved and unsupported decisions were not reported.'
+    $expectedReview=if ($mode -eq 'NetOnly') {'5,21,3'} else {''}
+    $reviewIds=($review | ForEach-Object {$_.PourId}) -join ','
+    if ($reviewIds -ne $expectedReview -or @($review | Where-Object Reason -notmatch 'retained').Count -ne 0) {
+      throw 'Review output did not match the pours eligible for net assignment.'
     }
     if ($mode -eq 'NetOnly') {
       if ($updatedPours[1].OuterXml -cne $originalPours[1].OuterXml) {throw 'The untouched bottom pour changed.'}
