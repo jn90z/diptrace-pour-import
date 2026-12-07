@@ -120,6 +120,11 @@ function Get-Factor([string]$From,[string]$To) {
 <#
 .SYNOPSIS
     Read copper layer IDs, names and the two physical outside faces.
+.DESCRIPTION
+    Prefer explicit face names. For legacy tables, infer Top from ID 0 or the
+    first layer other than a named Bottom. Infer Bottom only for a two-layer stack.
+.OUTPUTS
+    Layer metadata keyed by ID, plus Top, Bottom and the known outer layer IDs.
 #>
 function Get-CopperLayers([System.Xml.XmlDocument]$Doc) {
   $nodes=@($Doc.SelectNodes('/Source/Board/CopperLayers/Lay'))
@@ -139,8 +144,14 @@ function Get-CopperLayers([System.Xml.XmlDocument]$Doc) {
       $bottom=$id
     }
   }
-  if ($null -eq $top -and $nodes.Count -and ($nodes.Count -gt 1 -or $null -eq $bottom)) {
-    $top=if ($byId.ContainsKey('0')) {'0'} else {$nodes[0].GetAttribute('Id')}
+  if ($null -eq $top) {
+    if ($bottom -ne '0' -and $byId.ContainsKey('0')) {$top='0'}
+    else {
+      foreach ($node in $nodes) {
+        $id=$node.GetAttribute('Id')
+        if ($id -ne $bottom) {$top=$id;break}
+      }
+    }
   }
   if ($null -eq $bottom -and $nodes.Count -eq 2) {
     foreach ($id in $byId.Keys) {if ($id -ne $top) {$bottom=$id}}
@@ -151,8 +162,13 @@ function Get-CopperLayers([System.Xml.XmlDocument]$Doc) {
 <#
 .SYNOPSIS
     Map source copper layers to destination layers by physical face or declared name.
+.DESCRIPTION
+    A known outer face requires the same destination face. Inner layers match by
+    unique name, or by ID when both source and destination layers have no outer
+    face and the source has no name. A plane cannot map to a signal layer.
 .NOTES
-    An older source with no copper layer table can use matching destination IDs.
+    Tableless sources and legacy sources with one unnamed nonzero layer can use
+    matching destination IDs. Unmapped layers are rejected when resolving a pour.
 #>
 function Get-CopperLayerMap($SourceLayers,$TargetLayers) {
   $map=@{}
@@ -167,11 +183,12 @@ function Get-CopperLayerMap($SourceLayers,$TargetLayers) {
       $destinationId=$id
     } elseif ($id -eq $SourceLayers.Top) {$destinationId=$TargetLayers.Top}
     elseif ($id -eq $SourceLayers.Bottom) {$destinationId=$TargetLayers.Bottom}
-    if ($null -eq $destinationId -and $sourceLayer.Name) {
-      $matches=@($TargetLayers.ById.Keys | Where-Object {$TargetLayers.ById[$_].Name -eq $sourceLayer.Name})
+    elseif ($sourceLayer.Name) {
+      $matches=@($TargetLayers.ById.Keys | Where-Object {$_ -notin $TargetLayers.Outer -and $TargetLayers.ById[$_].Name -eq $sourceLayer.Name})
       if ($matches.Count -eq 1) {$destinationId=$matches[0]}
+    } elseif ($TargetLayers.ById.ContainsKey($id) -and $id -notin $TargetLayers.Outer) {
+      $destinationId=$id
     }
-    if ($null -eq $destinationId -and -not $sourceLayer.Name -and $TargetLayers.ById.ContainsKey($id)) {$destinationId=$id}
     if ($null -ne $destinationId) {
       $sourceIsPlane=$sourceLayer.Type -in @('Plane','1')
       $targetType=$TargetLayers.ById[$destinationId].Type
@@ -184,6 +201,9 @@ function Get-CopperLayerMap($SourceLayers,$TargetLayers) {
 <#
 .SYNOPSIS
     Resolve the destination layer of a source pour or a signal-plane shape.
+.DESCRIPTION
+    Native pours store Lay. Shapes store LayId and default to destination Top
+    when untagged. A shape override is required for an all-layer shape.
 #>
 function Resolve-PourLayer([System.Xml.XmlElement]$Item,[string]$Mode,$LayerMap,[string]$DefaultLayer,[string]$ShapeOverride) {
   if ($Mode -eq 'Shapes') {
@@ -238,6 +258,9 @@ function Get-BoardNetMembership([System.Xml.XmlDocument]$Document) {
 <#
 .SYNOPSIS
     Translate a source net only when name and placed pad membership agree.
+.OUTPUTS
+    Hashtable keyed by source net ID, with the destination net ID and name.
+    Nets with no placed pad membership are left for geometric inference.
 #>
 function Get-VerifiedSourceNets([System.Xml.XmlDocument]$Source,[System.Xml.XmlDocument]$Target) {
   $sourceNets=Get-BoardNetMembership $Source
@@ -618,7 +641,8 @@ function Convert-Shape([System.Xml.XmlElement]$Shape,[System.Xml.XmlDocument]$Do
     Index pad centers, surfaces and eligible outer layers by component and pad ID.
 .DESCRIPTION
     For a bottom component, reflect footprint-local X before rotation and translation.
-    Through pads contribute to both outer copper layers.
+    Through pads contribute to both outer copper layers. Surface pads require a
+    known footprint-local side. Restricted pads are omitted from evidence.
 #>
 function Get-PadEvidence($doc,$copperLayers) {
   $styles=@{}
@@ -670,8 +694,10 @@ function Get-PadEvidence($doc,$copperLayers) {
       if ($p.SelectSingleNode('./BlockLayers | ./BlindLayers')) {continue}
       $padStyleName=$f.GetAttribute('Style')
       $isThrough=$styles.ContainsKey($padStyleName) -and $styles[$padStyleName].GetAttribute('Type') -in @('Through','1')
+      $footprintSide=$f.GetAttribute('Side')
+      if (-not $isThrough -and $footprintSide -notin @('Top','Bottom')) {continue}
       $padLayers=@(if ($isThrough) {$copperLayers.Outer}
-        elseif (($side -eq 'Bottom') -xor ($f.GetAttribute('Side') -eq 'Bottom')) {$copperLayers.Bottom}
+        elseif ($side -ne $footprintSide) {$copperLayers.Bottom}
         else {$copperLayers.Top})
       if (-not $padLayers) {continue}
       if (-not $localPads.ContainsKey($padId)) {
@@ -1529,6 +1555,8 @@ function Get-NearbyEvidence($index,$xs,$ys) {
 <#
 .SYNOPSIS
     Build independent pad and route indexes for each supported copper face.
+.PARAMETER IncludeRoutes
+    Index routes for geometric net inference. Alignment only needs pad indexes.
 #>
 function New-LayerEvidenceIndexes($Pads,$Routes,$Layers,[switch]$IncludeRoutes) {
   $indexes=@{}
@@ -2001,8 +2029,11 @@ public static class PourXmlFingerprint {
 .SYNOPSIS
     Hash destination XML excluding the copper-pour container and optionally its packed fill cache.
 .DESCRIPTION
-    Temporarily detach the container and restore its original sibling position in
-    finally, including on failure. Existing pours are verified separately.
+    Temporarily detach excluded nodes and restore their sibling positions in
+    reverse order. The export caller verifies the pour data and any excluded
+    cache separately.
+.PARAMETER ExcludePackedPourFill
+    Enable only for existing-pour updates, which may invalidate the board-wide cache.
 #>
 function Get-NonPourFingerprint([System.Xml.XmlDocument]$doc,[switch]$ExcludePackedPourFill) {
   $cache=if ($ExcludePackedPourFill) {$doc.SelectSingleNode('/Source/Board/CopperPourFillsZ')}
@@ -2288,19 +2319,6 @@ foreach ($dimension in $dimensions.GetEnumerator()) {
   }
 }
 Report "Pour defaults ($targetUnit): clearance=$Clearance; width=$LineWidth; spacing=$LineSpacing; spoke=$SpokeWidth"
-$evidence=@{};
-$routes=@()
-if ($AutoAssignNet) {
-  Report "Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative; legacy comparison)"
-  $initStage.Restart()
-  $evidence=Get-PadEvidence $target $targetLayers
-  $padBuildMs=$initStage.Elapsed.TotalMilliseconds
-  Report "Footprint pad evidence count: $($evidence.Count)"
-  $initStage.Restart()
-  $routes=@(Get-RouteEvidence $target $evidence $targetLayers.Outer)
-  $routeBuildMs=$initStage.Elapsed.TotalMilliseconds
-  Report "Route evidence records: $($routes.Count)"
-}
 $assigned=0;
 $pouredCount=0;
 $unpouredCount=0;
@@ -2348,14 +2366,32 @@ Report "Shapes detected: $($sourceShapes.Count); source pours detected: $($sourc
 foreach ($group in @($sourceShapes | Group-Object -Property { $_.GetAttribute('Type') })) { Report "Shape type $($group.Name): $($group.Count)" }
 $initialCount=$nextId
 if ($items.Count -eq 0) { throw "No $SourceMode found in source XML." }
-# Preflight compares same-face pad containment without changing source XML.
-if (-not $AutoAssignNet) {
+# Alignment uses pads even when a verified source net makes route evidence unnecessary.
+$initStage.Restart()
+$evidence=Get-PadEvidence $target $targetLayers
+$padBuildMs=$initStage.Elapsed.TotalMilliseconds
+Report "Footprint pad evidence count: $($evidence.Count)"
+$needsRouteEvidence=$AutoAssignNet -and $SourceMode -eq 'Shapes'
+if ($AutoAssignNet -and $SourceMode -eq 'Pours') {
+  foreach ($item in $items) {
+    if (-not $layerMap.ContainsKey($item.GetAttribute('Lay'))) {continue}
+    $layerId=$layerMap[$item.GetAttribute('Lay')]
+    if ($layerId -in $targetLayers.Outer -and -not $verifiedSourceNets.ContainsKey($item.GetAttribute('NetId'))) {
+      $needsRouteEvidence=$true
+      break
+    }
+  }
+}
+$routes=@()
+if ($needsRouteEvidence) {
+  Report 'Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative; legacy comparison)'
   $initStage.Restart()
-  $evidence=Get-PadEvidence $target $targetLayers
-  $padBuildMs=$initStage.Elapsed.TotalMilliseconds
+  $routes=@(Get-RouteEvidence $target $evidence $targetLayers.Outer)
+  $routeBuildMs=$initStage.Elapsed.TotalMilliseconds
+  Report "Route evidence records: $($routes.Count)"
 }
 $initStage.Restart()
-$script:layerEvidence=New-LayerEvidenceIndexes $evidence $routes $targetLayers.Outer -IncludeRoutes:$AutoAssignNet
+$script:layerEvidence=New-LayerEvidenceIndexes $evidence $routes $targetLayers.Outer -IncludeRoutes:$needsRouteEvidence
 $indexBuildMs=$initStage.Elapsed.TotalMilliseconds
 Report "Spatial bounds index active: $script:compiledGeometry"
 $initStage.Restart()

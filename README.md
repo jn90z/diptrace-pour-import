@@ -98,6 +98,8 @@ Both GUI and CLI enable automatic net assignment and sequential priorities by de
 
 CLI settings use inches by default; `-SettingsUnits` supports inch, mm, mil or target. Verify settings against your design rules.
 
+Clearance, line width, line spacing and spoke width settings apply to converted shapes on either layer and to imported Top native pours. Native Bottom pours retain their source copper settings, with dimensions converted into the destination units when needed.
+
 ## Update pours in a complete PCB
 
 1. Export the PCB, including its copper pours, from DipTrace as PCB Layout XML.
@@ -204,7 +206,7 @@ The Windows workflow also checks function documentation, PowerShell syntax, PSSc
 - Unsupported curved incoming pour boundaries are rejected rather than approximated silently.
 - Custom and compound pad coverage uses deterministic sampling, not exact area integration.
 - Imported overlapping pours remain separate; exact Boolean union is not implemented.
-- Some mirrored/bottom-side placements, layer-specific pad stacks and unsupported pad shapes require further work.
+- GENA uses outer-layer evidence. It omits pads with blind or blocked layers and uses only center evidence for unsupported pad surfaces.
 - Absolute geometric tolerances remain document-unit dependent.
 - GENA v3 and native plugin integration are separate development efforts.
 - Automated checks do not certify every DipTrace XML representation or electrical design.
