@@ -1,18 +1,19 @@
 # DipTrace Copper Pour Importer
 
-**Version 1.3.1 | DipTrace 5.3 | Windows PowerShell 5.1**
+**Version 1.4.0 | DipTrace 5.3 | Windows PowerShell 5.1**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 Import DXF-derived copper shapes or existing copper pour outlines into a DipTrace PCB Layout XML file without moving or modifying the original PCB objects. The importer provides a graphical interface and a command-line engine, with conservative automatic net assignment, configurable alignment and copper pour priorities.
 
-[Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [Source ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) · [Changelog](CHANGELOG.md)
+[Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [GUI options](#gui-options) · [Changelog](CHANGELOG.md)
 
 ## Features
 
 Automatic net assignment and sequential priorities are enabled by default in both interfaces. Explicit opt-out switches remain available.
 
-- Improved GENA v2 electrical and geometric evidence while retaining the existing scoring policy.
+- Top and Bottom copper pour imports and updates to existing pour priorities and nets.
+- GENA v2 automatic net assignment with optional per-part pad preferences on import.
 - Coordinate alignment preflight, additional geometry scaling and manual offsets.
 - Faster geometry preparation, cached pad templates, spatial indexing and streaming XML fingerprints.
 - Optional CSV reports for unresolved and competing net assignments.
@@ -24,7 +25,7 @@ See [GitHub Actions](https://github.com/jn90z/diptrace-pour-import/actions) for 
 
 ## Installation
 
-1. Download a runtime package from [Releases](https://github.com/jn90z/diptrace-pour-import/releases), or extract the source ZIP.
+1. Download a runtime package or the source archive from [Releases](https://github.com/jn90z/diptrace-pour-import/releases).
 2. Keep `Start-PourImporter.ps1` and `Merge-DipTracePours.ps1` in the same directory.
 3. Open Windows PowerShell 5.1 in that directory and launch:
 
@@ -38,17 +39,100 @@ No separate compiler, Python installation or PSScriptAnalyzer installation is re
 
 <!-- Illustration: ![Copper geometry conversion](docs/images/01_geometry.jpg) — uncomment after uploading the JPEG. -->
 
-1. In a blank DipTrace PCB Layout document, import the DXF with the correct units, Add mode, Top conversion, Fill closed areas and Embedded Polygons.
-2. Export that source document as DipTrace PCB XML.
-3. Separately export the original destination PCB as DipTrace PCB XML.
-4. Launch the importer and select the target, source and a new output filename.
-5. Click Export using the preconfigured defaults, or adjust settings if the design requires it.
-6. Use Analyze Only before exporting when alignment or planned assignments need investigation.
-7. Import the resulting XML into DipTrace, review net assignments and warnings, repour, run DRC/connectivity checks and save as a native PCB file.
+1. Export the complete destination PCB as DipTrace PCB Layout XML.
+2. For an import, export a separate source XML with native pours or supported copper shapes. If starting from DXF, import it into a separate DipTrace board with the correct units, **Add** mode, **Fill closed areas** and **Embedded Polygons**. Put the shapes on the copper layer where they belong before exporting.
+3. Choose **Import new pours** or **Update existing pours**. Select the PCB files and a fresh output filename.
+4. Enable **Analyze only (no PCB output)** and click **Merge copper pours** or **Update existing pours** to preview alignment, nets and priorities. Check the log, then clear **Analyze only (no PCB output)** and run the action again to export.
+5. Open the result in DipTrace, inspect flagged pours, repour the affected layers, run DRC and connectivity checks, and save as a native PCB file.
 
 The original files are not overwritten. Choose a fresh output filename for each export.
 
 The importer shows completion, warnings and errors beside the progress bar and in the log. File selection and pad preferences still open their own windows.
+
+## GUI options
+
+Hover over a control for a short explanation. The guides below use the labels shown in the importer.
+
+### Action and files
+
+| Control | How to use it |
+|---|---|
+| **Action** | **Import new pours** is the default. It merges a separate source XML into a complete destination PCB. **Update existing pours** changes selected priorities or nets on the pours already in one complete PCB and uses only the destination file. |
+| **Complete PCB layout XML (.dipxml)** | Select the complete destination export, including its components, traces, layers and nets. |
+| **Source pours or DXF-converted shapes (.dipxml)** | In import mode, select a second DipTrace PCB Layout XML containing the incoming copper. |
+| **New PCB XML output (.dipxml)** | Select a fresh filename. The preview uses it to name the log. The original files and existing outputs are protected. |
+
+### Import Top and Bottom pours
+
+These controls apply to **Import new pours**.
+
+| Control | Default | How to use it |
+|---|---|---|
+| **Source type** | **Auto** | **Auto** uses native pours when the source contains them and uses shapes otherwise. Choose **Pours** for native DipTrace copper pours. Choose **Shapes** for supported signal-plane polygons, including DXF geometry already imported into DipTrace and exported as PCB XML. |
+| **Override shape layer** | Off | With the box off, converted shapes follow their declared copper layer and untagged shapes go to Top. Enable it and enter a destination copper layer ID to put every converted shape on one layer. This is required for shapes marked for all layers. Find the ID under `<CopperLayers>` in the destination XML. Native pours map their source layer to the corresponding destination layer, even when the numeric IDs differ. |
+| **Skip existing matching pour outlines** | On | Skip identical outlines already present on the same destination layer or already accepted in this import. The same outline on Top and Bottom can be imported once per layer. Clear the box to allow duplicate outlines. |
+
+### Coordinate alignment
+
+These controls transform incoming copper in **Import new pours**. The destination PCB provides the reference geometry.
+
+<!-- Illustration: ![Coordinate alignment modes](docs/images/04_alignment.jpg) — uncomment after uploading the JPEG. -->
+
+| Control | Default | How to use it |
+|---|---|---|
+| **Convert source units to target units when different** | Off | Enable when the two XML files declare different units. The importer converts the source to the destination's units before alignment. For a source in inches and a destination in millimeters, enable conversion and leave **Additional geometry scale** at `1` for unit conversion alone. |
+| **Coordinate alignment** | **Preserve coordinates** | Start with **Preserve coordinates** when the exports already share a coordinate frame. **Align XML origins** translates incoming copper so the stored origins coincide and requires an origin in both files. **Manual offset** uses the X and Y values you enter for a measured shift. |
+| **X** and **Y** additional offsets | `0` and `0` | Add a translation in destination XML units after unit conversion, additional scaling and any origin translation. The offsets apply in all three alignment modes. |
+| **Additional geometry scale** | `1` | Resize incoming geometry around its source XML origin after declared-unit conversion. A scale other than `1` requires a source origin. Use `25.4` or `0.0393700787401575` only after confirming a separate size error in the geometry. |
+| **Allow unsafe alignment (review required)** | Off | Allows export past alignment blocks caused by reduced pad containment after origin translation, very low pad containment or extensive off-board geometry. Use **Analyze only (no PCB output)** to inspect alignment and check the copper against the board and pads before enabling this. The override leaves the selected geometry in place and reports the preflight concerns. |
+
+### Copper settings
+
+Enter the four displayed dimensions in inches, regardless of the destination XML unit. They apply to converted shapes on either side and to imported Top native pours. Imported Bottom native pours retain their source dimensions, scaled into the destination units and by any additional geometry scale. Update mode preserves existing copper settings.
+
+| Control | Default | What it sets |
+|---|---:|---|
+| **Clearance (in)** | `0.020` | Gap between the pour and other copper. |
+| **LineWidth (in)** | `0.013` | Width of lines used by the pour. |
+| **LineSpacing (in)** | `0.030` | Spacing used for line-based fills. |
+| **SpokeWidth (in)** | `0.013` | Width of thermal relief spokes for through-hole and surface pads. |
+
+### Net assignment
+
+| Control | Default | How to use it |
+|---|---|---|
+| **Auto Net Assignment** | On | Uses the destination PCB's same-layer pad, trace and ratline evidence. Import first carries over a native pour's assigned net when its unique name and placed component-pad membership agree. It evaluates remaining outer-layer pours against the destination. Update fills missing or invalid assignments and preserves valid existing ones. Turn it off to import unassigned pours or update priorities alone. |
+| **Replace existing nets** | Off | Available in **Update existing pours** with **Auto Net Assignment** enabled. It evaluates already assigned pours and applies clear assignments. Competing or unresolved decisions keep their stored nets and appear in the review output. |
+
+#### Favor a pad during import
+
+1. Leave **Auto Net Assignment** enabled and click **Merge copper pours**. The **Pad preferences** window opens when the PCB provides pad choices.
+2. Use **Filter pads** to find a part, value, footprint, pad number, pin note or example reference. The table shows the displayed pad number or a labeled internal ID when the source omits that number.
+3. Select **None** for standard scoring, **Favor** for up to 10 additional points, or **Strong** for up to 20. Choices apply to matching parts, values and footprints for that run.
+4. Click **Continue** to run with your choices or **Cancel** to return to the main window. Use the preview to review preference-assisted assignments before exporting.
+
+On the documented LED footprints, `J2835` pad `1` with note `K` is the thermal cathode. `NSSM573AT` displayed pad `2` with note `CATHODE_(RED)` is the red cathode. Check the labels in your board's export. For a hand-drawn pour that misses the pad center, at least 25% pad coverage and an attached trace inside the polygon can qualify the net. Verified source net assignments carry over directly.
+
+### Sequential priorities
+
+<!-- Illustration: ![Six sequential priority modes](docs/images/05_priorities.jpg) — uncomment after uploading the JPEG. -->
+
+| Control | Default | How to use it |
+|---|---|---|
+| **Assign sequential pour priorities** | On | Assign consecutive priorities to the imported pours or to the existing pours in Update mode, including both sides of a two-layer PCB. In Import mode, collisions with existing priorities are reported. Turning it off keeps native pour priorities and gives converted shapes priority `0`. In Update mode, turning it off keeps existing priorities. |
+| **Start** | `100` | First priority in the sequence. Each subsequent pour receives one higher value. |
+| Priority order | **Left to right** | **Left to right** and **Right to left** sort by the pour centers' X coordinates. **Clockwise** and **Counterclockwise** sweep around a center. **Outside to center** and **Center to outside** order by radial bands and sweep within each band. |
+| Center | **Auto center from board outline** | Available for circular and radial orders. Use the midpoint of the destination outline bounds or choose **DipTrace origin is board center** to use the destination's stored origin. |
+| Start angle | **12 o'clock** | Available for circular and radial orders. Set the starting direction to **12 o'clock**, **3 o'clock**, **6 o'clock** or **9 o'clock**. |
+| Radial sweep direction | **Clockwise** | Available for the two radial orders. Choose **Clockwise** or **Counterclockwise** within each band. |
+| **Radial bands** | `5` | Available for the two radial orders. Choose how many equal-width bands to use, from 1 to 100. |
+
+### Preview and logging
+
+| Control | Default | How to use it |
+|---|---|---|
+| **Analyze only (no PCB output)** | Off | Run either action to inspect planned layers, priorities, assignments and warnings in the log. The GUI preview writes the log only. |
+| **Verbose logging** | Off | Include more geometry and pad and route evidence details in the log, including details for pours without review flags. |
 
 ## Command-line usage
 
@@ -59,96 +143,16 @@ The importer shows completion, warnings and errors beside the progress bar and i
   -OutputPath '.\merged.dipxml'
 ```
 
-Use `-AnalyzeOnly` to evaluate a planned import without writing PCB XML. Omit `-WriteReviewCsv` for a preview without a CSV sidecar.
-
-### Default import settings — GUI and CLI
-
-| Option | Default | Purpose |
-|---|---|---|
-| SourceMode | Auto | Auto, Shapes or Pours |
-| TargetLayer | Automatic | Honor each shape's declared layer. Supply a destination layer ID to override converted shapes. Untagged shapes go to Top. |
-| DuplicateMode | Skip | Skip or Allow duplicate outlines |
-| CoordinateAlignment | Preserve | Preserve, Origins or Manual |
-| GeometryScale | 1 | Additional scale about the source XML origin |
-| OffsetX / OffsetY | 0 | Additive offsets in destination units |
-| AllowUnitConversion | Off | Permit differing declared XML units |
-| AutoAssignNet | On | Enable conservative net inference; use -DisableAutoAssignNet to opt out |
-| SequentialPriority | On | Assign sequential priorities; use -DisableSequentialPriority to opt out |
-| PriorityStart | 100 | First sequential priority |
-| PriorityDirection | LeftToRight | Spatial ordering |
-| AnalyzeOnly | Off | Preview without PCB export |
-| CircularCenter | Outline | Center of destination outline bounds |
-| StartAngle | 0° | Starting angle for circular/radial ordering |
-| RadialRotation | Clockwise | Angular order within radial bands |
-| RadialBands | 5 | Number of radial bands |
-| Priority | 0 | Fixed priority only when sequential ordering is disabled |
-| AllowUnsafeAlignment | Off | Explicit override of alignment safety checks |
-| WriteReviewCsv | On (GUI export with auto assignment); Off (CLI) | Write planned assignment review CSV |
-
-Both GUI and CLI enable automatic net assignment and sequential priorities by default. See script help for additional options.
-
-### Copper settings
-
-| Setting | Default |
-|---|---:|
-| Clearance | 0.020 in |
-| Board clearance | 0.330 in |
-| Line width | 0.013 in |
-| Line spacing | 0.030 in |
-| Spoke width | 0.013 in |
-| Minimum area | 0 in² |
-
-CLI settings use inches by default; `-SettingsUnits` supports inch, mm, mil or target. Verify settings against your design rules.
-
-Clearance, line width, line spacing and spoke width settings apply to converted shapes on either layer and to imported Top native pours. Native Bottom pours retain their source copper settings, with dimensions converted into the destination units when needed.
-
-## Update pours in a complete PCB
-
-1. Export the PCB, including its copper pours, from DipTrace as PCB Layout XML.
-2. In the importer, choose **Update existing pours** and select that PCB XML and a new output filename.
-3. Choose a priority start value and ordering mode. Clear either assignment checkbox to run the other operation by itself.
-4. Use **Analyze Only** to review the planned changes. Export when ready, then open the result in DipTrace, repour and run DRC.
-
-**Assign sequential pour priorities** and **Auto Net Assignment** start on, and **Analyze Only** starts off. Priority assignment starts at 100, left to right, and includes the pours on both sides of a two-layer board. The existing six ordering modes and circular/radial controls are available.
-
-GENA v2 uses evidence from each pour's own layer. By default it evaluates missing or invalid net assignments and keeps valid ones. Select **Replace existing nets** to also evaluate assigned pours and apply clear results. Competing, unresolved and unsupported cases retain their stored nets for review.
-
-The output preserves pour IDs, order, outlines, settings and non-pour PCB data. Repour the affected layers after changing priorities or nets. When the board has a single compressed fill cache, the update clears that cache so DipTrace can repour all copper layers.
-
 ```powershell
 .\Merge-DipTracePours.ps1 -UpdateExistingPours -TargetPath '.\board.dipxml' `
   -OutputPath '.\reordered.dipxml' -PriorityStart 100 -PriorityDirection Clockwise
 ```
 
-Use `-DisableAutoAssignNet` for priority assignment alone or `-DisableSequentialPriority` for net assignment alone. Add `-ReplaceExistingNets` to allow existing assignments to change, `-AnalyzeOnly` to preview or `-WriteReviewCsv` to save review results.
+Automatic net assignment and sequential priorities start on. Use `-DisableAutoAssignNet` or `-DisableSequentialPriority` to turn them off, `-ReplaceExistingNets` to allow updates to valid nets, `-AnalyzeOnly` to preview or `-WriteReviewCsv` for a review report. Run `Get-Help .\Merge-DipTracePours.ps1 -Full` for the full parameter reference.
 
-## Import Top and Bottom pours
+CLI dimensions use inches by default. `-SettingsUnits` also accepts `mm`, `mil` or `target`. Converted shapes default to `0.33` board clearance in the destination XML unit and zero minimum area when those arguments are omitted. Explicit `-BoardClearance` and `-MinimumArea` values use the selected settings units.
 
-In **Import new pours**, open the destination PCB and select a source XML containing copper pours or signal-plane polygons. Existing pours use their source copper layer. Shapes use their declared `LayId` and go to Top when the layer is omitted. The importer maps the source faces to the destination faces, including boards where their numeric IDs differ. Use **Override shape layer** only when you intend to place all imported shapes on one destination layer.
-
-With **Auto Net Assignment** enabled, a source pour's assigned net carries over when the unique net name and placed component-pad membership match the destination. Otherwise, the importer evaluates the pour using destination evidence on its mapped layer. Duplicate outlines on different copper layers are treated as distinct pours.
-
-### Favor a pad during import
-
-1. Select **Import new pours**, leave **Auto Net Assignment** enabled and click **Merge copper pours**.
-2. In **Pad preferences**, filter by part, value, footprint, displayed pad number, pin note or example reference. Choose **Favor** or **Strong** on the pad you want GENA to prefer. Leave rows at **None** to use the default scoring.
-3. Choose **Continue** to apply the selections for this run. **Analyze Only** lets you preview the weighted decisions before export.
-
-For example, select `J2835` pad `1` with note `K` for the 2835 thermal cathode. For an `NSSM573AT` RGB footprint, select displayed pad `2` with note `CATHODE_(RED)` to favor the red thermal cathode. Use the labels in your board export to identify the right pad. Where the export lacks a displayed number, the window shows its internal ID explicitly.
-
-Preferences apply across matching parts, values and footprints. GENA adds up to 10 points for **Favor** or 20 for **Strong** based on same-layer evidence. For a hand-drawn pour that misses the pad center, at least 25% pad coverage and an attached trace inside the polygon can qualify the net. Preference-assisted assignments appear in review output. Verified source net assignments carry over directly.
-
-For CLI use, `-ListPadOptions -TargetPath board.dipxml` prints the board's choices as JSON. Pass `-PadPreferencesPath` during import with a JSON array containing the selected `Key` strings and a numeric `Weight` of `10` or `20` for each choice.
-
-## Coordinate alignment
-
-<!-- Illustration: ![Coordinate alignment modes](docs/images/04_alignment.jpg) — uncomment after uploading the JPEG. -->
-
-- **Preserve:** retain the normalized source coordinates.
-- **Origins:** translate incoming geometry using the difference between source and destination XML origins.
-- **Manual:** use explicit destination-unit offsets without automatic origin translation.
-
-Additional scaling is applied about the source origin after declared-unit normalization. Nonunity scaling requires a source origin. Offsets are additive in all modes. Potential 25.4x mismatches are advisory, never automatically corrected. Unsafe alignment can block export; use `-AllowUnsafeAlignment` only after independent verification.
+`-ListPadOptions -TargetPath board.dipxml` lists pad choices as JSON. Pass `-PadPreferencesPath` during import with a JSON array containing the selected `Key` strings and a numeric `Weight` of `10` or `20` for each choice.
 
 ## GENA v2 — automatic net assignment
 
@@ -179,15 +183,11 @@ Use `-WriteReviewCsv` with automatic net assignment enabled (the default) to pro
 
 The report records planned decisions, net IDs, locations, reasons and evidence, including HIGH (unresolved) and REVIEW (competing) flags. It is not a DRC certificate. Existing reports are not overwritten.
 
-## Sequential priorities
-
-<!-- Illustration: ![Six sequential priority modes](docs/images/05_priorities.jpg) — uncomment after uploading the JPEG. -->
-
-Pours can be ordered LeftToRight, RightToLeft, Clockwise, Counterclockwise, OutsideIn or InsideOut. Circular/radial ordering supports outline or origin center, start angle, radial rotation and band count. In import mode, new priorities are assigned to imported pours and collisions with existing priorities are reported. In update mode, the sequence applies to the existing pours on the selected PCB.
-
 ## PCB preservation and export safety
 
 The engine treats components, pads, traces, vias, ratlines, footprints, nets, layers, board outline and origin as read-only evidence. Import mode adds copper pours. Update mode adjusts the selected assignment fields on existing pours and invalidates affected cached fills.
+
+Repour the affected layers after changing priorities or nets. When the board uses a single compressed fill cache, Update clears that cache so DipTrace can repour all copper layers.
 
 Exports are staged in the destination directory, reparsed and verified before being moved to the requested new output path. Existing pour snapshots, new pour states and a normalized non-pour SHA-256 fingerprint are checked. Neither input nor an existing output file is overwritten.
 

@@ -328,6 +328,39 @@ $log.Size=New-Object Drawing.Size(737,167);
 $log.Anchor='Top,Left,Right,Bottom';
 $form.Controls.Add($log)
 
+$optionHelp=New-Object Windows.Forms.ToolTip
+$optionHelp.AutoPopDelay=12000
+$optionHelp.SetToolTip($operation,'Import adds pours from a source XML. Update works on the pours already in one complete PCB.')
+$optionHelp.SetToolTip($fields['Target'],'Select the complete destination PCB exported as DipTrace PCB Layout XML.')
+$optionHelp.SetToolTip($fields['Source'],'Select a separate DipTrace PCB Layout XML with native pours or signal-plane shapes.')
+$optionHelp.SetToolTip($fields['Output'],'Choose a fresh PCB XML filename. Analyze only uses it for the log location.')
+$optionHelp.SetToolTip($mode,'Auto uses native pours when present and otherwise uses shapes. Pours and Shapes explicitly select one source type.')
+$optionHelp.SetToolTip($dup,'Skip matching outlines on the same destination layer. Clear to allow duplicate pours.')
+$optionHelp.SetToolTip($convert,'Convert the units declared by the two XML files. Leave Additional geometry scale at 1 for unit conversion alone.')
+$optionHelp.SetToolTip($layerOverride,'Put all converted shapes on one destination copper layer. Native pours follow their source layer mapping.')
+$optionHelp.SetToolTip($layer,'Enter the ID of the destination copper layer from its XML layer table.')
+$optionHelp.SetToolTip($auto,'Infer nets using evidence on each pour layer. Import also offers optional pad preferences. Update keeps valid existing nets by default.')
+$optionHelp.SetToolTip($replaceNets,'In Update, let a clear automatic assignment replace a valid existing net. Review the planned changes first.')
+$optionHelp.SetToolTip($dimensions['Clearance'],'Set the copper clearance in inches for converted shapes and imported Top native pours.')
+$optionHelp.SetToolTip($dimensions['LineWidth'],'Set the pour line width in inches for converted shapes and imported Top native pours.')
+$optionHelp.SetToolTip($dimensions['LineSpacing'],'Set the pour line spacing in inches for converted shapes and imported Top native pours.')
+$optionHelp.SetToolTip($dimensions['SpokeWidth'],'Set the thermal spoke width in inches for converted shapes and imported Top native pours.')
+$optionHelp.SetToolTip($seq,'Assign consecutive priorities to imported pours in Import mode or to existing pours in Update mode.')
+$optionHelp.SetToolTip($startPriority,'Choose the first assigned priority. The sequence increases by one for each pour.')
+$optionHelp.SetToolTip($direction,'Choose a left-to-right, right-to-left, circular or radial order based on pour centers.')
+$optionHelp.SetToolTip($center,'For circular and radial orders, use the center of the destination outline bounds or the destination DipTrace origin.')
+$optionHelp.SetToolTip($rotation,'Choose the sweep direction within each radial band.')
+$optionHelp.SetToolTip($angle,'Choose where a circular or radial sweep begins around its center.')
+$optionHelp.SetToolTip($bands,'Choose how many equal-width bands to use for outside-to-center or center-to-outside ordering.')
+$optionHelp.SetToolTip($alignment,'Preserve coordinates by default. Align XML origins uses both stored origins. Manual offset uses the values you enter.')
+foreach ($axis in @('X','Y')) {
+  $optionHelp.SetToolTip($offsetFields[$axis],"Add an $axis offset in destination XML units. This applies in every alignment mode.")
+}
+$optionHelp.SetToolTip($geometryScale,'Apply an extra scale about the source XML origin after unit conversion. Use 1 to keep the normalized size.')
+$optionHelp.SetToolTip($unsafe,'Export despite an alignment preflight block. Use Analyze only to inspect alignment and verify the geometry before enabling this.')
+$optionHelp.SetToolTip($preview,'Run the selected action as a preview. The importer writes a log without exporting a PCB or review CSV.')
+$optionHelp.SetToolTip($verboseBox,'Include detailed geometry and net evidence in the log for troubleshooting.')
+
 $script:editingExisting=$false
 $script:netChoices=@{Import=$true; Update=$true}
 $auto.Add_CheckedChanged({$replaceNets.Enabled=$script:editingExisting -and $auto.Checked})
@@ -432,6 +465,7 @@ function New-PadPreferenceDialog([Drawing.Font]$Font,[object[]]$Options) {
     }
     $preference=New-Object Windows.Forms.DataGridViewComboBoxColumn
     $preference.HeaderText='Preference'
+    $preference.ToolTipText='None uses the standard score. Favor adds up to 10 points and Strong adds up to 20 when the geometry supports the net.'
     $preference.FillWeight=78
     $preference.MinimumWidth=104
     $preference.Items.AddRange(@('None','Favor','Strong'))
@@ -629,4 +663,4 @@ $run.Add_Click({
 })
 # The form owns its child controls; the explicitly created fonts are disposed
 # separately after the modal window closes.
-try { [void]$form.ShowDialog() } finally { $form.Dispose();$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }
+try { [void]$form.ShowDialog() } finally { $optionHelp.Dispose();$form.Dispose();$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }
