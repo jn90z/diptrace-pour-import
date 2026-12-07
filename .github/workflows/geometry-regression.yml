@@ -63,14 +63,24 @@ jobs:
           Write-Host "Static analysis findings: $($findings.Count)"
           if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
       - name: Assemble release candidate ZIP
+        id: package
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          $versionEntry = Select-String -Path CHANGELOG.md -Pattern '^## (v\d+\.\d+\.\d+)(?:\s|$)' | Select-Object -First 1
+          if (-not $versionEntry) { throw 'Missing release version in CHANGELOG.md.' }
+          $version = $versionEntry.Matches[0].Groups[1].Value
+          $readmeVersion = [regex]::Escape($version.Substring(1))
+          if (-not (Select-String -Path README.md -Pattern "^\*\*Version $readmeVersion \|" -Quiet)) {
+            throw "README.md version must match $version in CHANGELOG.md."
+          }
+          $artifact = "DipTrace-PourImporter-$version"
+          $zipName = "$artifact.zip"
           $files = @('Merge-DipTracePours.ps1','Start-PourImporter.ps1','README.md','CHANGELOG.md','LICENSE','NOTICE.md','NET-ASSIGNMENT.md')
           $stage = Join-Path $env:RUNNER_TEMP 'PourImporter'
           New-Item -ItemType Directory -Path $stage | Out-Null
           foreach ($file in $files) { Copy-Item -LiteralPath $file -Destination $stage }
-          $zip = Join-Path $env:RUNNER_TEMP 'DipTrace-PourImporter-v1.3.1.zip'
+          $zip = Join-Path $env:RUNNER_TEMP $zipName
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
           $verify = Join-Path $env:RUNNER_TEMP 'PourImporter-verify'
           Expand-Archive -LiteralPath $zip -DestinationPath $verify
@@ -80,12 +90,13 @@ jobs:
             if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath (Join-Path $verify $file)).Hash) { throw "Package mismatch: $file" }
           }
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          "$hash  DipTrace-PourImporter-v1.3.1.zip" | Set-Content -Encoding Ascii "$zip.sha256"
+          "$hash  $zipName" | Set-Content -Encoding Ascii "$zip.sha256"
+          @("artifact=$artifact", "archive=$zip", "checksum=$zip.sha256") | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Upload verified candidate package
         uses: actions/upload-artifact@v4
         with:
-          name: DipTrace-PourImporter-v1.3.1
+          name: ${{ steps.package.outputs.artifact }}
           path: |
-            ${{ runner.temp }}/DipTrace-PourImporter-v1.3.1.zip
-            ${{ runner.temp }}/DipTrace-PourImporter-v1.3.1.zip.sha256
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.checksum }}
           if-no-files-found: error

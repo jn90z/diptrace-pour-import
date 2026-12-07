@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## v1.4.0
 
+- Document GUI options, defaults and mode-specific behavior in the README. Add hover help for the operator controls.
 - Show completion, warnings and errors in the main window so they no longer trigger Windows message-box sounds.
 - Choose optional per-part pad preferences for geometric net assignment from the import dialog.
 - Import Top and Bottom copper pours and signal-plane shapes into their corresponding destination layers.
