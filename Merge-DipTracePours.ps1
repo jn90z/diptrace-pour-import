@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Merge DXF-derived copper shapes or existing pour outlines into a PCB XML.
+    Import copper pours or update the pours already present in a PCB XML.
 .DESCRIPTION
     Validate inputs, collect destination evidence, append new pours, assign
     optional nets and priorities, and verify exported XML integrity.
@@ -9,37 +9,42 @@
     Complete destination PCB XML.
 .PARAMETER SourcePath
     Source PCB XML containing shapes or pours.
+.PARAMETER UpdateExistingPours
+    Update the existing pours in TargetPath without a separate source. Sequential
+    priority starts enabled. Specify AutoAssignNet to also evaluate existing nets.
 .PARAMETER OutputPath
     New output filename; existing files are rejected.
 .PARAMETER AutoAssignNet
-    Enable conservative top-layer net inference (default on).
+    Enable conservative top-layer net inference. Default on for imports.
 .PARAMETER SequentialPriority
-    Assign priorities to newly imported pours only (default on).
+    Assign sequential priorities to the pours in the selected operation (default on).
 .PARAMETER CircularCenter
     Use destination outline point bounds or the displayed DipTrace origin.
 .PARAMETER AnalyzeOnly
     Report planned changes without exporting PCB XML.
 .EXAMPLE
     .\Merge-DipTracePours.ps1 -TargetPath board.dipxml -SourcePath shapes.dipxml -OutputPath merged.dipxml -AutoAssignNet
+.EXAMPLE
+    .\Merge-DipTracePours.ps1 -UpdateExistingPours -TargetPath board.dipxml -OutputPath reordered.dipxml -PriorityDirection Clockwise
 .NOTES
     Windows PowerShell 5.1. Verify nets, thermal settings and DRC in DipTrace.
 #>
 
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Import')]
 param(
   [Parameter(Mandatory)][string]$TargetPath,
-  [Parameter(Mandatory)][string]$SourcePath,
+  [Parameter(Mandatory,ParameterSetName='Import')][string]$SourcePath,
   [Parameter(Mandatory)][string]$OutputPath,
-  [ValidateSet('Auto','Pours','Shapes')][string]$SourceMode = 'Auto',
-  [ValidateSet('Skip','Allow')][string]$DuplicateMode = 'Skip',
-  [int]$TargetLayer = 0,
-  [double]$Clearance = 0.020,
-  [double]$BoardClearance = 0.33,
-  [double]$LineWidth = 0.013,
-  [double]$LineSpacing = 0.030,
-  [double]$MinimumArea = 0,
-  [double]$SpokeWidth = 0.013,
-  [int]$Priority = 0,
+  [Parameter(ParameterSetName='Import')][ValidateSet('Auto','Pours','Shapes')][string]$SourceMode = 'Auto',
+  [Parameter(ParameterSetName='Import')][ValidateSet('Skip','Allow')][string]$DuplicateMode = 'Skip',
+  [Parameter(ParameterSetName='Import')][int]$TargetLayer = 0,
+  [Parameter(ParameterSetName='Import')][double]$Clearance = 0.020,
+  [Parameter(ParameterSetName='Import')][double]$BoardClearance = 0.33,
+  [Parameter(ParameterSetName='Import')][double]$LineWidth = 0.013,
+  [Parameter(ParameterSetName='Import')][double]$LineSpacing = 0.030,
+  [Parameter(ParameterSetName='Import')][double]$MinimumArea = 0,
+  [Parameter(ParameterSetName='Import')][double]$SpokeWidth = 0.013,
+  [Parameter(ParameterSetName='Import')][int]$Priority = 0,
   [switch]$SequentialPriority = $true,
   [switch]$DisableSequentialPriority,
   [ValidateRange(0,2147483647)][int]$PriorityStart = 100,
@@ -48,18 +53,22 @@ param(
   [ValidateSet('Clockwise','Counterclockwise')][string]$RadialRotation='Clockwise',
   [ValidateSet(0,90,180,270)][int]$StartAngle=0,
   [ValidateRange(1,100)][int]$RadialBands=5,
-  [ValidateSet('Preserve','Origins','Manual')][string]$CoordinateAlignment='Preserve',
-  [double]$OffsetX=0,
-  [double]$OffsetY=0,
-  [double]$GeometryScale=1,
-  [switch]$AllowUnsafeAlignment,
-  [switch]$AllowUnitConversion,
+  [Parameter(ParameterSetName='Import')][ValidateSet('Preserve','Origins','Manual')][string]$CoordinateAlignment='Preserve',
+  [Parameter(ParameterSetName='Import')][double]$OffsetX=0,
+  [Parameter(ParameterSetName='Import')][double]$OffsetY=0,
+  [Parameter(ParameterSetName='Import')][double]$GeometryScale=1,
+  [Parameter(ParameterSetName='Import')][switch]$AllowUnsafeAlignment,
+  [Parameter(ParameterSetName='Import')][switch]$AllowUnitConversion,
   [switch]$AnalyzeOnly,
   [switch]$WriteReviewCsv,
-  [ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
+  [Parameter(ParameterSetName='Import')][ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
   [switch]$AutoAssignNet = $true,
-  [switch]$DisableAutoAssignNet
+  [switch]$DisableAutoAssignNet,
+  [Parameter(Mandatory,ParameterSetName='Update')][switch]$UpdateExistingPours
 )
+$updating=$PSCmdlet.ParameterSetName -eq 'Update'
+if ($updating -and -not $UpdateExistingPours) {throw 'Enable UpdateExistingPours to update this PCB.'}
+if ($updating -and -not $PSBoundParameters.ContainsKey('AutoAssignNet')) {$AutoAssignNet=$false}
 if ($DisableAutoAssignNet) {$AutoAssignNet = $false}
 if ($DisableSequentialPriority) {$SequentialPriority = $false}
 Set-StrictMode -Version Latest
@@ -196,13 +205,13 @@ function Get-CoordinateTransform {
 
 <#
 .SYNOPSIS
-    Assign deterministic sequential priorities to newly imported pours.
+    Assign deterministic sequential priorities to the supplied copper pours.
 .DESCRIPTION
     Sort by bounding-box center or polar coordinates. Radial modes group by
-    equal-width bands before sweeping by angle. Existing priorities are never
-    changed; collisions are reported for review.
+    equal-width bands before sweeping by angle. Collisions with priorities
+    outside the candidate set are reported for review.
 .PARAMETER priorityCandidates
-    New pour nodes, bounding-box centers and stable pour IDs.
+    Pour nodes, bounding-box centers and stable pour IDs.
 .PARAMETER PriorityStart
     First new priority; the complete range must fit Int32.
 .PARAMETER PriorityDirection
@@ -228,7 +237,7 @@ function Get-CoordinateTransform {
 .PARAMETER CoordinateAlignment
     Selected alignment mode for diagnostics.
 .PARAMETER existingPriorities
-    Lookup of priorities already used by destination pours.
+    Lookup of priorities used by pours outside the candidate set.
 .PARAMETER culture
     Numeric parsing culture.
 .NOTES
@@ -298,7 +307,7 @@ function Set-SequentialPourPriority {
     }
   }
 
-  Report "Sequential priorities: start=$PriorityStart; direction=$PriorityDirection; new pours=$($ordered.Count)"
+  Report "Sequential priorities: start=$PriorityStart; direction=$PriorityDirection; pours=$($ordered.Count)"
   $sequence=[long]$PriorityStart
   foreach ($candidate in $ordered) {
     if ($candidate.PSObject.Properties['Angle']) { $bandDetail=if ($candidate.PSObject.Properties['Band']) {"; band=$($candidate.Band)"} else {''}; Report "Circular detail: pour $($candidate.PourId); radius=$(Num $candidate.Radius); sweep angle=$(Num $candidate.Angle)$bandDetail"}
@@ -1654,16 +1663,84 @@ function Report([string]$Message) {
   Write-Host $line
   $script:reportMilliseconds+=$reportTimer.Elapsed.TotalMilliseconds
 }
+<#
+.SYNOPSIS
+    Run the shared weighted GENA policy and flag disagreements with the legacy classifier.
+#>
+function Get-PourNetDecision([System.Xml.XmlElement]$Pour) {
+  $shared=Get-SharedPourEvidence $Pour
+  $legacy=Invoke-GeometricEvidenceNetAssignment $shared
+  $choice=Invoke-WeightedNetAssignment $shared
+  Report "Algorithm comparison: legacy=$($legacy.Name) (NetId=$($legacy.Id)); weighted=$($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
+  if ($legacy.Id -ne $choice.Id) {
+    $choice.Competing=$true
+    Report 'WARNING weighted and legacy decisions differ; review required'
+  }
+  return $choice
+}
+<#
+.SYNOPSIS
+    Record an unresolved or competing pour decision in the existing review CSV format.
+#>
+function Add-PourReviewRow($Rows,$Choice,[int]$PourId,[int]$Item,[string]$Units) {
+  $severity=if ($Choice.Id -eq '-1') {'HIGH'} else {'REVIEW'}
+  $Rows.Add([pscustomobject][ordered]@{
+    PourId=$PourId; SourceItem=$Item; Severity=$severity; NetId=$Choice.Id; NetName=$Choice.Name
+    Units=$Units; Location=$Choice.Location; Reason=$Choice.Reason; Evidence=$Choice.Details
+    PadDetails=($Choice.PadDetails -join ' | '); RouteDetails=($Choice.RouteDetails -join ' | ')
+  })
+}
+<#
+.SYNOPSIS
+    Write the existing review CSV schema to a new sidecar without overwriting a previous report.
+#>
+function Write-PourReviewCsv([string]$OutputPath,$Rows) {
+  $reviewPath=$OutputPath+'.review.csv'
+  if (Test-Path -LiteralPath $reviewPath) {throw "Review CSV already exists: $reviewPath"}
+  $csvLines=if ($Rows.Count -gt 0) {@($Rows | ConvertTo-Csv -NoTypeInformation)} else {@('"PourId","SourceItem","Severity","NetId","NetName","Units","Location","Reason","Evidence","PadDetails","RouteDetails"')}
+  $stream=[IO.File]::Open($reviewPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+  try {
+    $csvWriter=New-Object IO.StreamWriter($stream,[Text.UTF8Encoding]::new($true))
+    try {foreach ($line in $csvLines) {$csvWriter.WriteLine($line)}} finally {$csvWriter.Dispose()}
+  } finally {$stream.Dispose()}
+  Report "Review CSV: $reviewPath ($($Rows.Count) rows; planned decisions)"
+}
+<#
+.SYNOPSIS
+    Stage a full PCB XML, verify its readback, and publish to a fresh output path.
+.DESCRIPTION
+    The caller provides a validation script block that receives the reparsed board.
+    A failing check or racing output file leaves the staged file unpublished.
+#>
+function Export-VerifiedBoard([System.Xml.XmlDocument]$Document,[string]$OutputPath,[scriptblock]$Verify) {
+  $folder=[IO.Path]::GetDirectoryName($OutputPath)
+  if (-not (Test-Path -LiteralPath $folder -PathType Container)) {throw "Output folder does not exist: $folder"}
+  $writeSettings=New-Object System.Xml.XmlWriterSettings
+  $writeSettings.Indent=$true
+  $writeSettings.Encoding=New-Object System.Text.UTF8Encoding($false)
+  $writeSettings.CloseOutput=$true
+  $stagedPath=Join-Path $folder ('.pour-export-'+[guid]::NewGuid().ToString('N')+'.tmp')
+  $stream=[IO.File]::Open($stagedPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+  try {
+    $writer=[System.Xml.XmlWriter]::Create($stream,$writeSettings)
+    try {$Document.Save($writer)} finally {$writer.Dispose()}
+    & $Verify (Read-DipXml $stagedPath)
+    [IO.File]::Move($stagedPath,$OutputPath)
+  } finally {
+    $stream.Dispose()
+    if (Test-Path -LiteralPath $stagedPath) {Remove-Item -LiteralPath $stagedPath -Force}
+  }
+}
 try {
 $targetFull=[System.IO.Path]::GetFullPath($TargetPath)
-$sourceFull=[System.IO.Path]::GetFullPath($SourcePath)
+$sourceFull=if (-not $updating) {[System.IO.Path]::GetFullPath($SourcePath)}
 $outputFull=[System.IO.Path]::GetFullPath($OutputPath)
 if ($outputFull -ieq $targetFull -or $outputFull -ieq $sourceFull) { throw 'Output must be a new file and cannot overwrite either input.' }
 if (Test-Path -LiteralPath $outputFull) { throw 'Output already exists. Choose a new filename to avoid overwriting prior work.' }
 $logPath=Join-Path ([IO.Path]::GetDirectoryName($outputFull)) (([IO.Path]::GetFileName($outputFull))+'.'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.'+[guid]::NewGuid().ToString('N')+'.log')
  $logWriter=New-Object System.IO.StreamWriter($logPath,$false,(New-Object System.Text.UTF8Encoding($true)),65536)
 Report "Target: $targetFull"
-Report "Source: $sourceFull"
+if ($updating) {Report 'Operation: update existing copper pours'} else {Report "Source: $sourceFull"}
 Report "Output: $outputFull"
 Report "Log: $logPath"
 # Load independent source and destination documents; preserve a verification baseline.
@@ -1789,6 +1866,156 @@ function Get-NonPourFingerprint([System.Xml.XmlDocument]$doc) {
     if ($node) {[void]$parent.InsertBefore($node,$next)}
   }
 }
+<#
+.SYNOPSIS
+    Read a pour's stored outline bounds for priority ordering.
+.NOTES
+    This does not tessellate arcs. It uses the points already stored by DipTrace.
+#>
+function New-PourPriorityCandidate([System.Xml.XmlElement]$Pour,[int]$PourId) {
+  $points=$Pour.SelectNodes('./Points/Point')
+  if ($points.Count -lt 3) {throw "Pour $PourId has fewer than three stored outline points."}
+  $minX=[double]::PositiveInfinity; $maxX=[double]::NegativeInfinity
+  $minY=$minX; $maxY=$maxX
+  foreach ($point in $points) {
+    $x=[double]::Parse($point.GetAttribute('X'),$culture)
+    $y=[double]::Parse($point.GetAttribute('Y'),$culture)
+    if ([double]::IsNaN($x) -or [double]::IsInfinity($x) -or [double]::IsNaN($y) -or [double]::IsInfinity($y)) {
+      throw "Pour $PourId has a nonfinite outline coordinate."
+    }
+    $minX=[Math]::Min($minX,$x); $maxX=[Math]::Max($maxX,$x)
+    $minY=[Math]::Min($minY,$y); $maxY=[Math]::Max($maxY,$y)
+  }
+  return [pscustomobject]@{
+    Node=$Pour; PourId=$PourId; X=($minX/2+$maxX/2); Y=($minY/2+$maxY/2)
+    OldPriority=$Pour.GetAttribute('Priority')
+  }
+}
+<#
+.SYNOPSIS
+    Update the priority and optionally the net of pours already in a complete PCB.
+.DESCRIPTION
+    Keep each pour in place. Apply clear GENA results and retain stored nets
+    when classification is unresolved, competing, or unsupported. Invalidate
+    cached fills across affected layers so DipTrace can repour in the new order.
+#>
+function Update-BoardCopperPours {
+  param(
+    [System.Xml.XmlDocument]$Board,
+    [string]$OutputPath,
+    [string]$BaselineFingerprint,
+    [hashtable]$PriorityOptions,
+    [switch]$AssignNets,
+    [switch]$Analyze,
+    [switch]$ReviewCsv
+  )
+  if (-not $PriorityOptions -and -not $AssignNets) {throw 'Enable sequential priority or automatic net assignment.'}
+  $container=$Board.SelectSingleNode('/Source/Board/CopperPours')
+  if (-not $container) {throw 'The PCB XML contains no copper pours to update.'}
+  $pours=$container.SelectNodes('./CopperPour')
+  if ($pours.Count -eq 0) {throw 'The PCB XML contains no copper pours to update.'}
+  $units=Get-DocumentUnit $Board
+  $changedLayers=New-Object 'System.Collections.Generic.HashSet[string]'
+  $prioritiesChanged=0
+  $netsChanged=0
+  $netsSkipped=0
+  $reviewRows=New-Object 'System.Collections.Generic.List[object]'
+  $ids=New-Object 'System.Collections.Generic.HashSet[int]'
+  $pourIds=@(foreach ($pour in $pours) {
+    $id=0
+    if (-not [int]::TryParse($pour.GetAttribute('Id'),[ref]$id) -or $id -lt 0 -or -not $ids.Add($id)) {
+      throw "Invalid or duplicate copper pour ID: $($pour.GetAttribute('Id'))"
+    }
+    $id
+  })
+
+  if ($PriorityOptions) {
+    $candidates=@(for ($i=0;$i -lt $pours.Count;$i++) {
+      New-PourPriorityCandidate $pours[$i] $pourIds[$i]
+    })
+    $outline=@($Board.SelectNodes('/Source/Board/BoardOutline/Points/Point'))
+    $bx=$null; $by=$null
+    if ($PriorityOptions.PriorityDirection -notin @('LeftToRight','RightToLeft') -and $outline.Count -gt 2) {
+      $bx=$outline | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)} | Measure-Object -Minimum -Maximum
+      $by=$outline | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)} | Measure-Object -Minimum -Maximum
+    }
+    $origin=$Board.SelectSingleNode('/Source/Board/Settings/Origin')
+    Set-SequentialPourPriority @PriorityOptions -priorityCandidates $candidates -origin $origin -sourceOrigin $null `
+      -outline $outline -bx $bx -by $by -CoordinateAlignment 'Preserve' -existingPriorities @{} -culture $culture
+    foreach ($candidate in $candidates) {
+      if ($candidate.Node.GetAttribute('Priority') -cne $candidate.OldPriority) {
+        $prioritiesChanged++
+        [void]$changedLayers.Add($candidate.Node.GetAttribute('Lay'))
+      }
+    }
+  }
+
+  if ($AssignNets) {
+    Report 'Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (top layer)'
+    if ($container.SelectSingleNode('./CopperPour[@Lay="0"]')) {
+      $pads=Get-PadEvidence $Board
+      $script:padIndex=New-EvidenceIndex @($pads.Values)
+      $script:routeIndex=New-EvidenceIndex @(Get-RouteEvidence $Board $pads) -Routes
+    }
+    for ($i=0;$i -lt $pours.Count;$i++) {
+      $item=$i+1
+      if ($item -eq 1 -or $item % 25 -eq 0 -or $item -eq $pours.Count) {Report "PROGRESS $item/$($pours.Count)"}
+      $pour=$pours[$i]
+      if ($pour.GetAttribute('Lay') -ne '0') {$netsSkipped++;continue}
+      $id=$pourIds[$i]
+      $oldNet=$pour.GetAttribute('NetId')
+      try {Assert-PourPolygon $pour} catch {
+        $netsSkipped++
+        $reason="Unsupported outline: $($_.Exception.Message) Existing NetId=$oldNet retained."
+        Report "WARNING pour ${id}: $reason"
+        $choice=[pscustomobject]@{Id='-1';Name='Unassigned';Reason=$reason;Location=''; Details='';PadDetails=@();RouteDetails=@()}
+        Add-PourReviewRow $reviewRows $choice $id $item $units
+        continue
+      }
+      $choice=Get-PourNetDecision $pour
+      if ($choice.Id -eq '-1' -or $choice.Competing) {
+        $choice.Reason+=" Existing NetId=$oldNet retained."
+        Report "WARNING pour ${id}: $($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
+        Add-PourReviewRow $reviewRows $choice $id $item $units
+      } elseif ($choice.Id -ne $oldNet) {
+        $pour.SetAttribute('NetId',$choice.Id)
+        $netsChanged++
+        [void]$changedLayers.Add($pour.GetAttribute('Lay'))
+        Report "Pour $id assigned $($choice.Name); NetId=$oldNet -> $($choice.Id)"
+      } else {Report "Pour $id confirmed $($choice.Name) (NetId=$oldNet)"}
+      if ($choice.Id -eq '-1' -or $choice.Competing -or $VerbosePreference -eq 'Continue') {
+        Report "  $($choice.Location) $units"
+        foreach ($detail in $choice.PadDetails + $choice.RouteDetails) {Report "  $detail"}
+      }
+    }
+  }
+
+  $fillsInvalidated=0
+  foreach ($pour in $pours) {
+    if (-not $changedLayers.Contains($pour.GetAttribute('Lay'))) {continue}
+    $fill=$pour.SelectNodes('./Lines|./Polygons|./SpokeLine|./Regions')
+    if ($fill.Count -eq 0 -and $pour.GetAttribute('Poured') -ne 'Y' -and $pour.GetAttribute('RegionsDone') -ne 'Y') {continue}
+    $pour.RemoveAttribute('Poured')
+    $pour.SetAttribute('RegionsDone','N')
+    foreach ($node in @($fill)) {[void]$pour.RemoveChild($node)}
+    $fillsInvalidated++
+  }
+  Report "SUMMARY existing=$($pours.Count); prioritiesChanged=$prioritiesChanged; netsChanged=$netsChanged; netSkipped=$netsSkipped; fillsInvalidated=$fillsInvalidated"
+  if ($netsSkipped -gt 0) {Report "Existing net assignment skipped for $netsSkipped non-top-layer or unsupported pours."}
+  Report "DRC REVIEW SUMMARY: $($reviewRows.Count) top pours require targeted inspection"
+  if ($fillsInvalidated -gt 0) {Report 'Repour affected copper layers in DipTrace before running DRC.'}
+  if ($ReviewCsv) {Write-PourReviewCsv $OutputPath $reviewRows}
+  if ($Analyze) {Report 'ANALYSIS COMPLETE: no PCB exported';return}
+
+  $expectedPours=Canonical $container
+  Export-VerifiedBoard $Board $OutputPath {
+    param($check)
+    if ($BaselineFingerprint -cne (Get-NonPourFingerprint $check)) {throw 'Non-pour XML changed.'}
+    $exported=$check.SelectSingleNode('/Source/Board/CopperPours')
+    if (-not $exported -or $expectedPours -cne (Canonical $exported)) {throw 'Exported copper pours differ from the update plan.'}
+  }
+  Report "SUCCESS : Updated PCB exported to $OutputPath"
+}
 $initStage=[Diagnostics.Stopwatch]::StartNew()
 try {Initialize-XmlFingerprintEngine} catch {Report "WARNING compiled XML fingerprint unavailable; using PowerShell fallback: $($_.Exception.Message)"}
 $fingerprintCompileMs=$initStage.Elapsed.TotalMilliseconds
@@ -1797,6 +2024,17 @@ $target=Read-DipXml $targetFull
 $targetLoadMs=$initStage.Elapsed.TotalMilliseconds
 $initStage.Restart()
 $baselineFingerprint=Get-NonPourFingerprint $target
+if ($updating) {
+  $priorityOptions=if ($SequentialPriority) {
+    @{
+      PriorityStart=$PriorityStart; PriorityDirection=$PriorityDirection; CircularCenter=$CircularCenter
+      StartAngle=$StartAngle; RadialRotation=$RadialRotation; RadialBands=$RadialBands
+    }
+  }
+  Update-BoardCopperPours -Board $target -OutputPath $outputFull -BaselineFingerprint $baselineFingerprint `
+    -PriorityOptions $priorityOptions -AssignNets:$AutoAssignNet -Analyze:$AnalyzeOnly -ReviewCsv:$WriteReviewCsv
+  return
+}
 $existingPriorities=@{}
 $oldPours=@(foreach ($old in $target.SelectNodes('/Source/Board/CopperPours/CopperPour')) {
   $existingPriorities[$old.GetAttribute('Priority')]=$true
@@ -2062,14 +2300,7 @@ foreach ($item in $items) {
   }
   if ($AutoAssignNet -and $new.GetAttribute('Lay') -eq '0') {
     $netTimer=[Diagnostics.Stopwatch]::StartNew()
-    $shared=Get-SharedPourEvidence $new
-    $legacyChoice=Invoke-GeometricEvidenceNetAssignment $shared
-    $choice=Invoke-WeightedNetAssignment $shared
-    Report "Algorithm comparison: legacy=$($legacyChoice.Name) (NetId=$($legacyChoice.Id)); weighted=$($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
-    if ($legacyChoice.Id -ne $choice.Id) {
-      $choice.Competing=$true
-      Report 'WARNING weighted and legacy decisions differ; review required'
-    }
+    $choice=Get-PourNetDecision $new
     $netMilliseconds+=$netTimer.Elapsed.TotalMilliseconds
     $new.SetAttribute('NetId',$choice.Id)
     if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }
@@ -2079,7 +2310,7 @@ foreach ($item in $items) {
       $reviewCount++
       $reviewSeverity=if ($choice.Id -eq '-1') {'HIGH'} else {'REVIEW'}
       $reviewList.Add("Pour $nextId [$reviewSeverity] $($choice.Name); $($choice.Location) $targetUnit; $($choice.Details)")
-      $reviewRows.Add([pscustomobject][ordered]@{PourId=$nextId;SourceItem=$processed;Severity=$reviewSeverity;NetId=$choice.Id;NetName=$choice.Name;Units=$targetUnit;Location=$choice.Location;Reason=$choice.Reason;Evidence=$choice.Details;PadDetails=($choice.PadDetails -join " | ");RouteDetails=($choice.RouteDetails -join " | ")})
+      Add-PourReviewRow $reviewRows $choice $nextId $processed $targetUnit
       Report "WARNING DRC REVIEW [$reviewSeverity] pour ${nextId}: verify intended net, pad connections, clearance to other nets and repour before DRC."
     }
     if ($review -or $VerbosePreference -eq 'Continue') {
@@ -2099,9 +2330,7 @@ foreach ($item in $items) {
   [void]$existing.Add($signature)
   [void]$targetPours.AppendChild($new)
   if ($SequentialPriority) {
-    $px=@($pts | ForEach-Object {[double]::Parse($_.GetAttribute('X'),$culture)}) | Measure-Object -Minimum -Maximum
-    $py=@($pts | ForEach-Object {[double]::Parse($_.GetAttribute('Y'),$culture)}) | Measure-Object -Minimum -Maximum
-    $priorityCandidates.Add([pscustomobject]@{Node=$new;X=($px.Minimum+$px.Maximum)/2;Y=($py.Minimum+$py.Maximum)/2;PourId=$nextId})
+    $priorityCandidates.Add((New-PourPriorityCandidate $new $nextId))
   }
   $nextId++;
   $added++
@@ -2126,24 +2355,12 @@ Report "Net assignment: assigned=$assigned; unresolved=$unassigned; enabled=$Aut
 Report "Pour state: plannedPoured=$pouredCount; plannedUnpoured=$unpouredCount; existingPreserved=$initialCount"
 Report "DRC REVIEW SUMMARY: $reviewCount top pours require targeted inspection"
 foreach ($entry in $reviewList) {Report "  $entry"}
-if ($WriteReviewCsv) {
-  $reviewPath=$outputFull+'.review.csv'
-  if (Test-Path -LiteralPath $reviewPath) {throw "Review CSV already exists: $reviewPath"}
-  $csvLines=if ($reviewRows.Count -gt 0) {@($reviewRows | ConvertTo-Csv -NoTypeInformation)} else {@('"PourId","SourceItem","Severity","NetId","NetName","Units","Location","Reason","Evidence","PadDetails","RouteDetails"')}
-  $stream=[IO.File]::Open($reviewPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
-  try {
-    $csvWriter=New-Object IO.StreamWriter($stream,[Text.UTF8Encoding]::new($true))
-    try {foreach ($line in $csvLines) {$csvWriter.WriteLine($line)}} finally {$csvWriter.Dispose()}
-  } finally {$stream.Dispose()}
-  Report "Review CSV: $reviewPath ($($reviewRows.Count) rows; planned decisions)"
-}
+if ($WriteReviewCsv) {Write-PourReviewCsv $outputFull $reviewRows}
 Report ('PERF summary ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
 $phase.Restart()
 if ($AnalyzeOnly) { Report "ANALYSIS COMPLETE: no PCB exported; elapsed=$($timer.Elapsed.TotalSeconds) seconds"; return }
 if ($invalid -gt 0) { throw "Merge aborted: $invalid source items failed. No output created; review log." }
 if ($added -eq 0) { throw "Nothing to merge (duplicates=$skipped; unsupported=$invalid). No output created." }
-$folder=[System.IO.Path]::GetDirectoryName($outputFull)
-if (-not (Test-Path -LiteralPath $folder)) { throw "Output folder does not exist: $folder" }
 # Source geometry is no longer needed after conversion and priority reporting.
 # Drop references before export/reparse so the GC can reclaim the source DOM.
 $source=$null; $sourcePours=$null; $sourceShapes=$null; $items=$null
@@ -2152,21 +2369,9 @@ $preparedShapes.Clear()
 $preparedVertices.Clear()
 $script:lastVertices=$null
 $script:lastXY=$null
-# Export and verify that existing pours and non-pour content are retained.
-$writeSettings=New-Object System.Xml.XmlWriterSettings
-$writeSettings.Indent=$true
-$writeSettings.Encoding=New-Object System.Text.UTF8Encoding($false)
-$writeSettings.CloseOutput=$true
-# Stage the export in the destination directory. Publish only after verification.
-# File.Move refuses to overwrite an existing destination, including a racing writer.
-$stagedPath=Join-Path $folder ('.pour-export-'+[guid]::NewGuid().ToString('N')+'.tmp')
-try {
-  $stream=[IO.File]::Open($stagedPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
-  try {
-    $writer=[System.Xml.XmlWriter]::Create($stream,$writeSettings)
-    try { $target.Save($writer) } finally { $writer.Dispose() }
-  } finally { $stream.Dispose() }
-  $check=Read-DipXml $stagedPath
+# Verify before publishing the staged export.
+Export-VerifiedBoard $target $outputFull {
+  param($check)
   $newPours=$check.SelectNodes('/Source/Board/CopperPours/CopperPour')
   $finalCount=$newPours.Count
   if ($finalCount -ne $nextId) {throw "Verification failed: expected $nextId pours, found $finalCount."}
@@ -2189,10 +2394,8 @@ try {
     Report "Sequential priority verification passed: $($verifiedPriorities.Count) unique new priorities"
   }
   if ($baselineFingerprint -cne (Get-NonPourFingerprint $check)) { throw 'Non-pour XML changed' }
-  [IO.File]::Move($stagedPath,$outputFull)
-} finally {
-  if (Test-Path -LiteralPath $stagedPath) {Remove-Item -LiteralPath $stagedPath -Force}
 }
+$finalCount=$nextId
 Report ('PERF export and verification ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
 $proc=[Diagnostics.Process]::GetCurrentProcess()
 try {

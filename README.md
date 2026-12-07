@@ -59,7 +59,7 @@ The original files are not overwritten. Choose a fresh output filename for each 
 
 Use `-AnalyzeOnly` to evaluate a planned import without writing PCB XML. Omit `-WriteReviewCsv` for a preview without a CSV sidecar.
 
-### Default settings — GUI and CLI
+### Default import settings — GUI and CLI
 
 | Option | Default | Purpose |
 |---|---|---|
@@ -97,6 +97,22 @@ Both GUI and CLI enable automatic net assignment and sequential priorities by de
 | Minimum area | 0 in² |
 
 CLI settings use inches by default; `-SettingsUnits` supports inch, mm, mil or target. Verify settings against your design rules.
+
+## Update pours in a complete PCB
+
+1. Export the PCB, including its copper pours, from DipTrace as PCB Layout XML.
+2. In the importer, choose **Update existing pours** and select that PCB XML and a new output filename.
+3. Set **Assign sequential pour priorities** and choose a start value and ordering mode. Check **Auto Net Assignment** to also evaluate existing top-layer net assignments. You can turn off priorities to run net assignment alone.
+4. Use **Analyze Only** to review the planned changes. Export when ready, then open the result in DipTrace, repour and run DRC.
+
+Priority assignment starts enabled at 100, left to right. The existing six ordering modes and circular/radial controls are available. Net assignment starts off in this mode. When enabled, GENA v2 applies clear top-layer results and reports competing, unresolved or unsupported cases for review while retaining their stored net. The output preserves pour IDs, order, outlines, settings and non-pour PCB data. Priority or net changes invalidate cached fills on affected layers for repour.
+
+```powershell
+.\Merge-DipTracePours.ps1 -UpdateExistingPours -TargetPath '.\board.dipxml' `
+  -OutputPath '.\reordered.dipxml' -PriorityStart 100 -PriorityDirection Clockwise
+```
+
+Add `-AutoAssignNet` to include net assignment and `-WriteReviewCsv` to save review results. For net assignment alone, use `-AutoAssignNet -DisableSequentialPriority`.
 
 ## Coordinate alignment
 
@@ -141,11 +157,11 @@ The report records planned decisions, net IDs, locations, reasons and evidence, 
 
 <!-- Illustration: ![Six sequential priority modes](docs/images/05_priorities.jpg) — uncomment after uploading the JPEG. -->
 
-New pours can be ordered LeftToRight, RightToLeft, Clockwise, Counterclockwise, OutsideIn or InsideOut. Circular/radial ordering supports outline or origin center, start angle, radial rotation and band count. Existing priorities are preserved; collisions with existing priorities are reported. New sequential priorities are verified for uniqueness and range.
+Pours can be ordered LeftToRight, RightToLeft, Clockwise, Counterclockwise, OutsideIn or InsideOut. Circular/radial ordering supports outline or origin center, start angle, radial rotation and band count. In import mode, new priorities are assigned to imported pours and collisions with existing priorities are reported. In update mode, the sequence applies to the existing pours on the selected PCB.
 
 ## PCB preservation and export safety
 
-The destination PCB is read-only evidence except for the addition of new copper pours. The engine does not create nets or modify existing components, pads, traces, vias, ratlines, footprints, layers, board outline or origin.
+The engine treats components, pads, traces, vias, ratlines, footprints, nets, layers, board outline and origin as read-only evidence. Import mode adds copper pours. Update mode adjusts the selected assignment fields on existing pours and invalidates affected cached fills.
 
 Exports are staged in the destination directory, reparsed and verified before being moved to the requested new output path. Existing pour snapshots, new pour states and a normalized non-pour SHA-256 fingerprint are checked. Neither input nor an existing output file is overwritten.
 
@@ -167,6 +183,7 @@ Run the synthetic tests from a full source checkout using Windows PowerShell 5.1
 .\tests\Test-Geometry.ps1
 .\tests\Test-XmlHelpers.ps1
 .\tests\Test-MergeIntegration.ps1
+.\tests\Test-ExistingPourUpdate.ps1
 ```
 
 The Windows workflow also checks function documentation, PowerShell syntax, PSScriptAnalyzer errors and release archive integrity. The local benchmark utility can compare versions using private inputs; production fixtures, logs and benchmark results must remain outside the repository.

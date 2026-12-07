@@ -13,8 +13,9 @@ Windows PowerShell 5.1 is the supported runtime. Start-PourImporter.ps1 owns UI 
 | Geometry | Convert-Shape, Assert-PourPolygon, Get-PolygonSignature | Prepare incoming outlines; reject invalid rings; signatures are not Boolean equivalence. |
 | Evidence | Get-PadEvidence, Get-RouteEvidence, New-EvidenceIndex | Read destination evidence; conservative bounds are only candidate filters. |
 | Classification | Get-SharedPourEvidence, Invoke-WeightedNetAssignment | Collect once; rank existing net IDs; unresolved remains -1. Legacy comparison is diagnostic. |
-| Priority | Set-SequentialPourPriority | Mutate new pour priorities only; stable ID breaks ties. |
-| Export | Get-NonPourFingerprint and staged export orchestration | Verify original objects and new states before moving a staged file to a new output path. |
+| Priority | Set-SequentialPourPriority | Assign priorities to the supplied candidates using a stable pour ID to break ties. |
+| Existing-pour updates | Update-BoardCopperPours | Use one complete PCB document. Reuse spatial ordering and GENA, preserve stored nets when evidence needs review, and invalidate cached fills on affected layers. |
+| Export | Get-NonPourFingerprint, Export-VerifiedBoard | Verify the operation's expected pour state and the non-pour fingerprint before moving a staged file to a new output path. |
 
 The engine uses script-scoped indexes, profiling counters and a single-polygon cache. These are per-invocation state, not reusable across boards. Do not mutate a cached vertex array in place. The compiled geometry class operates on managed arrays; the XML fingerprint helper disposes its streams and readers. The GUI restores controls in finally and disposes explicitly owned fonts.
 
