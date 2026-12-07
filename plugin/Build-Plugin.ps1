@@ -38,15 +38,24 @@ $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath
 $archiveName = "DipTrace-CopperPourImporter-Plugin-v$version.zip"
 $archive = Join-Path $OutputDirectory $archiveName
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('pour-plugin-build-' + [guid]::NewGuid().ToString('N'))
-$stage = Join-Path $temporary 'CopperPourImporter'
+Add-Type -AssemblyName System.IO.Compression
+[void](New-Item -ItemType Directory -Path $temporary)
 try {
-    [void](New-Item -ItemType Directory -Path $stage -Force)
-    foreach ($file in $files.GetEnumerator()) {
-        Copy-Item -LiteralPath $file.Value -Destination (Join-Path $stage $file.Key)
-    }
-
     $package = Join-Path $temporary $archiveName
-    Compress-Archive -LiteralPath $stage -DestinationPath $package
+    $stream = [IO.File]::Open($package, [IO.FileMode]::CreateNew)
+    try {
+        $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($file in $files.GetEnumerator()) {
+                $entry = $zip.CreateEntry('CopperPourImporter/' + $file.Key)
+                $entryStream = $entry.Open()
+                try {
+                    $inputStream = [IO.File]::OpenRead($file.Value)
+                    try { $inputStream.CopyTo($entryStream) } finally { $inputStream.Dispose() }
+                } finally { $entryStream.Dispose() }
+            }
+        } finally { $zip.Dispose() }
+    } finally { $stream.Dispose() }
     $verify = Join-Path $temporary 'verify'
     Expand-Archive -LiteralPath $package -DestinationPath $verify
     $unpacked = Join-Path $verify 'CopperPourImporter'
