@@ -286,6 +286,7 @@ $run.ForeColor=[Drawing.Color]::White;
 $form.Controls.Add($run)
 $preview=New-Object Windows.Forms.CheckBox;
 $preview.Text='Analyze only (no PCB output)';
+$preview.Checked=$false;
 $preview.Location=New-Object Drawing.Point(215,682);
 $preview.AutoSize=$true;
 $form.Controls.Add($preview)
@@ -314,7 +315,7 @@ $log.Anchor='Top,Left,Right,Bottom';
 $form.Controls.Add($log)
 
 $script:editingExisting=$false
-$script:netChoices=@{Import=$true; Update=$false}
+$script:netChoices=@{Import=$true; Update=$true}
 $operation.Add_SelectedIndexChanged({
   $previous=if ($script:editingExisting) {'Update'} else {'Import'}
   $script:netChoices[$previous]=$auto.Checked
