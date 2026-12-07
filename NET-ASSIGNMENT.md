@@ -1,28 +1,31 @@
 # Geometric Evidence Net Assignment
 
-Algorithm version 1.0.0 — named December 2, 2026.
+GENA was named on December 2, 2026. The current classifier is GENA v2.0.
 
 Project maintainer: jn90z. Copyright notice and licensing: see [LICENSE](LICENSE) (MIT). This descriptive technical name is not a claim of trademark registration, patent protection, exclusive ownership of the method, or proven novelty. Development involved human direction, practical PCB testing and AI-assisted implementation. The repository history records implementation changes; the date above is the naming date, not a claimed first invention date.
 
 The Geometric Evidence Net Assignment algorithm is an independently developed component of this project. It is not an official DipTrace algorithm, feature or technology. References to DipTrace describe interoperability with DipTrace PCB Layout XML.
 
+## Current workflow
+
+Auto Net Assignment is on by default in the GUI and CLI. GENA evaluates Top and Bottom pours using pad centers, pad coverage, traces and ratlines from the same copper layer. Through pads can contribute to both faces. A trace must stay on the pour's layer between its endpoint pads to earn direct connectivity credit.
+
+- **Import new pours** carries over a native pour's source net when the unique name and placed component-pad membership match the destination. GENA evaluates remaining outer-layer pours against the destination PCB.
+- **Update existing pours** keeps valid nets by default and evaluates missing or invalid assignments. **Replace existing nets** also evaluates assigned pours and applies clear decisions. Competing and unresolved decisions retain the stored assignment.
+
 ## Interface
 
-`Invoke-GeometricEvidenceNetAssignment($pour,$evidence,$routes)` in `Merge-DipTracePours.ps1` returns Id, Name, Details, Location, PadDetails, RouteDetails, Competing and Reason. It uses precomputed destination pad/route evidence. No additional script dependency is required.
+`Get-PourNetDecision` collects the destination evidence for a pour and returns the weighted decision. The legacy classifier consumes the same evidence for comparison in the log. The result contains the net ID and name, the decision reason, evidence details and a review flag.
 
 ## Geometry and decision methodology
 
-For component position (x,y), local pad position (u,v), and rotation a in radians, the transformed pad center is (x + u cos(a) - v sin(a), y + u sin(a) + v cos(a)). Bounding boxes reject irrelevant candidates before strict polygon containment tests. Trace centerline segments are clipped to the polygon; contained length times width estimates strip area. Pad depth is the minimum Euclidean distance to a polygon edge.
-
-## How automatic net assignment works
-
-Auto Net Assignment is enabled by default in the GUI, optional in the CLI, and analyzes newly imported top-layer pours only. Existing pours are not reassigned.
+For component position (x,y), local pad position (u,v), and rotation a in radians, the transformed pad center is (x + u cos(a) - v sin(a), y + u sin(a) + v cos(a)). Bottom-side components reflect local X before rotation. Bounding boxes reject irrelevant candidates before strict polygon containment tests. Trace centerline segments are clipped to the polygon and contained length times width estimates strip area. Pad depth is the minimum Euclidean distance to a polygon edge.
 
 ### Evidence collection
 
 The importer reconstructs destination footprint pad centers from component positions, rotations and pad offsets. It groups centers strictly inside each polygon by destination net, excluding points on the boundary. It also measures routed trace and same-net ratline centerline containment, counts internal endpoints and estimates trace strip area from contained length multiplied by width.
 
-### Decision order
+### Legacy decision order
 
 The first applicable rule wins:
 
@@ -48,7 +51,7 @@ These are conservative heuristics, not proof of electrical or thermal intent. Th
 Internal pad IDs may differ from displayed pin numbers. Trace strip area is an estimate, not exact copper surface intersection.
 
 
-## Pseudocode
+## Legacy pseudocode
 
 ```text
 collect enclosed pad centers grouped by destination net
@@ -79,7 +82,11 @@ The coverage fallback accepts a same-net ratline or direct trace connecting two 
 
 ## v2.0 weighted engine
 
-The v1.2.0 application exports weighted decisions and logs the legacy decision for comparison. All candidate nets are evaluated before selection. Weights: ratline endpoint connectivity 35, qualifying pad coverage 25, center count 20, direct trace connectivity 10, routed containment 7, boundary depth 3. Coverage sums (pads >=40%) and center counts are normalized by the maximum candidate sum/count with a floor of one; trace length and strip area use their respective maxima and equal shares; mean depth uses maximum candidate depth. Connectivity is binary, using the existing 40/70% endpoint rule or internal ratlines with two enclosed centers. A candidate must have two centers, qualifying connectivity, or one center with routed copper. Minimum score 20 and lead 5 points over all candidates; review if score below 45, lead below 15, competing candidates or legacy disagreement. Scores are not probabilities. These thresholds are retained for v2.0. No neighboring pour evidence. Both engines run during testing, so runtime may increase. Unsupported pad surfaces remain center-only. Final-build circular and offset-board regression tests remain outstanding.
+GENA scores all candidate nets on a 100-point scale. Ratline connectivity contributes up to 35 points, qualifying pad coverage 25, enclosed pad count 20, direct trace connectivity 10, routed containment 7 and boundary depth 3.
+
+Coverage sums use pads with at least 40% coverage. Coverage and center counts are normalized by the largest candidate value with a floor of one. Contained trace length and estimated strip area have equal shares and use their respective maxima. Mean pad depth uses the maximum candidate depth. Connectivity is binary and uses the 40/70% pad coverage rule or an internal ratline with two enclosed centers.
+
+To qualify, a candidate needs two enclosed pad centers, qualifying connectivity or one enclosed center with routed copper. The highest-ranked candidate normally needs at least 20 points and a lead of 5 points. A score below 45, a lead below 15, meaningful competing evidence or disagreement with the legacy classifier triggers review. The boundary-depth exception below can select a qualifying candidate and always triggers review.
 
 ## Performance development branch
 

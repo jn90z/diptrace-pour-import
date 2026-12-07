@@ -2,24 +2,25 @@
 
 References: [PCB XML PDF (2023)](https://diptrace.com/books/DipTraceXML_Pcb_En.pdf), [current PCB serializer](https://diptrace.com/support/tutorials/xml_specs_PCB_html/), [Pattern Editor serializer](https://diptrace.com/support/tutorials/xml_specs_PattEdit_html/).
 
-## Implemented, pending Windows regression
+## Implemented
 - PCB §4.20.1.6.1.2.1: segment layer and width belong to the ending point; ignore first-point segment attributes. Exclude nonzero Jumper values (missing treated as legacy ordinary trace).
 - PCB §4.23.1.1: scale imported linear dimensions and minimum island area by factor and factor squared respectively, before existing top-layer overrides.
 - Shape coordinate compatibility: accept Point or Item elements with X/Y attributes. Older representation must be tested; mixed lists not yet rejected.
+- Resolve native pour `Lay` and signal-plane shape `LayId` through the source and destination copper-layer tables. A known outer face needs a matching destination face.
+- Translate an imported native pour's net ID when its unique net name and nonempty placed component-pad membership agree. Otherwise GENA uses same-layer destination evidence for outer pours.
+- Reflect bottom-side footprint coordinates before applying component rotation. Surface pad evidence uses the resolved physical side, and through pads can contribute to both outer layers.
 
 ## Remaining work
 - Verify ratline X1/Y1/X2/Y2 against actual exports; preserve pad identity separately from geometric endpoints.
-- Resolve copper layer IDs and source/destination layer mapping; reject invalid layers.
-- Reconstruct three-point arcs and validate arc ownership, jumper and layer transitions; distinguish actual trace endpoints from subdivision endpoints.
-- Resolve pad stack geometry, mirror/rotation/origin, through-hole and blind layer restrictions, hidden rings and thermal overrides against both serializers. Do not infer copper presence from thermal settings alone.
-- Validate polygons (finite coordinates, nonzero area, self-intersections); handle closed repeated vertex.
-- Audit net membership and indirect trace connectivity, sparse IDs, net class clearance option and source net mapping.
+- Validate supported three-point arc reconstruction and unsupported arc cases against additional real exports.
+- Validate through-hole and blind layer restrictions, hidden rings and thermal overrides against both serializers. Do not infer copper presence from thermal settings alone.
+- Audit indirect trace connectivity, sparse IDs and net class clearance handling.
 - Centralize parsing, unit conversion and geometry functions; preserve existing scoring weights and output integrity checks.
 
 ## Regression gates
 Synthetic cases: first point with absent width/layer, varying widths, layer transitions, jumper segments, mm/inch/mil imported pours (including minimum area and non-top settings), older shape point spelling, malformed input. Then rerun previously validated boards and compare assignments, review flags, fill state, non-pour XML preservation, runtime and memory. Review changed assignments with designer; run DipTrace repour and DRC. No production merge until verified. No proprietary board data in repository.
 
-Current status: initial static fixes only; no Windows runtime or host tests performed.
+Windows PowerShell regression exercises layer mapping, same-layer evidence, preservation and packed-fill invalidation. These checks verify the exported XML. Opening the new output in DipTrace, repouring and running DRC are separate validation steps.
 
 
 ## Subsequent implementation
@@ -28,7 +29,7 @@ Current status: initial static fixes only; no Windows runtime or host tests perf
 - f44e0b0: generic route list rather than array concatenation; exclude entire traces containing arc markers with warning until correct reconstruction is available. This may reduce evidence and change decisions.
 
 ## Additional regression requirements
-Verify layer container and ID representation in actual 5.3 files before enabling production use; test missing/default segment attributes and jumper enums against current serializer. Verify ratline coordinate attribute names. Compare straight trace records and scores against baseline, test arc exclusion and warning, malformed polygons, repeated closing vertex, collinear overlaps and valid concave polygons. Check both shape and pour import paths. No changes to score weights. No runtime tests yet.
+Use additional DipTrace 5.3 boards to extend coverage of layer definitions, segment attributes, jumper enums and ratline coordinates. Compare straight trace records and scores against baseline, including arc warnings, malformed polygons, repeated closing vertices, collinear overlaps and valid concave polygons. Check both shape and native pour imports.
 
 
 ## Performance checkpoint
@@ -38,7 +39,11 @@ Windows regression workflow [run 47260792932](https://github.com/jn90z/diptrace-
 
 ## Mandatory read-only evidence contract
 
-Destination components, placements, footprint definitions, pad stacks, pad positions, traces, vias, ratlines, nets, layer definitions, board outline, origin and all other existing non-pour data are immutable in the exported result. Existing pours must also retain their original content and state. Geometry transformations, arc subdivision, pad offsets, mirroring and connectivity traversal are temporary in-memory evidence calculations only; never write their results back to existing PCB objects. Coordinate alignment applies exclusively to incoming pour geometry. GENA may assign a destination net ID only to a newly imported pour; it must never create or edit destination nets. Neither input file may be overwritten. Export a separate XML file and verify non-pour fingerprint and existing pour snapshots before reporting success. Unsupported geometry must be reported conservatively rather than repaired in the destination. These requirements apply to all future geometry and connectivity work.
+Destination components, placements, footprint definitions, pad stacks, pad positions, traces, vias, ratlines, nets, layer definitions, board outline and origin are read-only. Geometry transformations, arc subdivision, pad offsets and mirroring are used only for evidence. Coordinate alignment applies exclusively to incoming pour geometry.
+
+**Import new pours** verifies that existing pours and their fill data are preserved. **Update existing pours** verifies the planned priorities, net assignments and fill invalidation while preserving other pour settings and outlines. If one compressed fill cache covers the whole board, update mode clears it after a priority or net change and schedules all cached pours for repour.
+
+Both operations export to a fresh XML path and verify the non-pour fingerprint. They assign references to existing destination nets and preserve the net definitions. Unsupported geometry is reported for review.
 
 ### Future feature: overlapping imported pours
 

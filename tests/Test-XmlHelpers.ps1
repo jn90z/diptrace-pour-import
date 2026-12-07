@@ -6,7 +6,7 @@ $path=Join-Path (Split-Path $PSScriptRoot -Parent) 'Merge-DipTracePours.ps1'
 $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
 if ($errors.Count) {throw ($errors | Out-String)}
-foreach ($name in @('Num','Get-CoordinateTransform','Convert-CoordinateValue','Invoke-WeightedNetAssignment','Get-DocumentUnit','Get-Factor','Get-RatlineEndpoint','Canonical','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
+foreach ($name in @('Num','Get-CoordinateTransform','Convert-CoordinateValue','Invoke-WeightedNetAssignment','Get-DocumentUnit','Get-Factor','Get-RatlineEndpoint','Get-CopperLayers','Get-CopperLayerMap','Canonical','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
   $nodes=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true))
   if ($nodes.Count -ne 1) {throw "Expected exactly one function: $name"}
   . ([scriptblock]::Create($nodes[0].Extent.Text))
@@ -39,6 +39,13 @@ $a=Get-RatlineEndpoint (([xml]'<Ratline/>').DocumentElement) 1 $pad
 Assert-True ([object]::ReferenceEquals($a,$pad)) 'Missing coordinates reuse pad reference'
 Assert-Throws {Get-RatlineEndpoint (([xml]'<Ratline X1="1"/>').DocumentElement) 1 $pad} 'Incomplete endpoint rejected'
 Assert-Throws {Get-RatlineEndpoint (([xml]'<Ratline X1="NaN" Y1="1"/>').DocumentElement) 1 $pad} 'Nonfinite endpoint rejected'
+$bottomZero=[xml]'<Source><Board><CopperLayers><Lay Id="0"><Name>Bottom</Name></Lay><Lay Id="5"/></CopperLayers></Board></Source>'
+$stack=Get-CopperLayers $bottomZero
+Assert-True ($stack.Top -eq '5' -and $stack.Bottom -eq '0' -and $stack.Outer.Count -eq 2) 'A named Bottom on ID 0 cannot also become Top'
+$legacy=[xml]'<Source><Board><CopperLayers><Lay Id="0"/><Lay Id="3"/></CopperLayers></Board></Source>'
+$topOnly=[xml]'<Source><Board><CopperLayers><Lay Id="3"><Name>Top</Name></Lay></CopperLayers></Board></Source>'
+$map=Get-CopperLayerMap (Get-CopperLayers $legacy) (Get-CopperLayers $topOnly)
+Assert-True ($map['0'] -eq '3' -and -not $map.ContainsKey('3')) 'An inferred Bottom cannot map to a destination Top with the same ID'
 $doc=[xml]'<Source><Board><Components><Component Id="1" X="2"/></Components><CopperPours><CopperPour Id="0"/></CopperPours><Nets><Net Id="1"/></Nets></Board></Source>'
 $original=$doc.OuterXml
 $hash=Get-NonPourFingerprint $doc

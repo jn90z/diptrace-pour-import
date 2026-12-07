@@ -102,6 +102,13 @@ try {
   Assert-LayerAndNet ([xml](Get-Content -LiteralPath $poursOutput -Raw)) '3:40,7:30'
   $engineLog=Get-ChildItem -LiteralPath $directory -Filter 'imported pours.dipxml.*.log' | Get-Content -Raw
   if ([regex]::Matches($engineLog,'verified source net membership').Count -ne 2) {throw 'Verified source net links were not carried across IDs.'}
+  if ($engineLog -match 'Route evidence profile:') {throw 'Verified source assignments should not require route evidence.'}
+
+  $unknownPadSide=Join-Path $directory 'unknown pad side.dipxml'
+  [IO.File]::WriteAllText($unknownPadSide,$board.Replace('Side="Top" Style="S"','Side="Unknown" Style="S"'))
+  $unknownPadSideOutput=Join-Path $directory 'unknown pad side result.dipxml'
+  Invoke-TestBoard $unknownPadSideOutput @('-TargetPath',$unknownPadSide,'-SourcePath',$sourceShapes)
+  Assert-LayerAndNet ([xml](Get-Content -LiteralPath $unknownPadSideOutput -Raw)) '7:-1,3:-1'
 
   $complete=Join-Path $directory 'complete.dipxml'
   $shapes.SelectSingleNode("${xpath}[@Lay='3']").SetAttribute('NetId','-1')
