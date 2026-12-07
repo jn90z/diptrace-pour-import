@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Choose optional per-part pad preferences for geometric net assignment from the import dialog.
 - Import Top and Bottom copper pours and signal-plane shapes into their corresponding destination layers.
 - Update pour priorities on both sides of a two-layer PCB. Preserve valid existing net assignments by default and provide an explicit option to replace them.
 - Verify that existing board data survives import and update. Invalidate stale fill data when an update changes priorities or nets.

@@ -88,6 +88,12 @@ Coverage sums use pads with at least 40% coverage. Coverage and center counts ar
 
 To qualify, a candidate needs two enclosed pad centers, qualifying connectivity or one enclosed center with routed copper. The highest-ranked candidate normally needs at least 20 points and a lead of 5 points. A score below 45, a lead below 15, meaningful competing evidence or disagreement with the legacy classifier triggers review. The boundary-depth exception below can select a qualifying candidate and always triggers review.
 
+### Optional pad preferences
+
+An import preference applies to a particular displayed pad number and note on matching parts, values and footprints. For an already qualified candidate, an enclosed pad center earns the selected bonus of 10 or 20 points. A pad whose center falls outside can contribute a fraction of the bonus when GENA measures at least 15% copper coverage. The net receives its largest eligible bonus once.
+
+A selected pad can also qualify a net when at least 25% of the pad overlaps and an attached pad-to-pad trace runs inside the polygon on its layer. In that case the full selected bonus contributes toward the 20-point minimum. The adjusted winner still needs a 5-point lead. When a qualifying preference bonus applies, weighted ranking takes precedence over the legacy depth exception. Winning preferences are logged and flagged for review.
+
 ## Performance development branch
 
 Both decision engines consume one per-pour evidence snapshot. The point-in-polygon inner loop uses embedded C# when available, with the original PowerShell fallback and unchanged boundary tolerance. Only the most recent polygon coordinate array is cached. Resource telemetry reports process peak working set, current private memory, handles and GC counts at successful export. Weights, sampling resolution and thresholds are unchanged. Subsequent phases add pad sample precomputation and spatial indexing.

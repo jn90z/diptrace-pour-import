@@ -27,6 +27,9 @@ jobs:
       - name: Two-layer copper pours
         shell: powershell
         run: .\tests\Test-TwoLayerPours.ps1
+      - name: Pad preferences
+        shell: powershell
+        run: .\tests\Test-PadPreferences.ps1
       - name: Function documentation coverage
         shell: powershell
         run: |
