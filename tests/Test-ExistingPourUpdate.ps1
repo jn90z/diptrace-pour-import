@@ -145,3 +145,6 @@ try {
 } finally {
   Remove-Item -LiteralPath $directory -Recurse -Force
 }
+
+# The final native calls deliberately fail. Report this test script's own result.
+exit 0
