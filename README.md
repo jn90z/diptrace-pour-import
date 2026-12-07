@@ -1,6 +1,6 @@
 # DipTrace Copper Pour Importer
 
-**Version 1.3.0 | DipTrace 5.3 | Windows PowerShell 5.1**
+**Version 1.3.1 | DipTrace 5.3 | Windows PowerShell 5.1**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -8,7 +8,11 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 [Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [Source ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) · [Changelog](CHANGELOG.md)
 
-## What's new in v1.3.0
+## What's new in v1.3.1
+
+Automatic net assignment and sequential priorities are now enabled by default in both interfaces. Explicit opt-out switches remain available.
+
+## v1.3.0 improvements
 
 - Improved GENA v2 electrical and geometric evidence while retaining the existing scoring policy.
 - Coordinate alignment preflight, additional geometry scaling and manual offsets.
