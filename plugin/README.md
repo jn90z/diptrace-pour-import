@@ -5,10 +5,16 @@ Copper Pour Importer adds pours from a DipTrace PCB XML source to the active PCB
 ## Install
 
 1. Close DipTrace PCB Layout. Extract the plugin ZIP.
-2. Copy the extracted `CopperPourImporter` folder into your DipTrace installation's `Plugins\PCB` directory. For example, use `C:\Program Files\DipTrace\Plugins\PCB\CopperPourImporter` when DipTrace is installed in its default location. Windows may prompt for permission to copy into Program Files.
+2. Copy the extracted `CopperPourImporter` folder into your DipTrace installation's `Plugins\PCB` directory. For example, use `C:\Program Files\DipTrace\Plugins\PCB\CopperPourImporter` when DipTrace is installed in its default location.
 3. Restart PCB Layout. Open a copy of a board and choose **Tools → Plugins → Copper Pour Importer**.
 
 The folder must contain `settings.xml`, `CopperPourImporter.exe`, `Start-PourImporter.ps1` and `Merge-DipTracePours.ps1` together. The plugin targets DipTrace 5.3 on Windows with .NET Framework 4.8 and Windows PowerShell 5.1. The .NET SDK is needed only to build the package. Use a short installation path if the host has trouble launching the EXE.
+
+### Windows permissions
+
+You need write access to the DipTrace installation's `Plugins\PCB` folder to install the plugin. If Windows protects that folder under `Program Files`, ask IT or an administrator to copy the plugin folder once. Then start DipTrace under your regular Windows account and launch the plugin from **Tools → Plugins**. [DipTrace plugin specification](https://www.diptrace.com/books/DipTrace_Plugins.pdf)
+
+If you cannot install the plugin, extract the standalone importer to a folder you own. It merges exported PCB XML files into a separate output file that you can open in DipTrace. This workflow is subject to your PC's PowerShell policy. [Standalone v1.3.1 release](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.3.1)
 
 ## Import
 

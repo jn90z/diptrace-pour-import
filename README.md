@@ -8,7 +8,7 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 [Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [Source ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) · [Changelog](CHANGELOG.md)
 
-Use the [PCB Layout plugin](plugin/README.md) to import pours into the active DipTrace project.
+Use the PCB Layout plugin to import pours into the active DipTrace project. It runs under your regular Windows account after installation. Setup may require administrator access if DipTrace is installed under `Program Files`. [Plugin installation guide](plugin/README.md#install)
 
 ## Features
 
