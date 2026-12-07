@@ -1,10 +1,44 @@
 # Changelog
 
+## v1.3.1
+- Enable automatic net assignment and sequential priorities by default in the CLI, matching the GUI.
+- Preserve explicit opt-outs in both interfaces.
+- Add synthetic regression checks for default settings and opt-outs.
+- Run regression checks on main and the maintenance branch.
+
+## v1.3.0 — 2026-12-06
+
+### Added
+- Coordinate alignment modes, additional geometry scaling about the source origin, destination-unit offsets and alignment preflight safety checks.
+- Optional CSV reports for planned net assignments and review flags.
+- Synthetic regression coverage for all six sequential priority directions, coordinate helper contracts, geometry, XML and net assignment.
+- Developer architecture documentation and automated function documentation checks.
+- Verified runtime ZIP packaging with SHA-256 checksums.
+
+### Improved
+- GENA v2 evidence extraction for supported trace arcs, ratline endpoints, shifted copper and custom or compound pads; scoring weights and decision thresholds remain unchanged.
+- Geometry preparation, spatial evidence indexing, cached pad templates and compiled bounds calculations.
+- Streaming XML fingerprints, resource management and diagnostic timing.
+- GUI control lifecycle, analysis mode handling and warning reporting.
+- Formal PowerShell and C# documentation, named scoring policy values and explicit coordinate helper parameter validation.
+
+### Safety and compatibility
+- Stage and verify exports before moving them to a new output path.
+- Preserve existing destination pours, non-pour objects and both input files.
+- Verify sequential priorities and new pour states; leave unresolved pours unpoured.
+- Reject unsafe alignment unless explicitly overridden and reject unsupported curved incoming boundaries.
+- Support Windows PowerShell 5.1 and DipTrace 5.3. Review assignments, repour and run DRC before manufacturing.
+
+### Validation
+- Windows regression and packaging checks passed at [67ed234](https://github.com/jn90z/diptrace-pour-import/actions/runs/47685464473).
+- Maintainer accepted the tested code for promotion to main.
+- Production fixtures, logs and private benchmark results are excluded from distribution.
+
 ## v1.2.1
 - Export newly imported net-assigned copper pours with `Poured="Y"` and `RegionsDone="Y"`; leave unassigned pours unpoured.
 - Preserve existing destination pour states and verify new pour states after export.
 - Report planned and exported pour-state counts in the shared GUI/CLI log.
-- Selective pour-state XML behavior manually confirmed in DipTrace on a circular board (388 pours); updated-engine circular regression passed: 388 exported, 378 poured, 10 unpoured, zero invalid shapes or duplicates, XML and pour-state verification passed. 385 review flags and 11 algorithm disagreements remain for inspection.
+- Selective pour-state behavior manually verified in DipTrace; ambiguous assignments remain subject to review.
 
 ## v1.2.0
 - Weighted Geometric Evidence Net Assignment v2.0, compiled geometry acceleration, spatial indexing and coordinate alignment preflight.

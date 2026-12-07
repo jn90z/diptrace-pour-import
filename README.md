@@ -1,93 +1,188 @@
-# DipTrace PCB Layout plugin — development starting point
+# DipTrace Copper Pour Importer
 
-Status: research and design, December 2026. Target DipTrace 5.3 on Windows. Independent third-party plugin, not endorsed by Novarm.
+**Version 1.3.1 | DipTrace 5.3 | Windows PowerShell 5.1**
 
-## Official references
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-- [Plugin specification, pp. 3–4](https://www.diptrace.com/books/DipTrace_Plugins.pdf)
-- [PCB XML specification, section 7: exchange and import merge](https://diptrace.com/support/tutorials/xml_specs_PCB_html/)
-- [Tutorials and SDK context pack](https://www.diptrace.com/support/tutorials/)
-- [DipTrace 5.3 help, section 3.14](https://www.diptrace.com/support/tutorials/help_html/)
+Import DXF-derived copper shapes or existing copper pour outlines into a DipTrace PCB Layout XML file without moving or modifying the original PCB objects. The importer provides a graphical interface and a command-line engine, with conservative automatic net assignment, configurable alignment and copper pour priorities.
 
-The documented contract is an external EXE, launched with an exchange-file path. The host reads settings.xml at module startup. The EXE returns edited XML at the supplied path. The official sample sources and AI context archive should be inspected before finalizing the settings file; neither archive has been inspected in this research pass.
+[Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [Source ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/main.zip) · [Changelog](CHANGELOG.md)
 
-## Architecture and scope
+## Features
 
-Start with a small C# WinForms executable (candidate target .NET Framework 4.8, verify installed runtime) that invokes the existing PowerShell merge engine in a separate process. Keep one authoritative GENA implementation. Later migrate shared engine functions into typed C# only after parity testing. No injected DLL or proprietary API is required.
+Automatic net assignment and sequential priorities are enabled by default in both interfaces. Explicit opt-out switches remain available.
 
-Proposed installed folder:
-    <DipTrace installation>/Plugins/PCB/CopperPourImporter/
-        settings.xml
-        CopperPourImporter.exe
-        Merge-DipTracePours.ps1
-        LICENSE
-        NOTICE.md
+- Improved GENA v2 electrical and geometric evidence while retaining the existing scoring policy.
+- Coordinate alignment preflight, additional geometry scaling and manual offsets.
+- Faster geometry preparation, cached pad templates, spatial indexing and streaming XML fingerprints.
+- Optional CSV reports for unresolved and competing net assignments.
+- Verified sequential priorities in six spatial ordering modes.
+- Staged export, input immutability and existing PCB object preservation checks.
+- Improved GUI lifecycle, diagnostic logging, formal code documentation and synthetic regression coverage.
 
-Proposed settings contract (not an installable settings.xml yet):
-- Source Type: DipTrace_Pcb_Plugin
-- Name: Copper Pour Importer
-- ExeFile: CopperPourImporter.exe
-- ExpMode: All, initially, to retain complete geometry, library and net evidence.
-- ImpMode: Edit; Plane: All; Comp, Net, Shape, Table, Dim, Diff, Board, Trace: None; Stamp: No.
-- Confirm actual export/import section nesting and flags against installed sample settings.xml and SDK. Never use whole-board import mode All for the production adapter.
+See [GitHub Actions](https://github.com/jn90z/diptrace-pour-import/actions) for regression results and [CHANGELOG.md](CHANGELOG.md) for version history. Production designs and private validation results are not distributed.
 
-## Exchange adapter
+## Installation
 
-1. Validate single host-supplied exchange path and parse XML with DTD disabled. Never trust a file solely because its name is plugin_exchange.xml.
-2. Use a private temporary workspace; preserve the original exchange until explicit Apply.
-3. Present source XML picker, alignment, copper settings, priorities, auto assignment, Analyze and Apply/Cancel. Destination is supplied by host, not selected by user.
-4. Run existing engine against original exchange and separate output path. Wait for child process; capture diagnostics and exit status. No shell command concatenation.
-5. Verify full merged output using existing integrity checks. Extract only newly added pours using verified baseline identity/count. Do not use arbitrary XML differences as authorization.
-6. Construct an Edit-mode payload with only approved new pours; omit their top-level Id attributes so DipTrace allocates IDs. Retain destination NetId references and verify host interpretation. Preserve required XML envelope and metadata per SDK. Do not include existing pours or unrelated object lists in the returned patch. Do not strip nested IDs indiscriminately.
-7. Validate patch, then replace exchange file using a same-volume staged file and atomic replacement where supported. No mutation on failure, Analyze or Cancel before commit. Verify host behavior on unchanged exchange and exit codes; do not assume nonzero exit suppresses import. Establish safe no-op payload if necessary before enabling Apply.
-8. DipTrace imports the result; inspect new pours, repour and run DRC/connectivity. Test undo and save behavior; do not assume host supports transactional rollback.
+1. Download a runtime package from [Releases](https://github.com/jn90z/diptrace-pour-import/releases), or extract the source ZIP.
+2. Keep `Start-PourImporter.ps1` and `Merge-DipTracePours.ps1` in the same directory.
+3. Open Windows PowerShell 5.1 in that directory and launch:
 
-The current standalone engine generates sequential pour IDs and full XML. It must not be pointed directly at the host exchange as output. The adapter must implement the documented Edit-mode identity contract and avoid whole-list replacement. Net and trace lists must not be imported accidentally.
-
-## Milestones
-
-- P0: inspect installed sample settings and SDK; implement read-only diagnostic EXE with import disabled; verify menu discovery, argument quoting, Unicode paths, export completeness and process lifetime.
-- P1: synthetic sacrificial board, single new pour, Edit-mode patch; verify allocated ID, net references, existing objects, cancellation, errors, fill state and undo.
-- P2: integrate unchanged GENA v2 engine; add preview, Apply, logs and explicit review; compare standalone vs plugin geometry/net/settings/priority results.
-- P3: support multiple pours, existing pours, alignment, circular priorities, duplicate handling, large boards and repeated invocation. Test 5.3 variants and supported Windows architectures.
-- P4: optional selected-shape conversion directly in active board; retain original shapes initially. Any deletion must be explicitly authorized and tested separately using documented Enabled flag semantics.
-- P5: reproducible Windows CI build, synthetic integration fixtures, install/uninstall instructions and ZIP packaging. No proprietary production board fixtures or vendor sample redistribution without license review.
-
-## Acceptance gates
-
-No production use until host round-trip tests confirm preservation of components, nets, traces, shapes, existing pours and settings; new IDs do not collide; cancel/error does not change active board; intended assignments and fill states match standalone baseline; DRC and connectivity are reviewed. Compare XML semantics, not just successful process exit. No statistical model changes on this branch.
-
-## Next inputs
-
-Obtain the installed PCB plugin sample settings.xml and source, plus the official SDK context pack. Record exact DipTrace version and test on a disposable PCB. This branch currently contains a plan, not a compiled or installable plugin.
-
-
-## Proposed user experience
-
-Launch Copper Pour Importer from Tools > Plugins in PCB Layout. The active PCB becomes the destination automatically. Select source geometry, configure alignment and copper settings (clearance 0.020 in, line width 0.013 in, line spacing 0.030 in, spoke width 0.013 in), enable automatic net assignment and sequential priorities as desired, then Analyze, Apply or Cancel. Optional legacy comparison is proposed, not implemented.
-
-```mermaid
-flowchart TD
- A[Active DipTrace PCB] --> B[Host XML exchange]
- B --> C[Plugin executable and source selection]
- C --> D[Existing GENA engine]
- D --> E[Validate merged output and construct pour-only patch]
- E --> F{Explicit Apply?}
- F -->|Yes| G[Return approved XML patch]
- F -->|No| H[Verified no-op or cancel]
- G --> I[DipTrace imports new pours]
- I --> J[Review connectivity and DRC]
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Start-PourImporter.ps1
 ```
 
-## Standalone versus plugin
+No separate compiler, Python installation or PSScriptAnalyzer installation is required for normal operation. The embedded C# geometry helper has a PowerShell fallback.
 
-| Standalone | Proposed plugin |
+## Typical workflow
+
+<!-- Illustration: ![Copper geometry conversion](docs/images/01_geometry.jpg) — uncomment after uploading the JPEG. -->
+
+1. In a blank DipTrace PCB Layout document, import the DXF with the correct units, Add mode, Top conversion, Fill closed areas and Embedded Polygons.
+2. Export that source document as DipTrace PCB XML.
+3. Separately export the original destination PCB as DipTrace PCB XML.
+4. Launch the importer and select the target, source and a new output filename.
+5. Click Export using the preconfigured defaults, or adjust settings if the design requires it.
+6. Use Analyze Only before exporting when alignment or planned assignments need investigation.
+7. Import the resulting XML into DipTrace, review net assignments and warnings, repour, run DRC/connectivity checks and save as a native PCB file.
+
+The original files are not overwritten. Choose a fresh output filename for each export.
+
+## Command-line usage
+
+```powershell
+.\Merge-DipTracePours.ps1 `
+  -TargetPath '.\target.dipxml' `
+  -SourcePath '.\source.dipxml' `
+  -OutputPath '.\merged.dipxml'
+```
+
+Use `-AnalyzeOnly` to evaluate a planned import without writing PCB XML. Omit `-WriteReviewCsv` for a preview without a CSV sidecar.
+
+### Default settings — GUI and CLI
+
+| Option | Default | Purpose |
+|---|---|---|
+| SourceMode | Auto | Auto, Shapes or Pours |
+| TargetLayer | 0 | Destination copper layer ID |
+| DuplicateMode | Skip | Skip or Allow duplicate outlines |
+| CoordinateAlignment | Preserve | Preserve, Origins or Manual |
+| GeometryScale | 1 | Additional scale about the source XML origin |
+| OffsetX / OffsetY | 0 | Additive offsets in destination units |
+| AllowUnitConversion | Off | Permit differing declared XML units |
+| AutoAssignNet | On | Enable conservative net inference; use -DisableAutoAssignNet to opt out |
+| SequentialPriority | On | Assign sequential priorities; use -DisableSequentialPriority to opt out |
+| PriorityStart | 100 | First sequential priority |
+| PriorityDirection | LeftToRight | Spatial ordering |
+| AnalyzeOnly | Off | Preview without PCB export |
+| CircularCenter | Outline | Center of destination outline bounds |
+| StartAngle | 0° | Starting angle for circular/radial ordering |
+| RadialRotation | Clockwise | Angular order within radial bands |
+| RadialBands | 5 | Number of radial bands |
+| Priority | 0 | Fixed priority only when sequential ordering is disabled |
+| AllowUnsafeAlignment | Off | Explicit override of alignment safety checks |
+| WriteReviewCsv | On (GUI export with auto assignment); Off (CLI) | Write planned assignment review CSV |
+
+Both GUI and CLI enable automatic net assignment and sequential priorities by default. See script help for additional options.
+
+### Copper settings
+
+| Setting | Default |
+|---|---:|
+| Clearance | 0.020 in |
+| Board clearance | 0.330 in |
+| Line width | 0.013 in |
+| Line spacing | 0.030 in |
+| Spoke width | 0.013 in |
+| Minimum area | 0 in² |
+
+CLI settings use inches by default; `-SettingsUnits` supports inch, mm, mil or target. Verify settings against your design rules.
+
+## Coordinate alignment
+
+<!-- Illustration: ![Coordinate alignment modes](docs/images/04_alignment.jpg) — uncomment after uploading the JPEG. -->
+
+- **Preserve:** retain the normalized source coordinates.
+- **Origins:** translate incoming geometry using the difference between source and destination XML origins.
+- **Manual:** use explicit destination-unit offsets without automatic origin translation.
+
+Additional scaling is applied about the source origin after declared-unit normalization. Nonunity scaling requires a source origin. Offsets are additive in all modes. Potential 25.4x mismatches are advisory, never automatically corrected. Unsafe alignment can block export; use `-AllowUnsafeAlignment` only after independent verification.
+
+## GENA v2 — automatic net assignment
+
+<!-- Illustration: ![Pad surface coverage](docs/images/02_coverage.jpg) — uncomment after uploading the JPEG. -->
+
+Geometric Evidence Net Assignment ranks existing destination nets using electrical connectivity and geometric evidence. Legacy v1 comparison is diagnostic only.
+
+| Evidence | Weight |
+|---|---:|
+| Ratline connectivity | 35 |
+| Qualifying pad surface coverage | 25 |
+| Enclosed pad centers | 20 |
+| Direct trace connectivity | 10 |
+| Routed copper containment | 7 |
+| Boundary depth | 3 |
+
+The minimum assignment score is 20 and minimum winning margin is 5, subject to eligibility rules and a boundary-depth exception. Improved evidence extraction includes supported trace arcs, stored ratline endpoints, shifted pad copper and sampled custom/compound terminal geometry. Automatic inference is primarily focused on top-layer evidence.
+
+Assigned new pours are marked poured; unresolved or assignment-disabled new pours remain unpoured. Existing pour states are preserved. Review assignments before manufacturing.
+
+See [NET-ASSIGNMENT.md](NET-ASSIGNMENT.md) for algorithm background.
+
+### Review CSV
+
+<!-- Illustration: ![Net assignment and pour states](docs/images/03_assignment.jpg) — uncomment after uploading the JPEG. -->
+
+Use `-WriteReviewCsv` with automatic net assignment enabled (the default) to produce `<OutputPath>.review.csv`. The GUI requests this automatically for exports with automatic assignment enabled. Analyze Only in the GUI does not reserve the report filename.
+
+The report records planned decisions, net IDs, locations, reasons and evidence, including HIGH (unresolved) and REVIEW (competing) flags. It is not a DRC certificate. Existing reports are not overwritten.
+
+## Sequential priorities
+
+<!-- Illustration: ![Six sequential priority modes](docs/images/05_priorities.jpg) — uncomment after uploading the JPEG. -->
+
+New pours can be ordered LeftToRight, RightToLeft, Clockwise, Counterclockwise, OutsideIn or InsideOut. Circular/radial ordering supports outline or origin center, start angle, radial rotation and band count. Existing priorities are preserved; collisions with existing priorities are reported. New sequential priorities are verified for uniqueness and range.
+
+## PCB preservation and export safety
+
+The destination PCB is read-only evidence except for the addition of new copper pours. The engine does not create nets or modify existing components, pads, traces, vias, ratlines, footprints, layers, board outline or origin.
+
+Exports are staged in the destination directory, reparsed and verified before being moved to the requested new output path. Existing pour snapshots, new pour states and a normalized non-pour SHA-256 fingerprint are checked. Neither input nor an existing output file is overwritten.
+
+## Development and testing
+
+| Path | Purpose |
 |---|---|
-| User exports destination XML | Host supplies active PCB XML |
-| Engine generates sequential IDs | Host allocates IDs for new objects |
-| Full merged board output | Restricted Edit-mode pour patch |
-| User reopens merged XML | Host imports into active design |
-| PowerShell GUI launcher | External C# WinForms executable |
-| Separate PCB file | Active project integration |
+| Merge-DipTracePours.ps1 | CLI engine and embedded C# helpers |
+| Start-PourImporter.ps1 | Windows Forms GUI |
+| tests/ | Synthetic regression and local benchmark utilities |
+| docs/ARCHITECTURE.md | Subsystem contracts and maintenance rules |
+| docs/XML-COMPLIANCE.md | XML implementation notes |
+| docs/PRODUCTION-VALIDATION.md | Private validation guidance |
+| NET-ASSIGNMENT.md | Algorithm background |
 
-The plugin is a potential long-term alternative to the standalone application, which remains useful for batch processing and regression testing. The existing engine remains the single authoritative implementation. See [plugin development notes](plugin/README.md) for the same integration contract. No executable plugin has been built or tested yet.
+Run the synthetic tests from a full source checkout using Windows PowerShell 5.1:
+
+```powershell
+.\tests\Test-Geometry.ps1
+.\tests\Test-XmlHelpers.ps1
+.\tests\Test-MergeIntegration.ps1
+```
+
+The Windows workflow also checks function documentation, PowerShell syntax, PSScriptAnalyzer errors and release archive integrity. The local benchmark utility can compare versions using private inputs; production fixtures, logs and benchmark results must remain outside the repository.
+
+## Known limitations
+
+- Unsupported curved incoming pour boundaries are rejected rather than approximated silently.
+- Custom and compound pad coverage uses deterministic sampling, not exact area integration.
+- Imported overlapping pours remain separate; exact Boolean union is not implemented.
+- Some mirrored/bottom-side placements, layer-specific pad stacks and unsupported pad shapes require further work.
+- Absolute geometric tolerances remain document-unit dependent.
+- GENA v3 and native plugin integration are separate development efforts.
+- Automated checks do not certify every DipTrace XML representation or electrical design.
+
+**Always inspect imported geometry and net assignments, repour and run DRC in DipTrace before manufacturing.**
+
+## License
+
+MIT — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
