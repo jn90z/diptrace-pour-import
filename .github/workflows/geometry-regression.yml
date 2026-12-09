@@ -1,7 +1,7 @@
 name: Geometry and XML regression
 on:
   push:
-    branches: [main, fix/default-export-settings, gui-features]
+    branches: [main, fix/default-export-settings, gui-features, feature/concurrent-geometry-engine]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -15,6 +15,9 @@ jobs:
       - name: Geometry compilation and regression
         shell: powershell
         run: .\tests\Test-Geometry.ps1
+      - name: Concurrent scheduler regression
+        shell: powershell
+        run: .\tests\Test-ConcurrentPourScheduler.ps1
       - name: XML helper regression
         shell: powershell
         run: .\tests\Test-XmlHelpers.ps1
@@ -63,6 +66,7 @@ jobs:
           Write-Host "Static analysis findings: $($findings.Count)"
           if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
       - name: Assemble release candidate ZIP
+        if: github.ref != 'refs/heads/feature/concurrent-geometry-engine'
         id: package
         shell: powershell
         run: |
@@ -93,6 +97,7 @@ jobs:
           "$hash  $zipName" | Set-Content -Encoding Ascii "$zip.sha256"
           @("artifact=$artifact", "archive=$zip", "checksum=$zip.sha256") | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Upload verified candidate package
+        if: github.ref != 'refs/heads/feature/concurrent-geometry-engine'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.artifact }}
