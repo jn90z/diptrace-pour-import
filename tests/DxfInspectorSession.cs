@@ -6,7 +6,8 @@ using System.Threading;
 public sealed class DxfInspectorSession {
     private readonly DxfPolylineReader.Contour[] source;
     private readonly double sagitta,tolerance,clearance;
-    private readonly int budget,workers;
+    private readonly int budget,workers,unitCode;
+    private readonly string sourceLayer;
     private DxfContourAnalysis.Result[] current;
     private DxfContourRelationships.Finding[] relationships;
     public readonly double InchesPerUnit;
@@ -16,7 +17,9 @@ public sealed class DxfInspectorSession {
         token.ThrowIfCancellationRequested();
         if(string.IsNullOrWhiteSpace(layer)) throw new ArgumentException("Select a layer.");
         if(maxWorkers<1||maxWorkers>16) throw new ArgumentOutOfRangeException("maxWorkers");
-        InchesPerUnit=DxfUnits.InchesPerUnit(DxfUnits.Read(path),units);
+        int declared=DxfUnits.Read(path);
+        InchesPerUnit=DxfUnits.InchesPerUnit(declared,units);
+        unitCode=units==0?declared:units; sourceLayer=layer;
         source=DxfPolylineReader.Read(path,layer);
         sagitta=sagittaInches/InchesPerUnit; tolerance=repairInches/InchesPerUnit;
         clearance=clearanceInches/InchesPerUnit; budget=maxVertices; workers=maxWorkers;
@@ -39,6 +42,28 @@ public sealed class DxfInspectorSession {
     }
     public DxfContourRelationships.Finding[] GetRelationships() {
         return (DxfContourRelationships.Finding[])relationships.Clone();
+    }
+    /// <summary>Write validated linearized contours to a new ASCII DXF.
+    /// The original drawing and unrelated layers are never modified.</summary>
+    public void Export(string path) {
+        if(!CanExport) throw new InvalidOperationException("Unresolved geometry blocks export.");
+        if(sourceLayer.IndexOfAny(new char[]{'\r','\n'})>=0) throw new InvalidOperationException("Invalid layer name.");
+        var culture=System.Globalization.CultureInfo.InvariantCulture;
+        using(var stream=new System.IO.FileStream(path,System.IO.FileMode.CreateNew,System.IO.FileAccess.Write,System.IO.FileShare.None))
+        using(var writer=new System.IO.StreamWriter(stream,new System.Text.UTF8Encoding(false))) {
+            Action<int,string> pair=(code,value)=>{writer.WriteLine(code.ToString(culture));writer.WriteLine(value);};
+            pair(0,"SECTION");pair(2,"HEADER");pair(9,"$ACADVER");pair(1,"AC1015");
+            pair(9,"$INSUNITS");pair(70,unitCode.ToString(culture));pair(0,"ENDSEC");
+            pair(0,"SECTION");pair(2,"ENTITIES");
+            for(int i=0;i<current.Length;i++) {
+                var c=current[i];
+                pair(0,"LWPOLYLINE");pair(5,(i+256).ToString("X",culture));
+                pair(100,"AcDbEntity");pair(8,sourceLayer);pair(100,"AcDbPolyline");
+                pair(90,c.Points.Length.ToString(culture));pair(70,"1");
+                foreach(var p in c.Points) {pair(10,p.X.ToString("R",culture));pair(20,p.Y.ToString("R",culture));}
+            }
+            pair(0,"ENDSEC");pair(0,"EOF");
+        }
     }
     private void Commit(DxfContourAnalysis.Result[] next,CancellationToken token) {
         token.ThrowIfCancellationRequested();
