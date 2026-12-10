@@ -50,7 +50,9 @@ public static class DxfContourBuilder {
         }
         bool closed=contour.Closed;
         if(points.Count>1&&Same(points[0],points[points.Count-1])) {
-            closed=true; points.RemoveAt(points.Count-1); removed++;
+            closed=true; points.RemoveAt(points.Count-1);
+            // A generated closing endpoint is normal representation, not a defect.
+            if(!contour.Closed) removed++;
         }
         if(closed&&points.Count<3) throw new FormatException("Degenerate closed contour: "+contour.Handle);
         return new Result(points.ToArray(),closed,removed,contour.Handle);
