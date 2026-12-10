@@ -20,8 +20,8 @@ public sealed class DxfInspectorView : Control {
         base.OnMouseWheel(e);
         double next=Math.Max(0.25,Math.Min(64,zoom*Math.Pow(1.2,e.Delta/120.0)));
         double ratio=next/zoom;
-        panX=e.X-12-(e.X-12-panX)*ratio;
-        double anchor=ClientSize.Height-12-e.Y;
+        panX=e.X-ClientSize.Width/2.0-(e.X-ClientSize.Width/2.0-panX)*ratio;
+        double anchor=ClientSize.Height/2.0-e.Y;
         panY=anchor-(anchor-panY)*ratio;
         zoom=next; Invalidate();
     }
@@ -73,7 +73,7 @@ public sealed class DxfInspectorView : Control {
         if(current.Length==0||double.IsInfinity(minX)||ClientSize.Width<=24||ClientSize.Height<=24) return;
         double scale=zoom*Math.Min((ClientSize.Width-24)/Math.Max(maxX-minX,1e-12),(ClientSize.Height-24)/Math.Max(maxY-minY,1e-12));
         if(scale<=0||double.IsInfinity(scale)||double.IsNaN(scale)) return;
-        double x=(mouse.X-12-panX)/scale+minX,y=(ClientSize.Height-12-panY-mouse.Y)/scale+minY;
+        double x=(mouse.X-ClientSize.Width/2.0-panX)/scale+minX+(maxX-minX)/2,y=(ClientSize.Height/2.0-panY-mouse.Y)/scale+minY+(maxY-minY)/2;
         int best=-1; double distance=6/scale;
         for(int i=0;i<current.Length;i++) {
             var p=mode=="Original"?original[i]:current[i].Points;
@@ -97,7 +97,7 @@ public sealed class DxfInspectorView : Control {
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         for(int i=0;i<current.Length;i++) {
             var r=current[i];
-            Color color=r.Disposition=="Rejected"?Color.Tomato:r.Disposition=="Repaired"?Color.Gold:Color.MediumSeaGreen;
+            Color color=r.Disposition=="Rejected"?Color.Tomato:r.Disposition=="Repaired"?Color.DeepSkyBlue:Color.MediumSeaGreen;
             if(mode=="Original"||mode=="Overlay") Draw(e.Graphics,original[i],scale,mode=="Overlay"?Color.SlateGray:color,i==selected,false,mode=="Overlay");
             if(mode!="Original") Draw(e.Graphics,r.Points,scale,color,i==selected,r.Disposition!="Rejected",false);
         }
@@ -106,7 +106,7 @@ public sealed class DxfInspectorView : Control {
         if(points.Length<2) return;
         var screen=new PointF[points.Length];
         for(int i=0;i<points.Length;i++) {
-            double x=12+panX+(points[i].X-minX)*scale,y=ClientSize.Height-12-panY-(points[i].Y-minY)*scale;
+            double x=ClientSize.Width/2.0+panX+(points[i].X-(minX+(maxX-minX)/2))*scale,y=ClientSize.Height/2.0-panY-(points[i].Y-(minY+(maxY-minY)/2))*scale;
             if(double.IsNaN(x)||double.IsInfinity(x)||double.IsNaN(y)||double.IsInfinity(y)) return;
             screen[i]=new PointF((float)x,(float)y);
         }
