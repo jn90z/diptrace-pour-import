@@ -1552,13 +1552,13 @@ function Get-RouteEvidence($doc,$pads,$layers) {
 .SYNOPSIS
     Reject disjoint bounding boxes before clipping centerlines. Aggregate contained length, estimated strip area and internal endpoint counts by net.
 #>
-function Get-RouteMetric($vertices,$routes,$xs,$ys,$containedRoutes) {
+function Get-RouteMetric($vertices,$routes,$xs,$ys,$containedRoutes,$preparedBatch=$null) {
   $metrics=@{}
   # All segments in this evaluation use the same immutable polygon.
   $compiled=$script:compiledGeometry
   if ($compiled) {Update-PolygonCache $vertices; $xy=$script:lastXY}
-  $batch=$null
-  if ($compiled -and $routes.Count -ge 64) {
+  $batch=$preparedBatch
+  if ($null -eq $batch -and $compiled -and $routes.Count -ge 64) {
     $segments=New-Object 'System.Collections.Generic.List[double]'
     $endpoints=New-Object 'System.Collections.Generic.List[bool]'
     $candidates=New-Object 'System.Collections.Generic.List[object]'
@@ -1824,8 +1824,32 @@ function New-PourEvidenceContext($pour) {
 .SYNOPSIS
     Aggregate prepared destination evidence using the existing GENA scoring inputs.
 #>
-function Get-SharedPourEvidence($pour) {
-  $context=New-PourEvidenceContext $pour
+function New-PourNumericJob($context) {
+  # Prepare all mutable pad caches on the caller thread before scheduling.
+  $vertices=$context.Vertices; $xs=$context.Xs; $ys=$context.Ys
+  Update-PolygonCache $vertices
+  $polygon=$script:lastXY
+  $segments=New-Object 'System.Collections.Generic.List[double]'
+  $flags=New-Object 'System.Collections.Generic.List[bool]'
+  foreach ($route in $context.Routes) {
+    $segments.Add([double]$route.A.X); $segments.Add([double]$route.A.Y)
+    $segments.Add([double]$route.B.X); $segments.Add([double]$route.B.Y)
+    $flags.Add(($route.Kind -ne 'Trace' -or -not $route.ArcSubdivision))
+  }
+  $centers=New-Object 'System.Collections.Generic.List[double]'
+  foreach ($group in $context.Groups) {
+    foreach ($pad in $group.Group) {$centers.Add([double]$pad.X); $centers.Add([double]$pad.Y)}
+  }
+  $pads=[PourGeometryV2+CoverageJob[]]@(foreach ($pad in $context.NearPads) {Get-PadCoverage $vertices $pad $xs $ys -Prepare})
+  return [PourGeometryV2+PourEvidenceJob]::new($polygon,$segments.ToArray(),$flags.ToArray(),$centers.ToArray(),$pads)
+}
+
+<#
+.SYNOPSIS
+    Aggregate numeric evidence in original route, group and pad order.
+#>
+function Get-SharedPourEvidence($pour,$context=$null,$numeric=$null) {
+  if ($null -eq $context) {$context=New-PourEvidenceContext $pour}
   $vertices=$context.Vertices; $xs=$context.Xs; $ys=$context.Ys; $lay=$context.Lay
   $nearPads=$context.NearPads; $routes=$context.Routes; $hits=$context.Hits; $groups=$context.Groups
   $details=($groups | ForEach-Object {"$($_.Group[0].Name)=$($_.Count)"}) -join ', '
@@ -1836,7 +1860,8 @@ function Get-SharedPourEvidence($pour) {
   })
   $depthBatch=$null
   $depthIndex=0
-  if ($script:compiledGeometry -and $hits.Count -ge 64) {
+  if ($null -ne $numeric) {$depthBatch=$numeric.Depths}
+  elseif ($script:compiledGeometry -and $hits.Count -ge 64) {
     Update-PolygonCache $vertices
     $centers=New-Object 'System.Collections.Generic.List[double]'
     foreach ($group in $groups) {
@@ -1856,7 +1881,8 @@ function Get-SharedPourEvidence($pour) {
   $padDetails+=@(foreach ($candidate in $depths) {"Boundary depth: $($candidate.Group.Group[0].Name); mean nearest-edge distance=$(Num $candidate.Depth)"})
   $containedRoutes=New-Object 'System.Collections.Generic.List[object]'
   $profileStart=[Diagnostics.Stopwatch]::GetTimestamp()
-  $metrics=Get-RouteMetric $vertices $routes $xs $ys $containedRoutes
+  $preparedRoutes=if ($null -ne $numeric) {,$numeric.Routes} else {$null}
+  $metrics=Get-RouteMetric $vertices $routes $xs $ys $containedRoutes $preparedRoutes
   $script:routeProfile.MetricTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$profileStart)
   $script:routeProfile.Contained+=$containedRoutes.Count
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
@@ -1865,7 +1891,8 @@ function Get-SharedPourEvidence($pour) {
   $unsupportedCoverage=New-Object 'System.Collections.Generic.List[string]'
   $coverageBatch=$null
   $coverageIndex=0
-  if ($script:compiledGeometry -and $nearPads.Count -ge 64) {
+  if ($null -ne $numeric) {$coverageBatch=$numeric.Coverages}
+  elseif ($script:compiledGeometry -and $nearPads.Count -ge 64) {
     Update-PolygonCache $vertices
     $jobs=[PourGeometryV2+CoverageJob[]]@(foreach ($pad in $nearPads) {Get-PadCoverage $vertices $pad $xs $ys -Prepare})
     $workers=if ($MaxThreads -eq 0) {[int][Math]::Max(1,[Math]::Min(16,[Math]::Floor([Environment]::ProcessorCount*0.75)))} else {$MaxThreads}
