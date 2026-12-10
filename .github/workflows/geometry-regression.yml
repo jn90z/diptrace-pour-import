@@ -21,6 +21,9 @@ jobs:
       - name: DXF layer discovery regression
         shell: powershell
         run: .\tests\Test-DxfLayerReader.ps1
+      - name: DXF curve regression
+        shell: powershell
+        run: .\tests\Test-DxfArcGeometry.ps1
       - name: XML helper regression
         shell: powershell
         run: .\tests\Test-XmlHelpers.ps1
