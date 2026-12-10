@@ -1767,6 +1767,8 @@ public sealed class DxfInspectorDialog : Form {
     private readonly ComboBox mode=new ComboBox();
     private readonly Button export=new Button(), cancel=new Button();
     private CancellationTokenSource operation;
+    private bool closePending;
+    private readonly Button closeInspector=new Button();
     private readonly Button selected=new Button(), all=new Button(), reset=new Button(), proceed=new Button();
     public DxfInspectorDialog(DxfInspectorSession value) {
         if(value==null) throw new ArgumentNullException("value");
@@ -1786,8 +1788,10 @@ public sealed class DxfInspectorDialog : Form {
         export.Click+=(s,e)=>{using(var save=new SaveFileDialog { Filter="DXF drawing (*.dxf)|*.dxf", DefaultExt="dxf", AddExtension=true, OverwritePrompt=true }) { if(save.ShowDialog(this)==DialogResult.OK) Execute(()=>session.Export(save.FileName)); }};
         cancel.Text="Cancel operation"; cancel.AutoSize=true; cancel.Enabled=false;
         cancel.Click+=(s,e)=>{if(operation!=null) operation.Cancel();};
-        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,proceed,cancel});
-        FormClosing+=(s,e)=>{if(operation!=null){operation.Cancel();e.Cancel=true;}};
+        closeInspector.Text="Close"; closeInspector.AutoSize=true;
+        closeInspector.Click+=(s,e)=>{DialogResult=DialogResult.Cancel;Close();};
+        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,proceed,cancel,closeInspector});
+        FormClosing+=(s,e)=>{if(operation!=null){closePending=true;operation.Cancel();e.Cancel=true;}};
         var split=new SplitContainer { Dock=DockStyle.Fill,Orientation=Orientation.Vertical };
         canvas.Dock=DockStyle.Fill; split.Panel1.Controls.Add(canvas);
         Shown+=(s,e)=>{split.SplitterDistance=(int)(split.ClientSize.Width*0.72);};
@@ -1826,8 +1830,9 @@ public sealed class DxfInspectorDialog : Form {
             operation.Dispose(); operation=null;
             cancel.Enabled=false; UseWaitCursor=false;
             all.Enabled=reset.Enabled=list.Enabled=mode.Enabled=true;
-            RefreshState();
-            if(!string.IsNullOrEmpty(outcome)) MessageBox.Show(this,outcome,"Geometry repair result",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            if(closePending){DialogResult=DialogResult.Cancel;Close();}
+            else { RefreshState();
+            if(!string.IsNullOrEmpty(outcome)) MessageBox.Show(this,outcome,"Geometry repair result",MessageBoxButtons.OK,MessageBoxIcon.Information); }
         }
     }
     private void Execute(Action action) {
@@ -1838,18 +1843,21 @@ public sealed class DxfInspectorDialog : Form {
     }
     private void RefreshState() {
         int previous=list.SelectedIndex,valid=0,repaired=0,rejected=0;
+        var blocked=new System.Collections.Generic.HashSet<int>();
+        int conflicts=0;
+        foreach(var r in session.GetRelationships()) if(r.Kind!="NearClearance"){blocked.Add(r.First);blocked.Add(r.Second);conflicts++;}
         list.BeginUpdate();
         try {
             list.Items.Clear();
             for(int i=0;i<session.Count;i++) {
                 var c=session.GetContour(i);
-                list.Items.Add(c.Handle+" - "+c.Disposition);
+                list.Items.Add(c.Handle+" - "+c.Disposition+(blocked.Contains(i)?" [CONFLICT]":""));
                 if(c.Disposition=="Accepted") valid++; else if(c.Disposition=="Repaired") repaired++; else rejected++;
             }
             if(session.Count>0) list.SelectedIndex=Math.Max(0,Math.Min(previous,session.Count-1));
         } finally {list.EndUpdate();}
         canvas.RefreshResults(session);
-        status.Text=string.Format("Valid: {0}   Repaired: {1}   Rejected: {2}   Layer validation: {3}",valid,repaired,rejected,session.CanExport?"passed":"blocked");
+        status.Text=string.Format("Valid: {0}   Repaired: {1}   Rejected: {2}   Blocking pairs: {3}   Layer: {4}",valid,repaired,rejected,conflicts,session.CanExport?"passed":"blocked");
         proceed.Enabled=session.CanExport; export.Enabled=session.CanExport;
         ShowSelection();
     }
@@ -1865,6 +1873,8 @@ public sealed class DxfInspectorDialog : Form {
         lines.AddRange(c.Diagnostics);
         foreach(var r in session.GetRelationships())
             if(r.First==i||r.Second==i) lines.Add(r.Kind+" - contour indices "+r.First+", "+r.Second);
+        lines.Add(""); lines.Add("Layer-wide blocking conflicts:");
+        foreach(var r in session.GetRelationships()) if(r.Kind!="NearClearance") lines.Add(r.Kind+": "+session.GetContour(r.First).Handle+" / "+session.GetContour(r.Second).Handle);
         details.Lines=lines.ToArray();
     }
 }
@@ -1874,7 +1884,7 @@ public sealed class DxfInspectorDialog : Form {
         $workers=[Math]::Max(1,[Math]::Min(16,[Math]::Floor([Environment]::ProcessorCount*0.75)))
         $session=New-Object DxfInspectorSession -ArgumentList $fields['Source'].Text,$dxfOptions.Layer,([int]$dxfOptions.Units),0.00005,0.00005,0.02,100000,([int]$workers),([Threading.CancellationToken]::None)
         $inspector=New-Object DxfInspectorDialog -ArgumentList $session
-        try {if ($inspector.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK) {return}} finally {$inspector.Dispose()}
+        try {if ($inspector.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK) {$runStatus.Text='Merge cancelled.'; Add-LogLine 'Geometry inspector closed; merge cancelled.'; return}} finally {$inspector.Dispose(); $form.Activate()}
         $inspectorPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-inspector-'+[guid]::NewGuid().ToString('N')+'.dxf')
         $session.Export($inspectorPath)
         $argsList+=@('-SourcePath',$inspectorPath,'-SourceMode','Shapes','-DxfLayer',$dxfOptions.Layer,'-DxfSide',$dxfOptions.Side,'-DxfUnits','0','-DisableDxfRepair')
