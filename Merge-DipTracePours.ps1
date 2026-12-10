@@ -1801,7 +1801,7 @@ $script:routeProfile=@{IndexTicks=0L;MetricTicks=0L;ConnectivityTicks=0L;Candida
 .OUTPUTS
     Shared evidence record consumed by both classifiers.
 #>
-function Get-SharedPourEvidence($pour) {
+function New-PourEvidenceContext($pour) {
   $vertices=@($pour.SelectNodes('./Points/Point') | ForEach-Object { [pscustomobject]@{X=[double]::Parse($_.GetAttribute('X'),$culture);Y=[double]::Parse($_.GetAttribute('Y'),$culture)} })
   $xs=$vertices | Measure-Object X -Minimum -Maximum
   $ys=$vertices | Measure-Object Y -Minimum -Maximum
@@ -1817,6 +1817,17 @@ function Get-SharedPourEvidence($pour) {
     if ($pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$pad}
   })
   $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
+  return [pscustomobject]@{Vertices=$vertices;Xs=$xs;Ys=$ys;Lay=$lay;NearPads=$nearPads;Routes=$routes;Hits=$hits;Groups=$groups}
+}
+
+<#
+.SYNOPSIS
+    Aggregate prepared destination evidence using the existing GENA scoring inputs.
+#>
+function Get-SharedPourEvidence($pour) {
+  $context=New-PourEvidenceContext $pour
+  $vertices=$context.Vertices; $xs=$context.Xs; $ys=$context.Ys; $lay=$context.Lay
+  $nearPads=$context.NearPads; $routes=$context.Routes; $hits=$context.Hits; $groups=$context.Groups
   $details=($groups | ForEach-Object {"$($_.Group[0].Name)=$($_.Count)"}) -join ', '
   $location="center=($(Num (($xs.Minimum+$xs.Maximum)/2)), $(Num (($ys.Minimum+$ys.Maximum)/2))); bounds X=$(Num $xs.Minimum)..$(Num $xs.Maximum), Y=$(Num $ys.Minimum)..$(Num $ys.Maximum)"
   $padDetails=@(foreach ($group in $groups) {
