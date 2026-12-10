@@ -30,6 +30,9 @@ jobs:
       - name: DXF topology and repair regression
         shell: powershell
         run: .\tests\Test-DxfRingRepair.ps1
+      - name: DXF concurrent analysis regression
+        shell: powershell
+        run: .\tests\Test-DxfContourAnalysis.ps1
       - name: XML helper regression
         shell: powershell
         run: .\tests\Test-XmlHelpers.ps1
