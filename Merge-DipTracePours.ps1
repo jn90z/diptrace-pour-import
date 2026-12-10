@@ -2928,6 +2928,25 @@ public static class DxfContourAnalysis {
             if(!built.Closed) {
                 double gap;
                 bool closed=repair&&DxfGapRepair.CanClose(points,tolerance,out gap);
+                // A completed ring followed by a single redundant straight tail
+                // along its first edge is not an open gap. Never trim off-edge tails.
+                if(!closed&&repair&&points.Length>=5) {
+                    int n=points.Length;
+                    var start=points[0]; var repeat=points[n-2]; var tail=points[n-1]; var next=points[1];
+                    double vx=next.X-start.X,vy=next.Y-start.Y;
+                    double tx=tail.X-start.X,ty=tail.Y-start.Y;
+                    double length=vx*vx+vy*vy;
+                    double projection=length>0?(tx*vx+ty*vy)/length:-1;
+                    double cross=Math.Abs(vx*ty-vy*tx);
+                    if(start.X==repeat.X&&start.Y==repeat.Y&&projection>0&&projection<=1&&cross<=1e-10*Math.Sqrt(length)*Math.Sqrt(tx*tx+ty*ty)) {
+                        var ring=new DxfArcGeometry.Point[n-2];
+                        Array.Copy(points,ring,ring.Length);
+                        if(DxfRingValidator.Validate(ring).Length==0) {
+                            points=ring; closed=true;
+                            notes.Add("Removed redundant terminal segment along completed ring.");
+                        }
+                    }
+                }
                 if(!closed&&repair&&points.Length>=4) {
                     var first=points[0]; var last=points[points.Length-1];
                     double ex=first.X-last.X,ey=first.Y-last.Y;
