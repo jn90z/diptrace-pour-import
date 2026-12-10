@@ -49,7 +49,7 @@ param(
   [Parameter(ParameterSetName='Import')][string]$DxfLayer,
   [Parameter(ParameterSetName='Import')][ValidateSet(0,1,2,4,5,6,8,9,13)][int]$DxfUnits=0,
   [Parameter(ParameterSetName='Import')][ValidateSet('Top','Bottom')][string]$DxfSide='Top',
-  [Parameter(ParameterSetName='Import')][Alias('DxfWorkers')][ValidateRange(0,16)][int]$MaxThreads=0,
+  [Parameter(ParameterSetName='Import')][Parameter(ParameterSetName='Update')][Alias('DxfWorkers')][ValidateRange(0,16)][int]$MaxThreads=0,
   [Parameter(ParameterSetName='Import')][switch]$DisableDxfRepair,
   [Parameter(ParameterSetName='Import')][switch]$AllowDxfBoundaryIntersections,
   [Parameter(Mandatory,ParameterSetName='Import')][Parameter(Mandatory,ParameterSetName='Update')][string]$OutputPath,
@@ -950,6 +950,22 @@ using System.Collections.Generic;
 // Angles are radians. These routines produce evidence, not exported copper boundaries.
 /// <summary>Stateless geometry operations; coordinates use the caller's consistent units.</summary>
 public static class PourGeometryV2 {
+  /// <summary>Evaluate independent route segments against one immutable polygon.
+  /// Indexed results preserve the original aggregation order and scoring.</summary>
+  public static double[] RouteBatch(double[] xy,double[] segments,bool[] endpoints,int workers) {
+    if(segments.Length!=endpoints.Length*4) throw new ArgumentException("Route array mismatch");
+    var result=new double[endpoints.Length*2];
+    Action<int> evaluate=i=>{
+      int k=i*4;
+      double length=Length(xy,segments[k],segments[k+1],segments[k+2],segments[k+3]);
+      result[2*i]=length;
+      if(length>0&&endpoints[i]&&Inside(xy,segments[k],segments[k+1])&&Inside(xy,segments[k+2],segments[k+3])) result[2*i+1]=1;
+    };
+    if(workers<=1||endpoints.Length<64) { for(int i=0;i<endpoints.Length;i++) evaluate(i); }
+    else System.Threading.Tasks.Parallel.For(0,endpoints.Length,new System.Threading.Tasks.ParallelOptions {MaxDegreeOfParallelism=workers},evaluate);
+    return result;
+  }
+
   /// <summary>Apply the resolved affine transform to one coordinate.</summary>
   public static double TransformCoordinate(double value, double scale, double translation) { return value * scale + translation; }
   /// <summary>Compute axis-aligned bounds from interleaved X/Y coordinates.</summary>
@@ -1476,9 +1492,26 @@ function Get-RouteMetric($vertices,$routes,$xs,$ys,$containedRoutes) {
   # All segments in this evaluation use the same immutable polygon.
   $compiled=$script:compiledGeometry
   if ($compiled) {Update-PolygonCache $vertices; $xy=$script:lastXY}
+  $batch=$null
+  if ($compiled -and $routes.Count -ge 64) {
+    $segments=New-Object 'System.Collections.Generic.List[double]'
+    $endpoints=New-Object 'System.Collections.Generic.List[bool]'
+    $candidates=New-Object 'System.Collections.Generic.List[object]'
+    foreach ($route in $routes) {
+      if ([Math]::Max($route.A.X,$route.B.X) -lt $xs.Minimum -or [Math]::Min($route.A.X,$route.B.X) -gt $xs.Maximum -or [Math]::Max($route.A.Y,$route.B.Y) -lt $ys.Minimum -or [Math]::Min($route.A.Y,$route.B.Y) -gt $ys.Maximum) {continue}
+      $segments.Add([double]$route.A.X); $segments.Add([double]$route.A.Y); $segments.Add([double]$route.B.X); $segments.Add([double]$route.B.Y)
+      $endpoints.Add(($route.Kind -ne 'Trace' -or -not $route.ArcSubdivision))
+      $candidates.Add($route)
+    }
+    $workers=if ($MaxThreads -eq 0) {[int][Math]::Max(1,[Math]::Min(16,[Math]::Floor([Environment]::ProcessorCount*0.75)))} else {$MaxThreads}
+    $batch=[PourGeometryV2]::RouteBatch($xy,$segments.ToArray(),$endpoints.ToArray(),$workers)
+    $routes=$candidates
+  }
+  $batchIndex=-1
   foreach ($route in $routes) {
+    $batchIndex++
     if ([Math]::Max($route.A.X,$route.B.X) -lt $xs.Minimum -or [Math]::Min($route.A.X,$route.B.X) -gt $xs.Maximum -or [Math]::Max($route.A.Y,$route.B.Y) -lt $ys.Minimum -or [Math]::Min($route.A.Y,$route.B.Y) -gt $ys.Maximum) {continue}
-    $len=if ($compiled) {[PourGeometryV2]::Length($xy,$route.A.X,$route.A.Y,$route.B.X,$route.B.Y)} else {Get-InsideLength $vertices $route.A $route.B}
+    $len=if ($null -ne $batch) {$batch[2*$batchIndex]} elseif ($compiled) {[PourGeometryV2]::Length($xy,$route.A.X,$route.A.Y,$route.B.X,$route.B.Y)} else {Get-InsideLength $vertices $route.A $route.B}
     if ($len -le 0) {continue}
     $containedRoutes.Add($route)
     if (!$metrics.ContainsKey($route.Net)) {$metrics[$route.Net]=[pscustomobject]@{Name=$route.Name;Net=$route.Net;TraceLength=0.0;Area=0.0;RatLength=0.0;InternalRat=0;InternalTrace=0;Ids=(New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))}}
@@ -1487,7 +1520,7 @@ function Get-RouteMetric($vertices,$routes,$xs,$ys,$containedRoutes) {
     # Avoid two point-in-polygon tests per arc segment when their result cannot contribute.
     $both=$false
     if ($route.Kind -ne 'Trace' -or -not $route.ArcSubdivision) {
-      $both=if ($compiled) {
+      $both=if ($null -ne $batch) {$batch[2*$batchIndex+1] -eq 1} elseif ($compiled) {
         [PourGeometryV2]::Inside($xy,$route.A.X,$route.A.Y) -and [PourGeometryV2]::Inside($xy,$route.B.X,$route.B.Y)
       } else {
         (Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)
