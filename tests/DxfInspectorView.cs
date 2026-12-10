@@ -13,6 +13,8 @@ public sealed class DxfInspectorView : Control {
     private double zoom=1,panX,panY;
     private Point dragStart;
     private bool dragging;
+    private Point down;
+    public event Action<int> ContourSelected;
     public void Fit() { zoom=1; panX=panY=0; Invalidate(); }
     protected override void OnMouseWheel(MouseEventArgs e) {
         base.OnMouseWheel(e);
@@ -25,14 +27,14 @@ public sealed class DxfInspectorView : Control {
     }
     protected override void OnMouseDown(MouseEventArgs e) {
         base.OnMouseDown(e); Focus();
-        if(e.Button==MouseButtons.Left||e.Button==MouseButtons.Middle) { dragging=true; dragStart=e.Location; Capture=true; }
+        if(e.Button==MouseButtons.Left||e.Button==MouseButtons.Middle) { dragging=true; down=dragStart=e.Location; Capture=true; }
     }
     protected override void OnMouseMove(MouseEventArgs e) {
         base.OnMouseMove(e);
         if(!dragging) return;
         panX+=e.X-dragStart.X; panY-=e.Y-dragStart.Y; dragStart=e.Location; Invalidate();
     }
-    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging=false; Capture=false; }
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); bool click=dragging&&e.Button==MouseButtons.Left&&Math.Abs(e.X-down.X)<=3&&Math.Abs(e.Y-down.Y)<=3; dragging=false; Capture=false; if(click) Pick(e.Location); }
     protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if(!Capture) dragging=false; }
     private string mode="Overlay";
     public DxfInspectorView() {
@@ -66,6 +68,25 @@ public sealed class DxfInspectorView : Control {
     public void SetView(string value,int index) {
         if(value!="Original"&&value!="Repaired"&&value!="Overlay") throw new ArgumentException("Unknown view.");
         mode=value; selected=index; Invalidate();
+    }
+    private void Pick(Point mouse) {
+        if(current.Length==0||double.IsInfinity(minX)||ClientSize.Width<=24||ClientSize.Height<=24) return;
+        double scale=zoom*Math.Min((ClientSize.Width-24)/Math.Max(maxX-minX,1e-12),(ClientSize.Height-24)/Math.Max(maxY-minY,1e-12));
+        if(scale<=0||double.IsInfinity(scale)||double.IsNaN(scale)) return;
+        double x=(mouse.X-12-panX)/scale+minX,y=(ClientSize.Height-12-panY-mouse.Y)/scale+minY;
+        int best=-1; double distance=6/scale;
+        for(int i=0;i<current.Length;i++) {
+            var p=mode=="Original"?original[i]:current[i].Points;
+            for(int j=1;j<p.Length;j++) {
+                double dx=p[j].X-p[j-1].X,dy=p[j].Y-p[j-1].Y;
+                double len=dx*dx+dy*dy;
+                double t=len==0?0:Math.Max(0,Math.Min(1,((x-p[j-1].X)*dx+(y-p[j-1].Y)*dy)/len));
+                double a=x-p[j-1].X-t*dx,b=y-p[j-1].Y-t*dy;
+                double d=Math.Sqrt(a*a+b*b);
+                if(d<distance){distance=d;best=i;}
+            }
+        }
+        if(best>=0&&ContourSelected!=null) ContourSelected(best);
     }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
