@@ -3,7 +3,7 @@
 Tests local DXF analysis with synthetic contours and concurrent scheduling.
 #>
 $ErrorActionPreference = 'Stop'
-$names = @('DxfPolylineReader','DxfArcGeometry','DxfContourBuilder','DxfRingValidator','DxfRingRepair','DxfGapRepair','DxfNearVertexRepair','DxfSpikeRepair','DxfContourAnalysis','ConcurrentPourScheduler')
+$names = @('DxfPolylineReader','DxfArcGeometry','DxfContourBuilder','DxfRingValidator','DxfRingRepair','DxfGapRepair','DxfNearVertexRepair','DxfSpikeRepair','DxfContourAnalysis','ConcurrentPourScheduler','DxfBatchAnalysis')
 $source = ($names | ForEach-Object { [IO.File]::ReadAllText((Join-Path $PSScriptRoot ($_+'.cs'))) })
 # Compile source files together so all interdependent types are available.
 $paths = $names | ForEach-Object { Join-Path $PSScriptRoot ($_+'.cs') }
@@ -23,5 +23,13 @@ try {
         if($r.Disposition -ne $expected[$i]) { throw "Unexpected disposition: $($r.Handle) $($r.Disposition)" }
     }
     if ([DxfContourAnalysis]::Analyze($jobs[1],0.00005,0.00005,10000,$false).Disposition -ne 'Rejected') { throw 'Repair disabled but gap closed' }
+    $baseline = [DxfBatchAnalysis]::Run($jobs,0.00005,0.00005,10000,$true,1,[Threading.CancellationToken]::None)
+    foreach ($workers in @(2,4,8)) {
+        $actual = [DxfBatchAnalysis]::Run($jobs,0.00005,0.00005,10000,$true,$workers,[Threading.CancellationToken]::None)
+        if ($actual.Length -ne $baseline.Length) { throw 'Batch count changed' }
+        for ($i=0;$i -lt $actual.Length;$i++) {
+            if (($actual[$i] | ConvertTo-Json -Depth 8 -Compress) -cne ($baseline[$i] | ConvertTo-Json -Depth 8 -Compress)) { throw 'Concurrent result differs' }
+        }
+    }
     Write-Host 'DXF contour analysis regression passed.'
 } finally { Remove-Item -LiteralPath $path -Force }
