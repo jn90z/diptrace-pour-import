@@ -1218,7 +1218,9 @@ public static class DxfContourAnalysis {
             if(!built.Closed) {
                 double gap;
                 if(!repair||!DxfGapRepair.CanClose(points,tolerance,out gap)) {
-                    notes.Add("Open contour requires review.");
+                    double dx=points[0].X-points[points.Length-1].X, dy=points[0].Y-points[points.Length-1].Y;
+                    double measured=Math.Sqrt(dx*dx+dy*dy);
+                    notes.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,"Open contour: gap={0:G9}, repair limit={1:G9} (drawing units). {2}",measured,tolerance,!repair?"Repair not attempted.":measured>tolerance?"Gap exceeds safe limit.":"Closing edge would not form a valid ring."));
                     return new Result(contour.Handle,"Rejected",points,notes);
                 }
                 notes.Add("Closed bounded endpoint gap.");
@@ -1748,10 +1750,14 @@ public sealed class DxfInspectorDialog : Form {
         var token=operation.Token;
         selected.Enabled=all.Enabled=reset.Enabled=export.Enabled=proceed.Enabled=list.Enabled=mode.Enabled=false;
         cancel.Enabled=true; UseWaitCursor=true; status.Text="Analyzing geometry...";
+        int before=0; for(int i=0;i<session.Count;i++) if(session.GetContour(i).Disposition=="Rejected") before++;
+        string outcome="";
         try {
             await System.Threading.Tasks.Task.Run(()=>action(token),token);
+            int after=0; for(int i=0;i<session.Count;i++) if(session.GetContour(i).Disposition=="Rejected") after++;
+            outcome=string.Format("Operation completed. Rejected before: {0}; after: {1}. {2}",before,after,after==before&&after>0?"No additional contours could be safely repaired. Inspect diagnostics.":"");
         } catch(OperationCanceledException) {
-            // Session transactions preserve the previous state on cancellation.
+            outcome="Operation canceled.";
         } catch(Exception ex) {
             MessageBox.Show(this,ex.Message,"Geometry operation failed",MessageBoxButtons.OK,MessageBoxIcon.Error);
         } finally {
@@ -1759,6 +1765,7 @@ public sealed class DxfInspectorDialog : Form {
             cancel.Enabled=false; UseWaitCursor=false;
             all.Enabled=reset.Enabled=list.Enabled=mode.Enabled=true;
             RefreshState();
+            if(!string.IsNullOrEmpty(outcome)) MessageBox.Show(this,outcome,"Geometry repair result",MessageBoxButtons.OK,MessageBoxIcon.Information);
         }
     }
     private void Execute(Action action) {
