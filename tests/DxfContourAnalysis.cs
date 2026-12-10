@@ -33,7 +33,9 @@ public static class DxfContourAnalysis {
             if(!built.Closed) {
                 double gap;
                 if(!repair||!DxfGapRepair.CanClose(points,tolerance,out gap)) {
-                    notes.Add("Open contour requires review.");
+                    double dx=points[0].X-points[points.Length-1].X, dy=points[0].Y-points[points.Length-1].Y;
+                    double measured=Math.Sqrt(dx*dx+dy*dy);
+                    notes.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,"Open contour: gap={0:G9}, repair limit={1:G9} (drawing units). {2}",measured,tolerance,!repair?"Repair not attempted.":measured>tolerance?"Gap exceeds safe limit.":"Closing edge would not form a valid ring."));
                     return new Result(contour.Handle,"Rejected",points,notes);
                 }
                 notes.Add("Closed bounded endpoint gap.");
