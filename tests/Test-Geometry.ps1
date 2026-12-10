@@ -202,3 +202,34 @@ foreach($count in @(0,1,63,64,65,257)){
   }
 }
 Write-Host 'PASS: Pad depth and coverage batch exact scalar equivalence'
+
+# Multiple independent pours share read-only sample arrays but have distinct
+# polygon coordinates. Compare every indexed result to scalar evaluation.
+$sample=[PourGeometryV2]::LocalSamples(2,1,'Ellipse',0)
+foreach($count in @(0,1,17,128)){
+  $jobs=New-Object 'PourGeometryV2+PourEvidenceJob[]' $count
+  for($i=0;$i -lt $count;$i++){
+    $x=[double]($i%13)
+    $polygon=[double[]]@($x,0,($x+4),0,($x+4),4,$x,4)
+    $segments=[double[]]@(0,1,20,1,1,1,2,2)
+    $flags=[bool[]]@($true,$false)
+    $centers=[double[]]@(1,1,2,2)
+    $pads=[PourGeometryV2+CoverageJob[]]@([PourGeometryV2+CoverageJob]::new($sample,1,1,0.3,$false))
+    $jobs[$i]=[PourGeometryV2+PourEvidenceJob]::new($polygon,$segments,$flags,$centers,$pads)
+  }
+  $reference=[PourGeometryV2]::EvaluatePours($jobs,1)
+  foreach($workers in @(2,4,16)){
+    $actual=[PourGeometryV2]::EvaluatePours($jobs,$workers)
+    if($actual.Length -ne $count){throw 'Pour scheduler count mismatch'}
+    for($i=0;$i -lt $count;$i++){
+      foreach($field in @('Routes','Depths','Coverages')){
+        $a=$actual[$i].$field; $b=$reference[$i].$field
+        if($a.Length -ne $b.Length){throw 'Pour evidence length mismatch'}
+        for($j=0;$j -lt $a.Length;$j++){
+          if($a[$j] -ne $b[$j]){throw "Pour scheduler mismatch: $i $field $j workers $workers"}
+        }
+      }
+    }
+  }
+}
+Write-Host 'PASS: Concurrent pour scheduler preserves indexed evidence'
