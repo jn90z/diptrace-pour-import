@@ -32,10 +32,27 @@ public static class DxfContourAnalysis {
             }
             if(!built.Closed) {
                 double gap;
-                if(!repair||!DxfGapRepair.CanClose(points,tolerance,out gap)) {
-                    double dx=points[0].X-points[points.Length-1].X, dy=points[0].Y-points[points.Length-1].Y;
+                bool closed=repair&&DxfGapRepair.CanClose(points,tolerance,out gap);
+                if(!closed&&repair&&points.Length>=4) {
+                    var first=points[0]; var last=points[points.Length-1];
+                    double ex=first.X-last.X,ey=first.Y-last.Y;
+                    double distance=Math.Sqrt(ex*ex+ey*ey);
+                    if(distance>0&&distance<=tolerance) {
+                        // Collapse only the near-coincident terminal pair. Retain
+                        // the original first endpoint; all other vertices stay fixed.
+                        var candidate=new DxfArcGeometry.Point[points.Length-1];
+                        Array.Copy(points,candidate,candidate.Length);
+                        if(DxfRingValidator.Validate(candidate).Length==0) {
+                            points=candidate; closed=true;
+                            notes.Add("Normalized near-coincident terminal vertices.");
+                        }
+                    }
+                }
+                if(!closed) {
+                    double dx=points.Length>0?points[0].X-points[points.Length-1].X:double.NaN, dy=points.Length>0?points[0].Y-points[points.Length-1].Y:double.NaN;
                     double measured=Math.Sqrt(dx*dx+dy*dy);
                     notes.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,"Open contour: gap={0:G9}, repair limit={1:G9} (drawing units). {2}",measured,tolerance,!repair?"Repair not attempted.":measured>tolerance?"Gap exceeds safe limit.":"Closing edge would not form a valid ring."));
+                    notes.AddRange(DxfRingValidator.Validate(points));
                     return new Result(contour.Handle,"Rejected",points,notes);
                 }
                 notes.Add("Closed bounded endpoint gap.");
