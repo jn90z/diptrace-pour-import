@@ -32,11 +32,12 @@ public sealed class DxfInspectorSession {
             (DxfArcGeometry.Point[])r.Points.Clone(),new System.Collections.Generic.List<string>(r.Diagnostics));
     }
     public int Count { get { return current.Length; } }
+    public bool AllowBoundaryIntersections { get; set; }
     public bool CanExport {
         get {
             if(current.Length==0) return false;
             foreach(var c in current) if(c.Disposition=="Rejected") return false;
-            foreach(var r in relationships) if(r.Kind!="NearClearance") return false;
+            foreach(var r in relationships) if(r.Kind!="NearClearance"&&!(AllowBoundaryIntersections&&r.Kind=="BoundaryIntersection")) return false;
             return true;
         }
     }
@@ -70,6 +71,7 @@ public sealed class DxfInspectorSession {
             pair(0,"ENDSEC");pair(0,"EOF");
         }
         var check=new DxfInspectorSession(temp,sourceLayer,unitCode,sagitta*InchesPerUnit,tolerance*InchesPerUnit,clearance*InchesPerUnit,budget,workers,CancellationToken.None);
+        check.AllowBoundaryIntersections=AllowBoundaryIntersections;
         if(!check.CanExport||check.Count!=Count) throw new InvalidOperationException("Staged DXF failed validation.");
         for(int i=0;i<Count;i++) {
             var a=current[i].Points; var b=check.current[i].Points;
