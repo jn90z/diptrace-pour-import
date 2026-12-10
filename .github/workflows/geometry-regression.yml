@@ -24,6 +24,9 @@ jobs:
       - name: DXF curve regression
         shell: powershell
         run: .\tests\Test-DxfArcGeometry.ps1
+      - name: DXF contour builder regression
+        shell: powershell
+        run: .\tests\Test-DxfContourBuilder.ps1
       - name: XML helper regression
         shell: powershell
         run: .\tests\Test-XmlHelpers.ps1
