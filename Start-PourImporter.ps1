@@ -72,7 +72,7 @@ function Add-FileRow([string]$caption,[int]$y,[string]$key,[string]$filter) {
  $fileRows[$key]=@($label,$tb,$btn)
 }
 Add-FileRow 'Complete PCB layout XML (.dipxml)' 50 'Target' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
-Add-FileRow 'Source pours or DXF-converted shapes (.dipxml)' 113 'Source' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
+Add-FileRow 'Source pours, shapes or native DXF drawing' 113 'Source' 'Supported sources (*.dipxml;*.xml;*.dxf)|*.dipxml;*.xml;*.dxf|DXF drawings (*.dxf)|*.dxf|DipTrace XML (*.dipxml)|*.dipxml|All files (*.*)|*.*'
 Add-FileRow 'New PCB XML output (.dipxml)' 176 'Output' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml'
 $settingsLabel=New-Object Windows.Forms.Label;
 $settingsLabel.Text='Import settings';
@@ -518,6 +518,166 @@ function Get-PadPreferenceSelections($Dialog) {
     }
   }
 }
+# Native DXF settings are collected separately from the legacy XML controls.
+function Get-DxfImportOptions([string]$Path) {
+  if (-not ('DxfLayerReader' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Globalization;
+
+/// <summary>Discovers model-space entity layers without modifying the drawing.
+/// This is a metadata reader, not a geometry converter.</summary>
+public static class DxfLayerReader {
+    /// <summary>Layer name and number of top-level model-space entities.</summary>
+    public sealed class LayerInfo {
+        public string Name { get; private set; }
+        public int Count { get; private set; }
+        internal LayerInfo(string name, int count) { Name = name; Count = count; }
+    }
+
+    /// <summary>Reads ASCII group-code pairs. Rejects malformed pairs and missing EOF.
+    /// Excludes block definitions, paper-space entities and legacy polyline child records.</summary>
+    public static LayerInfo[] Read(string path) {
+        var counts = new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+        bool entities = false, sectionPending = false, eof = false;
+        string type = null, layer = "0";
+        bool paper = false;
+        Action flush = delegate {
+            if (type != null && !paper && type != "VERTEX" && type != "SEQEND" && type != "ATTRIB") {
+                int count;
+                counts.TryGetValue(layer, out count);
+                counts[layer] = checked(count + 1);
+            }
+            type = null; layer = "0"; paper = false;
+        };
+        using (var reader = new StreamReader(path, true)) {
+            string codeLine;
+            while ((codeLine = reader.ReadLine()) != null) {
+                string value = reader.ReadLine();
+                int code;
+                if (value == null || !int.TryParse(codeLine.Trim(), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out code))
+                    throw new FormatException("Invalid ASCII DXF group-code pair.");
+                value = value.Trim();
+                if (code == 999) continue;
+                if (sectionPending) {
+                    if (code != 2) throw new FormatException("Missing DXF section name.");
+                    entities = value == "ENTITIES";
+                    sectionPending = false;
+                    continue;
+                }
+                if (code == 0) {
+                    if (entities) flush();
+                    if (value == "SECTION") { sectionPending = true; entities = false; }
+                    else if (value == "ENDSEC") entities = false;
+                    else if (value == "EOF") { eof = true; break; }
+                    else if (entities) type = value;
+                } else if (entities && type != null) {
+                    if (code == 8) layer = value;
+                    else if (code == 67 && value != "0") paper = true;
+                    else if (code == 410 && !value.Equals("Model", StringComparison.OrdinalIgnoreCase)) paper = true;
+                }
+            }
+        }
+        if (!eof || entities || sectionPending) throw new FormatException("Incomplete DXF file.");
+        var result = new List<LayerInfo>();
+        foreach (var entry in counts) result.Add(new LayerInfo(entry.Key, entry.Value));
+        result.Sort(delegate(LayerInfo a, LayerInfo b) { return StringComparer.OrdinalIgnoreCase.Compare(a.Name,b.Name); });
+        return result.ToArray();
+    }
+
+    /// <summary>Suggests exactly one recognized pour layer; null requires manual selection.
+    /// Never selects a layer merely because it contains the most entities.</summary>
+    public static string Suggest(LayerInfo[] layers) {
+        string match = null;
+        foreach (LayerInfo layer in layers) {
+            string key = layer.Name.Replace(" ", "").Replace("_", "").Replace("-", "").ToUpperInvariant();
+            if (key != "POURS" && key != "COPPERPOURS") continue;
+            if (match != null) return null;
+            match = layer.Name;
+        }
+        return match;
+    }
+}
+
+'@
+  }
+  $layers=[DxfLayerReader]::Read($Path)
+  if ($layers.Length -eq 0) {throw 'No model-space DXF layers found.'}
+  $dialog=New-Object Windows.Forms.Form
+  $dialog.Text='Native DXF import settings'
+  $dialog.ClientSize=New-Object Drawing.Size(480,285)
+  $dialog.StartPosition='CenterParent'
+  $dialog.FormBorderStyle='FixedDialog'
+  $dialog.MaximizeBox=$false
+  $dialog.MinimizeBox=$false
+  try {
+    $layout=New-Object Windows.Forms.FlowLayoutPanel
+    $layout.Dock='Fill'
+    $layout.FlowDirection='TopDown'
+    $layout.WrapContents=$false
+    $layout.Padding=New-Object Windows.Forms.Padding(12)
+    $dialog.Controls.Add($layout)
+    $label=New-Object Windows.Forms.Label
+    $label.Text='Source drawing layer'
+    $label.AutoSize=$true
+    $layout.Controls.Add($label)
+    $choice=New-Object Windows.Forms.ComboBox
+    $choice.DropDownStyle='DropDownList'
+    $choice.Width=430
+    foreach ($entry in $layers) {[void]$choice.Items.Add(('{0} ({1} entities)' -f $entry.Name,$entry.Count))}
+    $suggested=[DxfLayerReader]::Suggest($layers)
+    for ($i=0;$i -lt $layers.Length;$i++) {if ($layers[$i].Name -eq $suggested) {$choice.SelectedIndex=$i}}
+    $layout.Controls.Add($choice)
+    $label=New-Object Windows.Forms.Label
+    $label.Text='Destination copper side'
+    $label.AutoSize=$true
+    $layout.Controls.Add($label)
+    $side=New-Object Windows.Forms.ComboBox
+    $side.DropDownStyle='DropDownList'
+    $side.Width=200
+    [void]$side.Items.AddRange(@('Top','Bottom'))
+    $side.SelectedIndex=0
+    $layout.Controls.Add($side)
+    $label=New-Object Windows.Forms.Label
+    $label.Text='Drawing units (explicit choice required if unspecified)'
+    $label.AutoSize=$true
+    $layout.Controls.Add($label)
+    $units=New-Object Windows.Forms.ComboBox
+    $units.DropDownStyle='DropDownList'
+    $units.Width=200
+    [void]$units.Items.AddRange(@('Auto-detect','Inches','Feet','Millimeters','Centimeters','Meters','Microinches','Mils','Microns'))
+    $units.SelectedIndex=0
+    $layout.Controls.Add($units)
+    $repair=New-Object Windows.Forms.CheckBox
+    $repair.Text='Automatically repair minor geometry defects'
+    $repair.Checked=$true
+    $repair.AutoSize=$true
+    $layout.Controls.Add($repair)
+    $label=New-Object Windows.Forms.Label
+    $label.Text='Worker allocation is automatic. Geometry validation is always enabled.'
+    $label.AutoSize=$true
+    $layout.Controls.Add($label)
+    $buttons=New-Object Windows.Forms.FlowLayoutPanel
+    $buttons.AutoSize=$true
+    $ok=New-Object Windows.Forms.Button
+    $ok.Text='Continue'
+    $ok.DialogResult='OK'
+    $ok.Enabled=$choice.SelectedIndex -ge 0
+    $choice.Add_SelectedIndexChanged({$ok.Enabled=$choice.SelectedIndex -ge 0}.GetNewClosure())
+    $cancel=New-Object Windows.Forms.Button
+    $cancel.Text='Cancel'
+    $cancel.DialogResult='Cancel'
+    $buttons.Controls.AddRange(@($ok,$cancel))
+    $layout.Controls.Add($buttons)
+    $dialog.AcceptButton=$ok
+    $dialog.CancelButton=$cancel
+    if ($dialog.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK) {return $null}
+    return [pscustomobject]@{Layer=$layers[$choice.SelectedIndex].Name;Side=[string]$side.SelectedItem;Units=@(0,1,2,4,5,6,8,9,13)[$units.SelectedIndex];Repair=$repair.Checked}
+  } finally {$dialog.Dispose()}
+}
 # --- Child-process lifecycle and reentry protection ---
 $script:mergeActive=$false
 # Prevent disposal of controls while the child process is still streaming diagnostics.
@@ -561,8 +721,15 @@ $run.Add_Click({
       $argsList+='-UpdateExistingPours'
       if ($auto.Checked -and $replaceNets.Checked) {$argsList+='-ReplaceExistingNets'}
     } else {
+      if ([IO.Path]::GetExtension($fields['Source'].Text) -ieq '.dxf') {
+        $dxfOptions=Get-DxfImportOptions $fields['Source'].Text
+        if ($null -eq $dxfOptions) {return}
+        $argsList+=@('-SourcePath',$fields['Source'].Text,'-SourceMode','Shapes','-DxfLayer',$dxfOptions.Layer,'-DxfSide',$dxfOptions.Side,'-DxfUnits',[string]$dxfOptions.Units)
+        if (-not $dxfOptions.Repair) {$argsList+='-DisableDxfRepair'}
+      } else {
       $argsList+=@('-SourcePath',$fields['Source'].Text,'-SourceMode',$mode.SelectedItem.ToString())
       if ($layerOverride.Checked) {$argsList+=@('-TargetLayer',$layer.Value.ToString())}
+      }
       # Serialize dimensions with invariant culture to match the engine parser.
       foreach ($key in $dimensions.Keys) {
         $value=[double]::Parse($dimensions[$key].Text,[Globalization.CultureInfo]::InvariantCulture)
