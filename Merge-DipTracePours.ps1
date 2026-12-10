@@ -2203,8 +2203,8 @@ function Report([string]$Message) {
 .SYNOPSIS
     Run the shared weighted GENA policy and flag disagreements with the legacy classifier.
 #>
-function Get-PourNetDecision([System.Xml.XmlElement]$Pour,[hashtable]$PadWeights=@{}) {
-  $shared=Get-SharedPourEvidence $Pour
+function Get-PourNetDecision([System.Xml.XmlElement]$Pour,[hashtable]$PadWeights=@{},$Context=$null,$Numeric=$null) {
+  $shared=Get-SharedPourEvidence $Pour $Context $Numeric
   $legacy=Invoke-GeometricEvidenceNetAssignment $shared
   $choice=Invoke-WeightedNetAssignment $shared $PadWeights
   Report "Algorithm comparison: legacy=$($legacy.Name) (NetId=$($legacy.Id)); weighted=$($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
@@ -2521,8 +2521,27 @@ function Update-BoardCopperPours {
       $layers=@($activeLayers | ForEach-Object {$_})
       $script:layerEvidence=New-LayerEvidenceIndexes $pads @(Get-RouteEvidence $Board $pads $layers) $layers -IncludeRoutes
     }
+    # Bound retained job memory; prepare and evaluate a window before scoring.
+    $prepared=@{}
+    $workers=if ($MaxThreads -eq 0) {[int][Math]::Max(1,[Math]::Min(16,[Math]::Floor([Environment]::ProcessorCount*0.75)))} else {$MaxThreads}
+    $window=[Math]::Max(16,$workers*4)
     $processed=0
     foreach ($i in $pendingIndexes) {
+      if ($script:compiledGeometry -and $workers -gt 1 -and $processed % $window -eq 0) {
+        $prepared.Clear()
+        $jobs=New-Object 'System.Collections.Generic.List[PourGeometryV2+PourEvidenceJob]'
+        $keys=New-Object 'System.Collections.Generic.List[int]'
+        for ($k=$processed;$k -lt [Math]::Min($processed+$window,$pendingIndexes.Count);$k++) {
+          $index=$pendingIndexes[$k]
+          try {Assert-PourPolygon $pours[$index]} catch {continue}
+          $context=New-PourEvidenceContext $pours[$index]
+          $jobs.Add((New-PourNumericJob $context))
+          $keys.Add($index)
+          $prepared[$index]=[pscustomobject]@{Context=$context;Numeric=$null}
+        }
+        $results=[PourGeometryV2]::EvaluatePours($jobs.ToArray(),$workers)
+        for ($k=0;$k -lt $keys.Count;$k++) {$prepared[$keys[$k]].Numeric=$results[$k]}
+      }
       $processed++
       if ($processed -eq 1 -or $processed % 25 -eq 0 -or $processed -eq $pendingIndexes.Count) {Report "PROGRESS $processed/$($pendingIndexes.Count)"}
       $pour=$pours[$i]
@@ -2537,7 +2556,7 @@ function Update-BoardCopperPours {
         Add-PourReviewRow $reviewRows $choice $id $item $units
         continue
       }
-      $choice=Get-PourNetDecision $pour
+      $choice=if ($prepared.ContainsKey($i)) {Get-PourNetDecision $pour -Context $prepared[$i].Context -Numeric $prepared[$i].Numeric} else {Get-PourNetDecision $pour}
       if ($choice.Id -eq '-1' -or $choice.Competing) {
         $choice.Reason+=" Existing NetId=$oldNet retained."
         Report "WARNING pour ${id}: $($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
