@@ -51,6 +51,7 @@ param(
   [Parameter(ParameterSetName='Import')][ValidateSet('Top','Bottom')][string]$DxfSide='Top',
   [Parameter(ParameterSetName='Import')][Alias('DxfWorkers')][ValidateRange(0,16)][int]$MaxThreads=0,
   [Parameter(ParameterSetName='Import')][switch]$DisableDxfRepair,
+  [Parameter(ParameterSetName='Import')][switch]$AllowDxfBoundaryIntersections,
   [Parameter(Mandatory,ParameterSetName='Import')][Parameter(Mandatory,ParameterSetName='Update')][string]$OutputPath,
   [Parameter(Mandatory,ParameterSetName='ListPads')][switch]$ListPadOptions,
   [Parameter(ParameterSetName='ListPads')][string]$PadOptionsPath,
@@ -3274,7 +3275,11 @@ public static class DxfImportAnalysis {
   Report "DXF resource policy: logical processors=$([Environment]::ProcessorCount); requested limit=$MaxThreads; scheduled workers=$($analysis.WorkerCount)"
   foreach ($c in $analysis.Contours) {Report "DXF $($c.Handle): $($c.Disposition) $($c.Diagnostics -join '; ')"}
   foreach ($f in $analysis.Relationships) {Report "DXF relationship $($f.First)/$($f.Second): $($f.Kind); distance=$($f.Distance)"}
-  if (-not $analysis.CanExport) {throw 'DXF preflight blocked export. Review diagnostics.'}
+  if (-not $analysis.CanExport) {
+    $allowed=$AllowDxfBoundaryIntersections -and $analysis.Contours.Length -gt 0 -and @($analysis.Contours | Where-Object {$_.Disposition -eq 'Rejected'}).Count -eq 0 -and @($analysis.Relationships | Where-Object {$_.Kind -notin @('NearClearance','BoundaryIntersection')}).Count -eq 0
+    if (-not $allowed) {throw 'DXF preflight blocked export. Review diagnostics.'}
+    Write-Warning 'Intersecting DXF outlines explicitly allowed. Repour and run DRC in DipTrace.'
+  }
   $source=New-Object System.Xml.XmlDocument
   $source.LoadXml('<Source Units="inch"><Board><Shapes/></Board></Source>')
   $shapes=$source.SelectSingleNode('/Source/Board/Shapes')
