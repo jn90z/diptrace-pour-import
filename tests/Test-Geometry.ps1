@@ -172,3 +172,33 @@ foreach($count in @(0,1,63,64,65,257)) {
   }
 }
 Write-Host 'PASS: Route batch exact scalar equivalence'
+
+# Compare pad kernels with the original scalar functions, including unsupported
+# and disjoint sentinel results and mirrored/rotated local samples.
+$poly=[double[]]@(0,0,4,0,4,4,0,4)
+$local=[PourGeometryV2]::LocalSamples(2,1,'Rectangle',0.1)
+$world=[PourGeometryV2]::TransformSamples($local,1,2,0.3)
+foreach($count in @(0,1,63,64,65,257)){
+  $centers=New-Object 'double[]' (2*$count)
+  $jobs=New-Object 'PourGeometryV2+CoverageJob[]' $count
+  $expected=New-Object 'double[]' $count
+  for($i=0;$i -lt $count;$i++){
+    $centers[2*$i]=($i%11)-3
+    $centers[2*$i+1]=($i%7)-1
+    switch($i%4){
+      0 {$jobs[$i]=[PourGeometryV2+CoverageJob]::new([double]-1);$expected[$i]=-1}
+      1 {$jobs[$i]=[PourGeometryV2+CoverageJob]::new([double]0);$expected[$i]=0}
+      2 {$jobs[$i]=[PourGeometryV2+CoverageJob]::new($world);$expected[$i]=[PourGeometryV2]::Coverage($poly,$world)}
+      3 {$jobs[$i]=[PourGeometryV2+CoverageJob]::new($local,$centers[2*$i],$centers[2*$i+1],0.7,$true);$expected[$i]=[PourGeometryV2]::CoverageTransformed($poly,$local,$centers[2*$i],$centers[2*$i+1],0.7,$true)}
+    }
+  }
+  foreach($workers in @(1,2,4,16)){
+    $depth=[PourGeometryV2]::DepthBatch($poly,$centers,$workers)
+    $coverage=[PourGeometryV2]::CoverageBatch($poly,$jobs,$workers)
+    if($depth.Length -ne $count -or $coverage.Length -ne $count){throw 'Pad batch size mismatch'}
+    for($i=0;$i -lt $count;$i++){
+      if($depth[$i] -ne [PourGeometryV2]::Depth($poly,$centers[2*$i],$centers[2*$i+1]) -or $coverage[$i] -ne $expected[$i]){throw "Pad batch mismatch at $i workers $workers"}
+    }
+  }
+}
+Write-Host 'PASS: Pad depth and coverage batch exact scalar equivalence'
