@@ -143,3 +143,32 @@ for ($i=2;$i -lt $arc.Length;$i+=2) {
 }
 Assert-True ([Math]::Abs($contained-$total/2) -lt 1e-12) 'Semicircle half-chain clipping'
 Write-Host 'All geometry regression checks passed.'
+
+# Route batch results must match individual production calls exactly, including
+# artificial arc endpoints, outside segments and zero-length segments.
+$polygon=[double[]]@(0,0,4,0,4,4,0,4)
+$cases=@(
+  @(1,1,3,3), @(-1,2,5,2), @(5,5,6,6), @(0,0,4,0),
+  @(2,2,2,2), @(1,1,2,2), @(-1,-1,0,0)
+)
+foreach($count in @(0,1,63,64,65,257)) {
+  $segments=New-Object 'System.Collections.Generic.List[double]'
+  $eligible=New-Object 'System.Collections.Generic.List[bool]'
+  for($i=0;$i -lt $count;$i++){
+    foreach($v in $cases[$i%$cases.Count]) {$segments.Add([double]$v)}
+    $eligible.Add(($i%3 -ne 0))
+  }
+  $coords=$segments.ToArray()
+  $flags=$eligible.ToArray()
+  foreach($workers in @(1,2,4,16)){
+    $actual=[PourGeometryV2]::RouteBatch($polygon,$coords,$flags,$workers)
+    Assert-True ($actual.Length -eq 2*$count) "Route batch size $count workers $workers"
+    for($i=0;$i -lt $count;$i++){
+      $k=4*$i
+      $length=[PourGeometryV2]::Length($polygon,$coords[$k],$coords[$k+1],$coords[$k+2],$coords[$k+3])
+      $both=$length -gt 0 -and $flags[$i] -and [PourGeometryV2]::Inside($polygon,$coords[$k],$coords[$k+1]) -and [PourGeometryV2]::Inside($polygon,$coords[$k+2],$coords[$k+3])
+      if($actual[2*$i] -ne $length -or $actual[2*$i+1] -ne [int]$both){throw "Route batch mismatch at $i workers $workers"}
+    }
+  }
+}
+Write-Host 'PASS: Route batch exact scalar equivalence'
