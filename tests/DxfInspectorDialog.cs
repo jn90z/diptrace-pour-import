@@ -18,8 +18,8 @@ public sealed class DxfInspectorDialog : Form {
     public DxfInspectorDialog(DxfInspectorSession value) {
         if(value==null) throw new ArgumentNullException("value");
         session=value;
-        Text="DXF Geometry Inspector — development preview";
-        Size=new Size(1000,700); MinimumSize=new Size(720,480);
+        Text="DXF Geometry Inspector - development preview";
+        Size=new Size(1200,800); MinimumSize=new Size(900,480);
         StartPosition=FormStartPosition.CenterParent;
         var toolbar=new FlowLayoutPanel { Dock=DockStyle.Top,Height=42,WrapContents=false };
         selected.Text="Fix Selected"; all.Text="Fix All"; reset.Text="Reset";
@@ -37,7 +37,8 @@ public sealed class DxfInspectorDialog : Form {
         FormClosing+=(s,e)=>{if(operation!=null){operation.Cancel();e.Cancel=true;}};
         var split=new SplitContainer { Dock=DockStyle.Fill,Orientation=Orientation.Vertical };
         canvas.Dock=DockStyle.Fill; split.Panel1.Controls.Add(canvas);
-        list.Dock=DockStyle.Top; list.Height=220;
+        Shown+=(s,e)=>{split.SplitterDistance=(int)(split.ClientSize.Width*0.72);};
+        list.Dock=DockStyle.Top; list.Height=180;
         details.Dock=DockStyle.Fill; details.Multiline=true; details.ReadOnly=true; details.ScrollBars=ScrollBars.Vertical;
         split.Panel2.Controls.Add(details); split.Panel2.Controls.Add(list);
         status.Dock=DockStyle.Bottom; status.Height=28;
@@ -84,7 +85,7 @@ public sealed class DxfInspectorDialog : Form {
             list.Items.Clear();
             for(int i=0;i<session.Count;i++) {
                 var c=session.GetContour(i);
-                list.Items.Add(c.Handle+" — "+c.Disposition);
+                list.Items.Add(c.Handle+" - "+c.Disposition);
                 if(c.Disposition=="Accepted") valid++; else if(c.Disposition=="Repaired") repaired++; else rejected++;
             }
             if(session.Count>0) list.SelectedIndex=Math.Max(0,Math.Min(previous,session.Count-1));
@@ -100,9 +101,12 @@ public sealed class DxfInspectorDialog : Form {
         canvas.SetView((string)mode.SelectedItem,i);
         if(i<0){details.Clear();return;}
         var c=session.GetContour(i);
-        var lines=new System.Collections.Generic.List<string>(c.Diagnostics);
+        var lines=new System.Collections.Generic.List<string>();
+        lines.Add("Handle: "+c.Handle); lines.Add("Status: "+c.Disposition); lines.Add("Vertices: "+c.Points.Length);
+        if(c.Points.Length>1) { var a=c.Points[0]; var b=c.Points[c.Points.Length-1]; double dx=a.X-b.X,dy=a.Y-b.Y; double gap=Math.Sqrt(dx*dx+dy*dy)*session.InchesPerUnit; lines.Add(string.Format("First/last vertex distance: {0:G6} in ({1:G6} mil)",gap,gap*1000)); }
+        lines.AddRange(c.Diagnostics);
         foreach(var r in session.GetRelationships())
-            if(r.First==i||r.Second==i) lines.Add(r.Kind+" — contour indices "+r.First+", "+r.Second);
+            if(r.First==i||r.Second==i) lines.Add(r.Kind+" - contour indices "+r.First+", "+r.Second);
         details.Lines=lines.ToArray();
     }
 }
