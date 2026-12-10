@@ -950,6 +950,16 @@ using System.Collections.Generic;
 // Angles are radians. These routines produce evidence, not exported copper boundaries.
 /// <summary>Stateless geometry operations; coordinates use the caller's consistent units.</summary>
 public static class PourGeometryV2 {
+  /// <summary>Compute independent pad center depths without shared mutable state.</summary>
+  public static double[] DepthBatch(double[] xy,double[] centers,int workers) {
+    if(centers.Length%2!=0) throw new ArgumentException("Pad center array mismatch");
+    var result=new double[centers.Length/2];
+    Action<int> evaluate=i=>result[i]=Depth(xy,centers[2*i],centers[2*i+1]);
+    if(workers<=1||result.Length<64) {for(int i=0;i<result.Length;i++) evaluate(i);}
+    else System.Threading.Tasks.Parallel.For(0,result.Length,new System.Threading.Tasks.ParallelOptions {MaxDegreeOfParallelism=workers},evaluate);
+    return result;
+  }
+
   /// <summary>Evaluate independent route segments against one immutable polygon.
   /// Indexed results preserve the original aggregation order and scoring.</summary>
   public static double[] RouteBatch(double[] xy,double[] segments,bool[] endpoints,int workers) {
@@ -1755,8 +1765,22 @@ function Get-SharedPourEvidence($pour) {
     $refs=($group.Group | Sort-Object RefDes,PadId | ForEach-Object {"$($_.RefDes) padId=$($_.PadId) at ($(Num $_.X),$(Num $_.Y))"}) -join '; '
     "$($group.Group[0].Name) (NetId=$($group.Name), centers=$($group.Count)): $refs"
   })
+  $depthBatch=$null
+  $depthIndex=0
+  if ($script:compiledGeometry -and $hits.Count -ge 64) {
+    Update-PolygonCache $vertices
+    $centers=New-Object 'System.Collections.Generic.List[double]'
+    foreach ($group in $groups) {
+      foreach ($pad in $group.Group) {$centers.Add([double]$pad.X); $centers.Add([double]$pad.Y)}
+    }
+    $workers=if ($MaxThreads -eq 0) {[int][Math]::Max(1,[Math]::Min(16,[Math]::Floor([Environment]::ProcessorCount*0.75)))} else {$MaxThreads}
+    $depthBatch=[PourGeometryV2]::DepthBatch($script:lastXY,$centers.ToArray(),$workers)
+  }
   $depths=@(foreach ($group in $groups) {
-    $depth=($group.Group | ForEach-Object {Get-PadEdgeDepth $vertices $_} | Measure-Object -Average).Average
+    $depth=if ($null -ne $depthBatch) {
+      $values=for ($i=0;$i -lt $group.Count;$i++) {$depthBatch[$depthIndex]; $depthIndex++}
+      ($values | Measure-Object -Average).Average
+    } else {($group.Group | ForEach-Object {Get-PadEdgeDepth $vertices $_} | Measure-Object -Average).Average}
     [pscustomobject]@{Group=$group;Depth=$depth}
   })
   $depths=@($depths | Sort-Object Depth -Descending)
