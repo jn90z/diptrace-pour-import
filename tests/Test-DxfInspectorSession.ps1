@@ -44,5 +44,23 @@ try {
   $caught=$false
   try {$s.Export($out)} catch {$caught=$true}
   if(!$caught -or (Get-FileHash $out).Hash -ne $exportHash){throw 'Existing export overwritten'}
+  # Independent synthetic overlapping squares and a completed ring with a redundant tail.
+  [IO.File]::WriteAllLines($p,[string[]]@('0','SECTION','2','ENTITIES',
+    '0','LWPOLYLINE','5','B1','8','POURS','90','6','70','0','10','0','20','0','10','2','20','0','10','2','20','2','10','0','20','2','10','0','20','0','10','0','20','0.1',
+    '0','LWPOLYLINE','5','B2','8','POURS','90','4','70','1','10','1','20','1','10','3','20','1','10','3','20','3','10','1','20','3',
+    '0','ENDSEC','0','EOF'))
+  $baseline=$null
+  foreach($workers in @(1,2,8)){
+    $q=New-Object DxfInspectorSession -ArgumentList $p,'POURS',1,0.00005,0.00005,0.02,10000,$workers,$t
+    $q.FixAll($t)
+    if($q.GetContour(0).Disposition -ne 'Repaired'){throw 'Redundant incoming tail not repaired'}
+    if($q.CanExport){throw 'Intersection must block by default'}
+    $q.AllowBoundaryIntersections=$true
+    if(!$q.CanExport){throw 'Explicit intersection override failed'}
+    $snapshot=@($q.GetContour(0),$q.GetContour(1))|ConvertTo-Json -Depth 8 -Compress
+    if($null -eq $baseline){$baseline=$snapshot} elseif($snapshot -cne $baseline){throw 'Worker results differ'}
+  }
+  Remove-Item -LiteralPath $out -Force
+  $q.Export($out)
   Write-Host 'Inspector session regression passed.'
 } finally {Remove-Item -LiteralPath $p,$out -Force -ErrorAction SilentlyContinue}
