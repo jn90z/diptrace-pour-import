@@ -29,6 +29,23 @@ try {
   [void]$new.ParentNode.RemoveChild($new)
   if ($before.DocumentElement.OuterXml -cne $after.DocumentElement.OuterXml) {throw 'Non-pour XML changed'}
   Write-Host 'PASS: full synthetic merge and input immutability'
+  # Native DXF: physically identical inch and millimeter fixtures, both faces.
+  foreach ($case in @(@{Unit=1;Lo='1';Hi='2';Side='Top';Lay='0'},@{Unit=4;Lo='25.4';Hi='50.8';Side='Bottom';Lay='1'})) {
+    $dxf=Join-Path $dir ('native-'+$case.Unit+'.dxf')
+    $dest=Join-Path $dir ('native-'+$case.Unit+'.dipxml')
+    $lo=$case.Lo; $hi=$case.Hi
+    [IO.File]::WriteAllLines($dxf,[string[]]@('0','SECTION','2','HEADER','9','$INSUNITS','70',[string]$case.Unit,'0','ENDSEC','0','SECTION','2','ENTITIES','0','LWPOLYLINE','5','A1','8','POURS','90','4','70','1','10',$lo,'20',$lo,'10',$hi,'20',$lo,'10',$hi,'20',$hi,'10',$lo,'20',$hi,'0','ENDSEC','0','EOF'))
+    $hash=(Get-FileHash $dxf).Hash
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $dxf -OutputPath $dest -DxfLayer POURS -DxfSide $case.Side -DxfWorkers 2
+    if ($LASTEXITCODE -ne 0) {throw 'Native DXF import failed'}
+    [xml]$result=Get-Content -LiteralPath $dest -Raw
+    $p=$result.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]')
+    if (!$p -or $p.GetAttribute('Lay') -ne $case.Lay) {throw 'Incorrect DXF destination side'}
+    $pts=@($p.SelectNodes('Points/Point'))
+    if ($pts.Count -ne 4 -or [Math]::Abs([double]$pts[0].GetAttribute('X')-1) -gt 1e-8 -or [Math]::Abs([double]$pts[2].GetAttribute('X')-2) -gt 1e-8) {throw 'Incorrect DXF coordinates'}
+    if ((Get-FileHash $dxf).Hash -ne $hash -or (Get-FileHash $target).Hash -ne $targetHash) {throw 'DXF import changed input'}
+  }
+  Write-Host 'PASS: native DXF units, destination sides and input immutability'
   # A second export must never overwrite an existing verified PCB.
   $outputHash=(Get-FileHash $output).Hash
   $savedPreference=$ErrorActionPreference
