@@ -518,7 +518,12 @@ function Get-PadPreferenceSelections($Dialog) {
     }
   }
 }
-# Native DXF settings are collected separately from the legacy XML controls.
+<#
+.SYNOPSIS
+    Collect native DXF layer, destination side, units and repair options.
+.DESCRIPTION
+    Discover model-space layers without modifying the source. Return null on cancellation; worker allocation remains automatic.
+#>
 function Get-DxfImportOptions([string]$Path) {
   if (-not ('DxfLayerReader' -as [type])) {
     Add-Type -TypeDefinition @'
