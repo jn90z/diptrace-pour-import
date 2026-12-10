@@ -59,10 +59,14 @@ public sealed class DxfInspectorDialog : Form {
         var token=operation.Token;
         selected.Enabled=all.Enabled=reset.Enabled=export.Enabled=proceed.Enabled=list.Enabled=mode.Enabled=false;
         cancel.Enabled=true; UseWaitCursor=true; status.Text="Analyzing geometry...";
+        int before=0; for(int i=0;i<session.Count;i++) if(session.GetContour(i).Disposition=="Rejected") before++;
+        string outcome="";
         try {
             await System.Threading.Tasks.Task.Run(()=>action(token),token);
+            int after=0; for(int i=0;i<session.Count;i++) if(session.GetContour(i).Disposition=="Rejected") after++;
+            outcome=string.Format("Operation completed. Rejected before: {0}; after: {1}. {2}",before,after,after==before&&after>0?"No additional contours could be safely repaired. Inspect diagnostics.":"");
         } catch(OperationCanceledException) {
-            // Session transactions preserve the previous state on cancellation.
+            outcome="Operation canceled.";
         } catch(Exception ex) {
             MessageBox.Show(this,ex.Message,"Geometry operation failed",MessageBoxButtons.OK,MessageBoxIcon.Error);
         } finally {
@@ -70,6 +74,7 @@ public sealed class DxfInspectorDialog : Form {
             cancel.Enabled=false; UseWaitCursor=false;
             all.Enabled=reset.Enabled=list.Enabled=mode.Enabled=true;
             RefreshState();
+            if(!string.IsNullOrEmpty(outcome)) MessageBox.Show(this,outcome,"Geometry repair result",MessageBoxButtons.OK,MessageBoxIcon.Information);
         }
     }
     private void Execute(Action action) {
