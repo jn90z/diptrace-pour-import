@@ -10,9 +10,28 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 ## v1.5.0 development preview
 
-The feature branch contains experimental ASCII DXF layer discovery, lightweight polyline conversion, adaptive bulge tessellation, local contour repair and concurrent contour analysis. These components are not yet connected to the GUI or merge engine. The supported workflow below remains v1.4.0.
+Native ASCII DXF import is now connected to the CLI and Windows Forms GUI on the development branch. The initial CLI integration regression passes; the GUI and automatic resource policy still require verification. The stable release remains v1.4.0.
 
-See [DXF import design](docs/DXF-IMPORT-DESIGN.md) for architecture, repair policy and planned regression coverage. No additional runtime dependencies are planned.
+### Native DXF workflow
+
+1. Select the complete destination PCB XML and a native DXF source drawing.
+2. Select a model-space drawing layer in the DXF settings dialog. A unique recognized copper-pour layer is suggested automatically.
+3. Select Top or Bottom independently of the drawing layer name.
+4. Use declared drawing units or explicitly select units if unspecified.
+5. Leave minor geometry repair enabled unless inspecting the original geometry.
+6. Use preview mode before exporting a new PCB XML, then verify the result in DipTrace.
+
+The initial importer accepts planar LWPOLYLINE contours including bulges. Unsupported selected-layer entities, unresolved invalid rings, intersecting boundaries and nested contours block export. Near-clearance findings are advisory outline distances, not final copper clearance measurements. Native DXF supports Preserve and Manual alignment without additional geometry scaling at this stage.
+
+```powershell
+.\Merge-DipTracePours.ps1 -TargetPath board.dipxml -SourcePath copper.dxf -OutputPath merged.dipxml -DxfLayer POURS -DxfSide Top -AnalyzeOnly
+```
+
+### Automatic resource management
+
+DXF contour analysis uses a bounded concurrent job queue. The default worker limit is 75% of detected logical processors (rounded down, minimum one, maximum 16), further limited by contour count. This is a scheduling limit, not a CPU affinity or utilization guarantee. The GUI does not expose a thread selector. Advanced CLI users can use `-MaxThreads 1` for sequential scheduling or `-MaxThreads 2` through `16` for a manual limit; `0` restores automatic allocation. Concurrent GENA and performance benchmarking remain in development.
+
+See [DXF import design](docs/DXF-IMPORT-DESIGN.md) for architecture and planned regression coverage. No additional runtime dependencies are introduced. Only synthetic regression fixtures are distributed.
 
 ## Features
 
