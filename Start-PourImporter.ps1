@@ -703,6 +703,7 @@ $run.Add_Click({
   $controlStates=@{}
   $optionsPath=$null
   $preferencesPath=$null
+  $inspectorPath=$null
   try {
     foreach ($control in $form.Controls) {
       if ($control -eq $log -or $control -eq $progress -or $control -eq $runStatus -or $control -eq $run) {continue}
@@ -729,8 +730,1082 @@ $run.Add_Click({
       if ([IO.Path]::GetExtension($fields['Source'].Text) -ieq '.dxf') {
         $dxfOptions=Get-DxfImportOptions $fields['Source'].Text
         if ($null -eq $dxfOptions) {return}
-        $argsList+=@('-SourcePath',$fields['Source'].Text,'-SourceMode','Shapes','-DxfLayer',$dxfOptions.Layer,'-DxfSide',$dxfOptions.Side,'-DxfUnits',[string]$dxfOptions.Units)
-        if (-not $dxfOptions.Repair) {$argsList+='-DisableDxfRepair'}
+        if (-not ('DxfInspectorSession' -as [type])) {
+          Add-Type -ReferencedAssemblies @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll') -TypeDefinition @'
+using System;
+using System.IO;
+using System.Globalization;
+using System.Collections.Generic;
+using System.Collections.Concurrent;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+
+
+
+
+/// <summary>Reads selected model-space LWPOLYLINE entities from ASCII DXF.
+/// Unsupported geometry is not converted by this prototype.</summary>
+public static class DxfPolylineReader {
+    public sealed class Vertex {
+        public readonly double X,Y,Bulge;
+        public Vertex(double x,double y,double bulge) { X=x; Y=y; Bulge=bulge; }
+    }
+    public sealed class Contour {
+        public readonly string Handle,Layer;
+        public readonly bool Closed;
+        public readonly Vertex[] Vertices;
+        internal Contour(string handle,string layer,bool closed,Vertex[] vertices) {
+            Handle=handle; Layer=layer; Closed=closed; Vertices=vertices;
+        }
+    }
+    private static double Number(string value) {
+        double n;
+        if (!double.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out n)
+            || double.IsNaN(n)||double.IsInfinity(n)) throw new FormatException("Invalid DXF coordinate.");
+        return n;
+    }
+    /// <summary>Extracts vertices in source order. Bulge belongs to the outgoing edge.
+    /// Rejects non-default extrusion, elevation, widths and inconsistent vertex counts.
+    /// Does not close, repair or tessellate the original contour.</summary>
+    public static Contour[] Read(string path,string selectedLayer) {
+        if (String.IsNullOrWhiteSpace(selectedLayer)) throw new ArgumentException("Select a DXF layer.");
+        var output=new List<Contour>();
+        var fields=new List<KeyValuePair<int,string>>();
+        bool entities=false,pending=false,eof=false;
+        string entity=null;
+        Action flush=delegate {
+            if (entity==null) return;
+            string layer="0",handle=""; bool paper=false,closed=false;
+            foreach(var f in fields) {
+                if(f.Key==8) layer=f.Value;
+                if(f.Key==5) handle=f.Value;
+                if(f.Key==67 && f.Value!="0") paper=true;
+                if(f.Key==410 && !f.Value.Equals("Model",StringComparison.OrdinalIgnoreCase)) paper=true;
+            }
+            if(paper || !layer.Equals(selectedLayer,StringComparison.OrdinalIgnoreCase)) return;
+            if(entity!="LWPOLYLINE") throw new NotSupportedException("Unsupported selected-layer entity: "+entity+" ("+handle+")");
+            var vertices=new List<Vertex>();
+            double x=0,y=0,b=0; bool hasX=false,hasY=false;
+            int declared=-1;
+            Action vertex=delegate {
+                if(!hasX) return;
+                if(!hasY) throw new FormatException("Missing Y coordinate: "+handle);
+                vertices.Add(new Vertex(x,y,b)); hasX=false; hasY=false; b=0;
+            };
+            foreach(var f in fields) {
+                switch(f.Key) {
+                    case 90: declared=int.Parse(f.Value,CultureInfo.InvariantCulture); break;
+                    case 70: closed=(int.Parse(f.Value,CultureInfo.InvariantCulture)&1)!=0; break;
+                    case 10: vertex(); x=Number(f.Value); hasX=true; break;
+                    case 20: if(!hasX||hasY) throw new FormatException("Unexpected Y coordinate: "+handle); y=Number(f.Value); hasY=true; break;
+                    case 42: if(!hasX) throw new FormatException("Unexpected bulge: "+handle); b=Number(f.Value); break;
+                    case 38: case 39: case 40: case 41: case 43: case 210: case 220:
+                        if(Number(f.Value)!=0) throw new NotSupportedException("Unsupported elevation, width or extrusion: "+handle); break;
+                    case 230: if(Number(f.Value)!=1) throw new NotSupportedException("Unsupported extrusion: "+handle); break;
+                }
+            }
+            vertex();
+            if(declared!=vertices.Count || vertices.Count<2) throw new FormatException("Invalid vertex count: "+handle);
+            output.Add(new Contour(handle,layer,closed,vertices.ToArray()));
+        };
+        using(var reader=new StreamReader(path,true)) {
+            string line;
+            while((line=reader.ReadLine())!=null) {
+                string value=reader.ReadLine(); int code;
+                if(value==null||!int.TryParse(line.Trim(),NumberStyles.Integer,CultureInfo.InvariantCulture,out code))
+                    throw new FormatException("Invalid DXF group-code pair.");
+                value=value.Trim();
+                if(code==999) continue;
+                if(pending) {
+                    if(code!=2) throw new FormatException("Missing section name.");
+                    entities=value=="ENTITIES"; pending=false; continue;
+                }
+                if(code==0) {
+                    flush(); fields.Clear(); entity=null;
+                    if(value=="SECTION") { pending=true; entities=false; }
+                    else if(value=="ENDSEC") entities=false;
+                    else if(value=="EOF") { eof=true; break; }
+                    else if(entities) entity=value;
+                } else if(entity!=null) fields.Add(new KeyValuePair<int,string>(code,value));
+            }
+        }
+        if(!eof||entities||pending) throw new FormatException("Incomplete DXF.");
+        return output.ToArray();
+    }
+}
+
+
+
+
+/// <summary>Dependency-free planar DXF curve approximation.
+/// Coordinates and tolerance must use the same drawing units.</summary>
+public static class DxfArcGeometry {
+    public struct Point {
+        public readonly double X, Y;
+        public Point(double x, double y) { X = x; Y = y; }
+    }
+
+    private static bool Finite(double x) { return !double.IsNaN(x) && !double.IsInfinity(x); }
+
+    /// <summary>Approximates a signed DXF bulge segment, including both exact endpoints.
+    /// Bulge = tan(signed included angle / 4); positive is counterclockwise.
+    /// Maximum chord sagitta is bounded by tolerance. A segment budget prevents
+    /// malformed or extremely large curves from exhausting memory.</summary>
+    /// <param name="a">Starting point.</param>
+    /// <param name="b">Ending point.</param>
+    /// <param name="bulge">Signed DXF group code 42 value.</param>
+    /// <param name="tolerance">Maximum permitted chord deviation, in drawing units.</param>
+    /// <param name="maxSegments">Maximum allowed subdivision count.</param>
+    /// <returns>Ordered vertices, including original endpoints.</returns>
+    /// <exception cref="ArgumentException">Invalid coordinates, tolerance or degenerate curved segment.</exception>
+    /// <exception cref="InvalidOperationException">Subdivision budget exceeded.</exception>
+    public static Point[] Tessellate(Point a, Point b, double bulge, double tolerance, int maxSegments) {
+        if (!Finite(a.X) || !Finite(a.Y) || !Finite(b.X) || !Finite(b.Y) ||
+            !Finite(bulge) || !Finite(tolerance) || tolerance <= 0 || maxSegments < 1)
+            throw new ArgumentException("Invalid curve input.");
+        double dx = b.X-a.X, dy = b.Y-a.Y;
+        double chord = Math.Sqrt(dx*dx+dy*dy);
+        if (!Finite(chord)) throw new ArgumentException("Invalid chord length.");
+        if (bulge == 0) return new Point[] { a,b };
+        if (chord == 0) throw new ArgumentException("Curved segment has coincident endpoints.");
+        double theta = 4*Math.Atan(bulge);
+        // A minor arc whose sagitta is already below tolerance needs no subdivision.
+        if (Math.Abs(bulge) <= 1 && chord*Math.Abs(bulge)/2 <= tolerance)
+            return new Point[] { a,b };
+        double radius = chord*(Math.Abs(bulge)+1/Math.Abs(bulge))/4;
+        double offset = chord*(1/bulge-bulge)/4;
+        double cx = a.X+dx/2-dy/chord*offset;
+        double cy = a.Y+dy/2+dx/chord*offset;
+        if (!Finite(radius) || !Finite(cx) || !Finite(cy))
+            throw new ArgumentException("Unrepresentable arc geometry.");
+        // Stable inverse sagitta formula: angle = 4 asin(sqrt(sagitta/(2R))).
+        // Cap at pi/2 to avoid coarse major-arc approximations.
+        double step = Math.Min(Math.PI/2,4*Math.Asin(Math.Sqrt(Math.Min(1,tolerance/radius/2))));
+        double needed = Math.Ceiling(Math.Abs(theta)/step);
+        if (!Finite(needed) || needed > maxSegments)
+            throw new InvalidOperationException("Arc subdivision budget exceeded.");
+        int count = Math.Max(1,(int)needed);
+        var points = new Point[count+1];
+        points[0]=a; points[count]=b;
+        double start = Math.Atan2(a.Y-cy,a.X-cx);
+        for (int i=1;i<count;i++) {
+            double angle = start+theta*i/count;
+            points[i] = new Point(cx+radius*Math.Cos(angle),cy+radius*Math.Sin(angle));
+        }
+        return points;
+    }
+}
+
+
+
+
+/// <summary>Converts a selected lightweight polyline into an open or closed
+/// linear boundary. No topology-changing repair or implicit gap bridging.</summary>
+public static class DxfContourBuilder {
+    public sealed class Result {
+        public readonly DxfArcGeometry.Point[] Points;
+        public readonly bool Closed;
+        public readonly int RemovedDuplicates;
+        public readonly string Handle;
+        internal Result(DxfArcGeometry.Point[] points,bool closed,int removed,string handle) {
+            Points=points; Closed=closed; RemovedDuplicates=removed; Handle=handle;
+        }
+    }
+    private static bool Same(DxfArcGeometry.Point a,DxfArcGeometry.Point b) {
+        return a.X==b.X && a.Y==b.Y;
+    }
+    /// <summary>Expands outgoing bulges, including the closing edge of closed
+    /// polylines. Removes only exactly coincident consecutive points, preserving
+    /// near-coincident vertices for a later topology-aware repair pass.
+    /// An explicitly repeated endpoint establishes closure without bridging.
+    /// Throws on invalid curves or exhausted vertex budget.</summary>
+    /// <param name="contour">Original extracted entity.</param>
+    /// <param name="sagitta">Maximum curve deviation in drawing units.</param>
+    /// <param name="maxVertices">Maximum generated vertices before cleanup.</param>
+    public static Result Build(DxfPolylineReader.Contour contour,double sagitta,int maxVertices) {
+        if(contour==null) throw new ArgumentNullException("contour");
+        if(double.IsNaN(sagitta)||double.IsInfinity(sagitta)||sagitta<=0||maxVertices<3)
+            throw new ArgumentException("Invalid conversion limits.");
+        var v=contour.Vertices;
+        if(v.Length<2) throw new ArgumentException("Insufficient vertices.");
+        var points=new List<DxfArcGeometry.Point>();
+        int removed=0, generated=1;
+        points.Add(new DxfArcGeometry.Point(v[0].X,v[0].Y));
+        int edges=contour.Closed?v.Length:v.Length-1;
+        for(int i=0;i<edges;i++) {
+            var a=new DxfArcGeometry.Point(v[i].X,v[i].Y);
+            var next=v[(i+1)%v.Length];
+            var b=new DxfArcGeometry.Point(next.X,next.Y);
+            if(Same(a,b)&&v[i].Bulge==0) { removed++; continue; }
+            int remaining=maxVertices-generated;
+            if(remaining<1) throw new InvalidOperationException("Contour vertex budget exceeded.");
+            var segment=DxfArcGeometry.Tessellate(a,b,v[i].Bulge,sagitta,remaining);
+            generated+=segment.Length-1;
+            for(int j=1;j<segment.Length;j++) {
+                if(Same(points[points.Count-1],segment[j])) removed++;
+                else points.Add(segment[j]);
+            }
+        }
+        bool closed=contour.Closed;
+        if(points.Count>1&&Same(points[0],points[points.Count-1])) {
+            closed=true; points.RemoveAt(points.Count-1);
+            // A generated closing endpoint is normal representation, not a defect.
+            if(!contour.Closed) removed++;
+        }
+        if(closed&&points.Count<3) throw new FormatException("Degenerate closed contour: "+contour.Handle);
+        return new Result(points.ToArray(),closed,removed,contour.Handle);
+    }
+}
+
+
+
+
+/// <summary>Validates a linear ring before it can be considered for copper export.
+/// Uses pairwise edge checks as a correctness baseline; spatial acceleration is pending.
+/// Coordinates must be finite and expressed in consistent drawing units.</summary>
+public static class DxfRingValidator {
+    private static double Cross(DxfArcGeometry.Point a,DxfArcGeometry.Point b,DxfArcGeometry.Point c) {
+        return (b.X-a.X)*(c.Y-a.Y)-(b.Y-a.Y)*(c.X-a.X);
+    }
+    private static bool On(DxfArcGeometry.Point a,DxfArcGeometry.Point b,DxfArcGeometry.Point p) {
+        return p.X>=Math.Min(a.X,b.X)&&p.X<=Math.Max(a.X,b.X)&&p.Y>=Math.Min(a.Y,b.Y)&&p.Y<=Math.Max(a.Y,b.Y);
+    }
+    private static bool Intersects(DxfArcGeometry.Point a,DxfArcGeometry.Point b,DxfArcGeometry.Point c,DxfArcGeometry.Point d) {
+        double p=Cross(a,b,c),q=Cross(a,b,d),r=Cross(c,d,a),s=Cross(c,d,b);
+        if(p==0&&On(a,b,c)||q==0&&On(a,b,d)||r==0&&On(c,d,a)||s==0&&On(c,d,b)) return true;
+        return ((p>0&&q<0)||(p<0&&q>0))&&((r>0&&s<0)||(r<0&&s>0));
+    }
+    /// <summary>Returns diagnostic messages; an empty array indicates a valid ring
+    /// under this baseline predicate. The input must omit the repeated closing vertex.
+    /// Adjacent edges may share their common endpoint but must not backtrack.
+    /// Nonadjacent edges must not touch or cross. No input mutation occurs.
+    /// Floating-point predicates are not exact arithmetic; near-degenerate cases
+    /// require additional tolerance-aware review before production use.</summary>
+    public static string[] Validate(DxfArcGeometry.Point[] points) {
+        if(points==null) throw new ArgumentNullException("points");
+        var errors=new List<string>();
+        int n=points.Length;
+        if(n<3) return new string[]{"Fewer than three vertices."};
+        foreach(var p in points)
+            if(double.IsNaN(p.X)||double.IsInfinity(p.X)||double.IsNaN(p.Y)||double.IsInfinity(p.Y))
+                return new string[]{"Nonfinite coordinate."};
+        double area=0;
+        for(int i=0;i<n;i++) {
+            var a=points[i]; var b=points[(i+1)%n]; var c=points[(i+2)%n];
+            if(a.X==b.X&&a.Y==b.Y) errors.Add("Zero-length edge "+i);
+            if(Cross(a,b,c)==0 && (b.X-a.X)*(c.X-b.X)+(b.Y-a.Y)*(c.Y-b.Y)<0)
+                errors.Add("Adjacent backtracking at edge "+i);
+            area+=Cross(points[0],a,b);
+        }
+        if(area==0||double.IsNaN(area)||double.IsInfinity(area)) errors.Add("Invalid signed area.");
+        for(int i=0;i<n;i++) for(int j=i+2;j<n;j++) {
+            if(i==0&&j==n-1) continue;
+            if(Intersects(points[i],points[(i+1)%n],points[j],points[(j+1)%n])) {
+                errors.Add("Nonadjacent edges intersect: "+i+", "+j);
+                return errors.ToArray();
+            }
+        }
+        return errors.ToArray();
+    }
+}
+
+
+
+
+/// <summary>Conservative simplification of already valid closed rings.
+/// Invalid topology is deliberately not repaired by this initial implementation.</summary>
+public static class DxfRingRepair {
+    private static double Area(DxfArcGeometry.Point[] p) {
+        double sum=0;
+        for(int i=1;i<p.Length-1;i++)
+            sum+=(p[i].X-p[0].X)*(p[i+1].Y-p[0].Y)-(p[i].Y-p[0].Y)*(p[i+1].X-p[0].X);
+        return sum/2;
+    }
+    /// <summary>Removes exactly collinear interior vertices only. Restricting edits
+    /// to the original straight edge avoids cumulative boundary displacement.
+    /// Revalidates the resulting ring and preserves the original on failure.
+    /// The caller retains ownership of the input; the returned array is independent.</summary>
+    public static DxfArcGeometry.Point[] Simplify(DxfArcGeometry.Point[] input,out int removed) {
+        if(input==null) throw new ArgumentNullException("input");
+        removed=0;
+        var original=(DxfArcGeometry.Point[])input.Clone();
+        if(DxfRingValidator.Validate(original).Length!=0) return original;
+        var p=new List<DxfArcGeometry.Point>(original);
+        bool changed=true;
+        while(changed&&p.Count>3) {
+            changed=false;
+            for(int i=0;i<p.Count;i++) {
+                var a=p[(i+p.Count-1)%p.Count]; var b=p[i]; var c=p[(i+1)%p.Count];
+                double cross=(b.X-a.X)*(c.Y-a.Y)-(b.Y-a.Y)*(c.X-a.X);
+                if(cross!=0||b.X<Math.Min(a.X,c.X)||b.X>Math.Max(a.X,c.X)||
+                    b.Y<Math.Min(a.Y,c.Y)||b.Y>Math.Max(a.Y,c.Y)) continue;
+                p.RemoveAt(i); changed=true; break;
+            }
+        }
+        var result=p.ToArray();
+        double area=Area(original), after=Area(result);
+        if(DxfRingValidator.Validate(result).Length!=0||Math.Sign(area)!=Math.Sign(after)||
+            Math.Abs(after-area)>Math.Abs(area)*0.0001) return original;
+        removed=original.Length-result.Length;
+        return result;
+    }
+}
+
+
+
+/// <summary>Conservative endpoint closure for a single linear contour.
+/// Does not join separate entities or modify the supplied vertices.</summary>
+public static class DxfGapRepair {
+    /// <summary>Attempts to close an open contour by adding its implicit closing edge.
+    /// The gap must not exceed the supplied physical tolerance, converted by the
+    /// caller into drawing units. A valid simple ring is required after closure.
+    /// No vertex is moved, and the original array is never modified.
+    /// This local check does not establish clearance from neighboring contours.</summary>
+    /// <param name="points">Open boundary, without an exact repeated endpoint.</param>
+    /// <param name="tolerance">Maximum permitted endpoint gap in drawing units.</param>
+    /// <param name="gap">Measured endpoint distance, or NaN for insufficient vertices.</param>
+    /// <returns>True only if the proposed implicit closing edge passes validation.</returns>
+    public static bool CanClose(DxfArcGeometry.Point[] points,double tolerance,out double gap) {
+        if(points==null) throw new ArgumentNullException("points");
+        if(double.IsNaN(tolerance)||double.IsInfinity(tolerance)||tolerance<=0)
+            throw new ArgumentOutOfRangeException("tolerance");
+        gap=double.NaN;
+        if(points.Length<3) return false;
+        var a=points[0]; var b=points[points.Length-1];
+        double dx=a.X-b.X,dy=a.Y-b.Y;
+        gap=Math.Sqrt(dx*dx+dy*dy);
+        if(double.IsNaN(gap)||double.IsInfinity(gap)||gap==0||gap>tolerance) return false;
+        return DxfRingValidator.Validate(points).Length==0;
+    }
+}
+
+
+
+
+/// <summary>Proposes a single local vertex deletion on an already valid ring.
+/// Invalid rings require a separate reconstruction policy. No cumulative edits
+/// are performed, and neighboring clearance must be checked by the caller.</summary>
+public static class DxfNearVertexRepair {
+    private static double Area(DxfArcGeometry.Point[] p) {
+        double sum=0;
+        for(int i=1;i<p.Length-1;i++)
+            sum+=(p[i].X-p[0].X)*(p[i+1].Y-p[0].Y)-(p[i].Y-p[0].Y)*(p[i+1].X-p[0].X);
+        return sum/2;
+    }
+    private static double Distance(DxfArcGeometry.Point a,DxfArcGeometry.Point b) {
+        double x=a.X-b.X,y=a.Y-b.Y;
+        return Math.Sqrt(x*x+y*y);
+    }
+    /// <summary>Returns a unique valid deletion candidate, or an unchanged copy.
+    /// Deleting a vertex within tolerance of its neighbor bounds the local
+    /// boundary displacement by that distance. Both deletion alternatives are
+    /// considered; ambiguous repairs are rejected rather than chosen arbitrarily.
+    /// Relative area change must not exceed 0.01 percent.</summary>
+    public static DxfArcGeometry.Point[] Repair(DxfArcGeometry.Point[] input,double tolerance,out int removedIndex) {
+        if(input==null) throw new ArgumentNullException("input");
+        if(double.IsNaN(tolerance)||double.IsInfinity(tolerance)||tolerance<=0)
+            throw new ArgumentOutOfRangeException("tolerance");
+        removedIndex=-1;
+        var original=(DxfArcGeometry.Point[])input.Clone();
+        if(input.Length<=3||DxfRingValidator.Validate(original).Length!=0) return original;
+        double area=Area(original);
+        if(area==0||double.IsInfinity(area)||double.IsNaN(area)) return original;
+        DxfArcGeometry.Point[] accepted=null;
+        int index=-1;
+        for(int i=0;i<input.Length;i++) {
+            if(Math.Min(Distance(input[i],input[(i+input.Length-1)%input.Length]),
+                        Distance(input[i],input[(i+1)%input.Length]))>tolerance) continue;
+            var candidate=new List<DxfArcGeometry.Point>(original);
+            candidate.RemoveAt(i);
+            var ring=candidate.ToArray();
+            double after=Area(ring);
+            if(double.IsNaN(after)||double.IsInfinity(after)||Math.Sign(area)!=Math.Sign(after)||
+                Math.Abs(after-area)>Math.Abs(area)*0.0001||
+                DxfRingValidator.Validate(ring).Length!=0) continue;
+            if(accepted!=null) return original;
+            accepted=ring; index=i;
+        }
+        if(accepted==null) return original;
+        removedIndex=index;
+        return accepted;
+    }
+}
+
+
+
+
+/// <summary>Repairs one exactly retraced, bounded spike in an invalid ring.
+/// General self-intersections and approximate retracing are not repaired.
+/// Neighboring clearance validation remains the caller's responsibility.</summary>
+public static class DxfSpikeRepair {
+    private static bool Same(DxfArcGeometry.Point a,DxfArcGeometry.Point b) {
+        return a.X==b.X && a.Y==b.Y;
+    }
+    /// <summary>Recognizes A-B-A where the excursion from A to B is within
+    /// tolerance. Removing B and the repeated A preserves the enclosed region
+    /// because the two removed edges traverse the same segment in opposite
+    /// directions. Accepts only one candidate that yields a valid simple ring.
+    /// Returns an independent unchanged copy when no unique repair exists.</summary>
+    /// <param name="input">Original ring without repeated closing endpoint.</param>
+    /// <param name="tolerance">Maximum spike length in drawing units.</param>
+    /// <param name="spikeIndex">Removed spike tip index, or -1 if unchanged.</param>
+    public static DxfArcGeometry.Point[] Repair(DxfArcGeometry.Point[] input,double tolerance,out int spikeIndex) {
+        if(input==null) throw new ArgumentNullException("input");
+        if(double.IsNaN(tolerance)||double.IsInfinity(tolerance)||tolerance<=0)
+            throw new ArgumentOutOfRangeException("tolerance");
+        spikeIndex=-1;
+        var original=(DxfArcGeometry.Point[])input.Clone();
+        int n=original.Length;
+        if(n<5||DxfRingValidator.Validate(original).Length==0) return original;
+        DxfArcGeometry.Point[] accepted=null;
+        int index=-1;
+        for(int i=0;i<n;i++) {
+            int previous=(i+n-1)%n,next=(i+1)%n;
+            var a=original[previous]; var b=original[i];
+            if(!Same(a,original[next])||Same(a,b)) continue;
+            double dx=b.X-a.X,dy=b.Y-a.Y;
+            double length=Math.Sqrt(dx*dx+dy*dy);
+            if(double.IsNaN(length)||double.IsInfinity(length)||length>tolerance) continue;
+            var candidate=new List<DxfArcGeometry.Point>(n-2);
+            for(int j=0;j<n;j++) if(j!=i&&j!=next) candidate.Add(original[j]);
+            var ring=candidate.ToArray();
+            if(DxfRingValidator.Validate(ring).Length!=0) continue;
+            if(accepted!=null) return original;
+            accepted=ring; index=i;
+        }
+        if(accepted==null) return original;
+        spikeIndex=index;
+        return accepted;
+    }
+}
+
+
+
+
+/// <summary>Local contour analysis. Acceptance here is provisional: cross-contour
+/// overlap, nesting, clearance and unsupported entity checks are required before export.</summary>
+public static class DxfContourAnalysis {
+    public sealed class Result {
+        public readonly string Handle,Disposition;
+        public readonly DxfArcGeometry.Point[] Points;
+        public readonly string[] Diagnostics;
+        internal Result(string handle,string disposition,DxfArcGeometry.Point[] points,List<string> diagnostics) {
+            Handle=handle; Disposition=disposition; Points=points; Diagnostics=diagnostics.ToArray();
+        }
+    }
+    /// <summary>Converts curves and applies bounded local repairs in a fixed order.
+    /// Tolerances are in drawing units. Disabling repair prevents gap closure,
+    /// spike removal and optional simplification, but exact endpoint normalization
+    /// remains part of representation conversion. No input geometry is mutated.</summary>
+    public static Result Analyze(DxfPolylineReader.Contour contour,double sagitta,double tolerance,int maxVertices,bool repair) {
+        if(contour==null) throw new ArgumentNullException("contour");
+        if(double.IsNaN(tolerance)||double.IsInfinity(tolerance)||tolerance<=0)
+            throw new ArgumentOutOfRangeException("tolerance");
+        var notes=new List<string>();
+        DxfArcGeometry.Point[] points=new DxfArcGeometry.Point[0];
+        bool changed=false;
+        try {
+            var built=DxfContourBuilder.Build(contour,sagitta,maxVertices);
+            points=built.Points;
+            if(built.RemovedDuplicates>0) {
+                notes.Add("Normalized duplicate vertices: "+built.RemovedDuplicates);
+                changed=true;
+            }
+            if(!built.Closed) {
+                double gap;
+                if(!repair||!DxfGapRepair.CanClose(points,tolerance,out gap)) {
+                    notes.Add("Open contour requires review.");
+                    return new Result(contour.Handle,"Rejected",points,notes);
+                }
+                notes.Add("Closed bounded endpoint gap.");
+                changed=true;
+            }
+            if(repair) {
+                int index;
+                points=DxfSpikeRepair.Repair(points,tolerance,out index);
+                if(index>=0) { notes.Add("Removed exactly retraced spike at vertex "+index); changed=true; }
+                points=DxfNearVertexRepair.Repair(points,tolerance,out index);
+                if(index>=0) { notes.Add("Removed near-duplicate vertex "+index); changed=true; }
+                int removed;
+                points=DxfRingRepair.Simplify(points,out removed);
+                if(removed>0) { notes.Add("Removed collinear vertices: "+removed); changed=true; }
+            }
+            var errors=DxfRingValidator.Validate(points);
+            notes.AddRange(errors);
+            return new Result(contour.Handle,errors.Length>0?"Rejected":changed?"Repaired":"Accepted",points,notes);
+        } catch(FormatException ex) {
+            notes.Add(ex.Message);
+        } catch(ArgumentException ex) {
+            notes.Add(ex.Message);
+        } catch(InvalidOperationException ex) {
+            notes.Add(ex.Message);
+        }
+        return new Result(contour.Handle,"Rejected",points,notes);
+    }
+}
+
+
+
+
+
+
+// Prototype: workers must use immutable input and must never invoke PowerShell.
+public static class ConcurrentPourScheduler {
+    public static TResult[] Run<TJob, TResult>(TJob[] jobs, int maxWorkers,
+        Func<TJob, TResult> analyze, CancellationToken cancellation) {
+        if (jobs == null) throw new ArgumentNullException("jobs");
+        if (analyze == null) throw new ArgumentNullException("analyze");
+        if (maxWorkers < 1) throw new ArgumentOutOfRangeException("maxWorkers");
+        cancellation.ThrowIfCancellationRequested();
+        var results = new TResult[jobs.Length];
+        if (jobs.Length == 0) return results;
+        var pending = new ConcurrentQueue<int>();
+        for (int i = 0; i < jobs.Length; i++) pending.Enqueue(i);
+        using (var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation)) {
+            int count = Math.Min(maxWorkers, jobs.Length);
+            var workers = new Task[count];
+            for (int w = 0; w < count; w++) {
+                workers[w] = Task.Factory.StartNew(delegate {
+                    try {
+                        int index;
+                        while (!stop.IsCancellationRequested && pending.TryDequeue(out index)) {
+                            stop.Token.ThrowIfCancellationRequested();
+                            results[index] = analyze(jobs[index]);
+                        }
+                    } catch {
+                        stop.Cancel();
+                        throw;
+                    }
+                }, CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default);
+            }
+            Task.WaitAll(workers);
+            cancellation.ThrowIfCancellationRequested();
+        }
+        return results;
+    }
+}
+
+
+
+
+/// <summary>Schedules independent local contour analysis jobs. Results retain
+/// input order regardless of worker completion order. Cross-contour checks
+/// must run after this batch; workers do not modify XML or call PowerShell.</summary>
+public static class DxfBatchAnalysis {
+    /// <summary>Runs local geometry analysis using the existing concurrent scheduler.
+    /// The caller must not mutate contour vertices while analysis is running.
+    /// Cancellation is observed between jobs, not within an individual contour.
+    /// Unexpected worker failures abort the batch rather than return partial results.</summary>
+    public static DxfContourAnalysis.Result[] Run(DxfPolylineReader.Contour[] contours,
+        double sagitta,double tolerance,int maxVertices,bool repair,int workers,
+        CancellationToken cancellation) {
+        return ConcurrentPourScheduler.Run<DxfPolylineReader.Contour,DxfContourAnalysis.Result>(
+            contours,workers,delegate(DxfPolylineReader.Contour contour) {
+                return DxfContourAnalysis.Analyze(contour,sagitta,tolerance,maxVertices,repair);
+            },cancellation);
+    }
+}
+
+
+
+
+
+/// <summary>Reads $INSUNITS from the ASCII DXF HEADER. Missing or zero
+/// units require explicit user selection; unsupported units fail closed.</summary>
+public static class DxfUnits {
+    public static int Read(string path) {
+        bool header=false,section=false,pending=false,found=false,eof=false;
+        int units=0;
+        using(var reader=new StreamReader(path)) {
+            string line;
+            while((line=reader.ReadLine())!=null) {
+                string value=reader.ReadLine();
+                int code;
+                if(value==null||!int.TryParse(line.Trim(),NumberStyles.Integer,CultureInfo.InvariantCulture,out code))
+                    throw new FormatException("Invalid DXF group pair.");
+                value=value.Trim();
+                if(pending) {
+                    if(code!=70||!int.TryParse(value,NumberStyles.Integer,CultureInfo.InvariantCulture,out units)||units<0)
+                        throw new FormatException("Invalid DXF INSUNITS.");
+                    pending=false; found=true; continue;
+                }
+                if(section) {
+                    if(code!=2) throw new FormatException("Invalid DXF section.");
+                    header=value=="HEADER"; section=false; continue;
+                }
+                if(code==0) {
+                    if(value=="SECTION") section=true;
+                    if(value=="ENDSEC") header=false;
+                    if(value=="EOF") { eof=true; break; }
+                }
+                if(header&&code==9&&value=="$INSUNITS") {
+                    if(found) throw new FormatException("Duplicate DXF INSUNITS.");
+                    pending=true;
+                }
+            }
+        }
+        if(!eof||pending||section) throw new FormatException("Incomplete DXF.");
+        return units;
+    }
+    /// <summary>Returns physical inches per drawing unit. An explicit override
+    /// is permitted only for unitless drawings or when matching declared units.</summary>
+    public static double InchesPerUnit(int declared,int selected) {
+        if(declared!=0&&selected!=0&&declared!=selected)
+            throw new ArgumentException("Selected units conflict with declared DXF units.");
+        switch(declared==0?selected:declared) {
+            case 1:return 1.0;
+            case 2:return 12.0;
+            case 4:return 1.0/25.4;
+            case 5:return 10.0/25.4;
+            case 6:return 1000.0/25.4;
+            case 8:return 0.000001;
+            case 9:return 0.001;
+            case 13:return 0.001/25.4;
+            case 0:throw new ArgumentException("Unitless DXF requires explicit units.");
+            default:throw new NotSupportedException("Unsupported DXF drawing units.");
+        }
+    }
+}
+
+
+
+
+/// <summary>Checks locally valid contours on one destination copper layer.
+/// Bounding-box sweep avoids comparing distant outlines. Distances are in
+/// drawing units and describe outlines, not the final filled copper clearance.</summary>
+public static class DxfContourRelationships {
+    private sealed class Entry {
+        public int Index;
+        public DxfArcGeometry.Point[] P;
+        public double X0,X1,Y0,Y1;
+    }
+    public sealed class Finding {
+        public readonly int First,Second;
+        public readonly string Kind;
+        public readonly double Distance;
+        internal Finding(int a,int b,string kind,double distance) {
+            First=Math.Min(a,b); Second=Math.Max(a,b); Kind=kind; Distance=distance;
+        }
+    }
+    public static Finding[] Check(DxfContourAnalysis.Result[] results,double clearance) {
+        if(results==null) throw new ArgumentNullException("results");
+        if(double.IsNaN(clearance)||double.IsInfinity(clearance)||clearance<0)
+            throw new ArgumentOutOfRangeException("clearance");
+        var entries=new List<Entry>();
+        for(int i=0;i<results.Length;i++) {
+            if(results[i].Disposition=="Rejected") continue;
+            var p=results[i].Points;
+            var e=new Entry {Index=i,P=p,X0=p[0].X,X1=p[0].X,Y0=p[0].Y,Y1=p[0].Y};
+            foreach(var v in p) {
+                e.X0=Math.Min(e.X0,v.X); e.X1=Math.Max(e.X1,v.X);
+                e.Y0=Math.Min(e.Y0,v.Y); e.Y1=Math.Max(e.Y1,v.Y);
+            }
+            entries.Add(e);
+        }
+        entries.Sort(delegate(Entry a,Entry b) {
+            int c=a.X0.CompareTo(b.X0); return c!=0?c:a.Index.CompareTo(b.Index);
+        });
+        var findings=new List<Finding>();
+        for(int i=0;i<entries.Count;i++) {
+            var a=entries[i];
+            for(int j=i+1;j<entries.Count;j++) {
+                var b=entries[j];
+                if(b.X0-a.X1>clearance) break;
+                if(b.Y0-a.Y1>clearance||a.Y0-b.Y1>clearance) continue;
+                double distance=double.PositiveInfinity;
+                bool intersect=false;
+                for(int k=0;k<a.P.Length&&!intersect;k++)
+                    for(int l=0;l<b.P.Length;l++) {
+                        var p=a.P[k]; var q=a.P[(k+1)%a.P.Length];
+                        var r=b.P[l]; var s=b.P[(l+1)%b.P.Length];
+                        if(Intersects(p,q,r,s)) {intersect=true;break;}
+                        distance=Math.Min(distance,Math.Min(Math.Min(Distance(p,r,s),Distance(q,r,s)),Math.Min(Distance(r,p,q),Distance(s,p,q))));
+                    }
+                if(intersect) findings.Add(new Finding(a.Index,b.Index,"BoundaryIntersection",0));
+                else if(Inside(a.P[0],b.P)||Inside(b.P[0],a.P))
+                    findings.Add(new Finding(a.Index,b.Index,"Nested",distance));
+                else if(distance<clearance)
+                    findings.Add(new Finding(a.Index,b.Index,"NearClearance",distance));
+            }
+        }
+        findings.Sort(delegate(Finding a,Finding b) {
+            int c=a.First.CompareTo(b.First);return c!=0?c:a.Second.CompareTo(b.Second);
+        });
+        return findings.ToArray();
+    }
+    private static double Cross(DxfArcGeometry.Point a,DxfArcGeometry.Point b,DxfArcGeometry.Point p) {
+        return (b.X-a.X)*(p.Y-a.Y)-(b.Y-a.Y)*(p.X-a.X);
+    }
+    private static bool On(DxfArcGeometry.Point a,DxfArcGeometry.Point b,DxfArcGeometry.Point p) {
+        return p.X>=Math.Min(a.X,b.X)&&p.X<=Math.Max(a.X,b.X)&&p.Y>=Math.Min(a.Y,b.Y)&&p.Y<=Math.Max(a.Y,b.Y);
+    }
+    private static bool Intersects(DxfArcGeometry.Point a,DxfArcGeometry.Point b,DxfArcGeometry.Point c,DxfArcGeometry.Point d) {
+        double x=Cross(a,b,c),y=Cross(a,b,d),z=Cross(c,d,a),w=Cross(c,d,b);
+        return ((x>0&&y<0||x<0&&y>0)&&(z>0&&w<0||z<0&&w>0))||
+            (x==0&&On(a,b,c))||(y==0&&On(a,b,d))||(z==0&&On(c,d,a))||(w==0&&On(c,d,b));
+    }
+    private static bool Inside(DxfArcGeometry.Point p,DxfArcGeometry.Point[] ring) {
+        bool inside=false;
+        for(int i=0,j=ring.Length-1;i<ring.Length;j=i++) {
+            var a=ring[i];var b=ring[j];
+            if((a.Y>p.Y)!=(b.Y>p.Y)&&p.X<(b.X-a.X)*(p.Y-a.Y)/(b.Y-a.Y)+a.X) inside=!inside;
+        }
+        return inside;
+    }
+    private static double Distance(DxfArcGeometry.Point p,DxfArcGeometry.Point a,DxfArcGeometry.Point b) {
+        double x=b.X-a.X,y=b.Y-a.Y;
+        double t=Math.Max(0,Math.Min(1,((p.X-a.X)*x+(p.Y-a.Y)*y)/(x*x+y*y)));
+        double dx=p.X-a.X-t*x,dy=p.Y-a.Y-t*y;
+        return Math.Sqrt(dx*dx+dy*dy);
+    }
+}
+
+
+
+
+/// <summary>Inspector state isolated from source files and UI controls.
+/// All changes are transactional; callers serialize session operations.</summary>
+public sealed class DxfInspectorSession {
+    private readonly DxfPolylineReader.Contour[] source;
+    private readonly double sagitta,tolerance,clearance;
+    private readonly int budget,workers,unitCode;
+    private readonly string sourceLayer;
+    private DxfContourAnalysis.Result[] current;
+    private DxfContourRelationships.Finding[] relationships;
+    public readonly double InchesPerUnit;
+
+    public DxfInspectorSession(string path,string layer,int units,double sagittaInches,
+        double repairInches,double clearanceInches,int maxVertices,int maxWorkers,CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        if(string.IsNullOrWhiteSpace(layer)) throw new ArgumentException("Select a layer.");
+        if(maxWorkers<1||maxWorkers>16) throw new ArgumentOutOfRangeException("maxWorkers");
+        int declared=DxfUnits.Read(path);
+        InchesPerUnit=DxfUnits.InchesPerUnit(declared,units);
+        unitCode=units==0?declared:units; sourceLayer=layer;
+        source=DxfPolylineReader.Read(path,layer);
+        sagitta=sagittaInches/InchesPerUnit; tolerance=repairInches/InchesPerUnit;
+        clearance=clearanceInches/InchesPerUnit; budget=maxVertices; workers=maxWorkers;
+        Reset(token);
+    }
+    /// <summary>Return a defensive copy for display; no caller can mutate session geometry.</summary>
+    public DxfContourAnalysis.Result GetContour(int index) {
+        var r=current[index];
+        return new DxfContourAnalysis.Result(r.Handle,r.Disposition,
+            (DxfArcGeometry.Point[])r.Points.Clone(),new System.Collections.Generic.List<string>(r.Diagnostics));
+    }
+    public int Count { get { return current.Length; } }
+    public bool CanExport {
+        get {
+            if(current.Length==0) return false;
+            foreach(var c in current) if(c.Disposition=="Rejected") return false;
+            foreach(var r in relationships) if(r.Kind!="NearClearance") return false;
+            return true;
+        }
+    }
+    public DxfContourRelationships.Finding[] GetRelationships() {
+        return (DxfContourRelationships.Finding[])relationships.Clone();
+    }
+    /// <summary>Write validated linearized contours to a new ASCII DXF.
+    /// The original drawing and unrelated layers are never modified.</summary>
+    public void Export(string path) {
+        if(!CanExport) throw new InvalidOperationException("Unresolved geometry blocks export.");
+        if(sourceLayer.IndexOfAny(new char[]{'\r','\n'})>=0) throw new InvalidOperationException("Invalid layer name.");
+        var culture=System.Globalization.CultureInfo.InvariantCulture;
+        path=System.IO.Path.GetFullPath(path);
+        string temp=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path),".pour-"+Guid.NewGuid().ToString("N")+".tmp");
+        bool created=false;
+        try {
+        using(var stream=new System.IO.FileStream(temp,System.IO.FileMode.CreateNew,System.IO.FileAccess.Write,System.IO.FileShare.None))
+        using(var writer=new System.IO.StreamWriter(stream,new System.Text.UTF8Encoding(false))) {
+            created=true;
+            Action<int,string> pair=(code,value)=>{writer.WriteLine(code.ToString(culture));writer.WriteLine(value);};
+            pair(0,"SECTION");pair(2,"HEADER");pair(9,"$ACADVER");pair(1,"AC1015");
+            pair(9,"$INSUNITS");pair(70,unitCode.ToString(culture));pair(0,"ENDSEC");
+            pair(0,"SECTION");pair(2,"ENTITIES");
+            for(int i=0;i<current.Length;i++) {
+                var c=current[i];
+                pair(0,"LWPOLYLINE");pair(5,(i+256).ToString("X",culture));
+                pair(100,"AcDbEntity");pair(8,sourceLayer);pair(100,"AcDbPolyline");
+                pair(90,c.Points.Length.ToString(culture));pair(70,"1");
+                foreach(var p in c.Points) {pair(10,p.X.ToString("R",culture));pair(20,p.Y.ToString("R",culture));}
+            }
+            pair(0,"ENDSEC");pair(0,"EOF");
+        }
+        var check=new DxfInspectorSession(temp,sourceLayer,unitCode,sagitta*InchesPerUnit,tolerance*InchesPerUnit,clearance*InchesPerUnit,budget,workers,CancellationToken.None);
+        if(!check.CanExport||check.Count!=Count) throw new InvalidOperationException("Staged DXF failed validation.");
+        for(int i=0;i<Count;i++) {
+            var a=current[i].Points; var b=check.current[i].Points;
+            if(a.Length!=b.Length) throw new InvalidOperationException("Staged DXF vertex count changed.");
+            for(int j=0;j<a.Length;j++) if(a[j].X!=b[j].X||a[j].Y!=b[j].Y) throw new InvalidOperationException("Staged DXF coordinates changed.");
+        }
+        System.IO.File.Move(temp,path);
+        } finally { if(created&&System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
+    }
+    private void Commit(DxfContourAnalysis.Result[] next,CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        var findings=DxfContourRelationships.Check(next,clearance);
+        token.ThrowIfCancellationRequested();
+        current=next; relationships=findings;
+    }
+    /// <summary>Restore normalized original contours without optional repairs.</summary>
+    public void Reset(CancellationToken token) {
+        Commit(DxfBatchAnalysis.Run(source,sagitta,tolerance,budget,false,workers,token),token);
+    }
+    /// <summary>Attempt every supported repair, then validate the entire layer.</summary>
+    public void FixAll(CancellationToken token) {
+        Commit(DxfBatchAnalysis.Run(source,sagitta,tolerance,budget,true,workers,token),token);
+    }
+    /// <summary>Repair one contour from its original source and recheck its neighbors.</summary>
+    public void FixSelected(int index,CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        var next=(DxfContourAnalysis.Result[])current.Clone();
+        next[index]=DxfContourAnalysis.Analyze(source[index],sagitta,tolerance,budget,true);
+        Commit(next,token);
+    }
+}
+
+
+
+
+
+
+/// <summary>Read-only contour canvas. All methods must run on the UI thread.
+/// Original and current geometry share one viewport and physical scale.</summary>
+public sealed class DxfInspectorView : Control {
+    private DxfArcGeometry.Point[][] original = new DxfArcGeometry.Point[0][];
+    private DxfContourAnalysis.Result[] current = new DxfContourAnalysis.Result[0];
+    private double minX,minY,maxX,maxY;
+    private int selected=-1;
+    private double zoom=1,panX,panY;
+    private Point dragStart;
+    private bool dragging;
+    private Point down;
+    public event Action<int> ContourSelected;
+    public void Fit() { zoom=1; panX=panY=0; Invalidate(); }
+    protected override void OnMouseWheel(MouseEventArgs e) {
+        base.OnMouseWheel(e);
+        double next=Math.Max(0.25,Math.Min(64,zoom*Math.Pow(1.2,e.Delta/120.0)));
+        double ratio=next/zoom;
+        panX=e.X-12-(e.X-12-panX)*ratio;
+        double anchor=ClientSize.Height-12-e.Y;
+        panY=anchor-(anchor-panY)*ratio;
+        zoom=next; Invalidate();
+    }
+    protected override void OnMouseDown(MouseEventArgs e) {
+        base.OnMouseDown(e); Focus();
+        if(e.Button==MouseButtons.Left||e.Button==MouseButtons.Middle) { dragging=true; down=dragStart=e.Location; Capture=true; }
+    }
+    protected override void OnMouseMove(MouseEventArgs e) {
+        base.OnMouseMove(e);
+        if(!dragging) return;
+        panX+=e.X-dragStart.X; panY-=e.Y-dragStart.Y; dragStart=e.Location; Invalidate();
+    }
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); bool click=dragging&&e.Button==MouseButtons.Left&&Math.Abs(e.X-down.X)<=3&&Math.Abs(e.Y-down.Y)<=3; dragging=false; Capture=false; if(click) Pick(e.Location); }
+    protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if(!Capture) dragging=false; }
+    private string mode="Overlay";
+    public DxfInspectorView() {
+        SetStyle(ControlStyles.Selectable,true); TabStop=true;
+        DoubleBuffered=true;
+        ResizeRedraw=true;
+        BackColor=Color.FromArgb(24,35,44);
+    }
+    public void LoadOriginal(DxfInspectorSession session) {
+        original=new DxfArcGeometry.Point[session.Count][];
+        for(int i=0;i<original.Length;i++) original[i]=session.GetContour(i).Points;
+        RefreshResults(session);
+    }
+    public void RefreshResults(DxfInspectorSession session) {
+        if(session.Count!=original.Length) throw new ArgumentException("Contour count changed.");
+        current=new DxfContourAnalysis.Result[session.Count];
+        minX=minY=double.PositiveInfinity; maxX=maxY=double.NegativeInfinity;
+        for(int i=0;i<current.Length;i++) {
+            current[i]=session.GetContour(i);
+            Include(original[i]); Include(current[i].Points);
+        }
+        Invalidate();
+    }
+    private void Include(DxfArcGeometry.Point[] points) {
+        foreach(var p in points) {
+            if(double.IsNaN(p.X)||double.IsInfinity(p.X)||double.IsNaN(p.Y)||double.IsInfinity(p.Y)) continue;
+            minX=Math.Min(minX,p.X); minY=Math.Min(minY,p.Y);
+            maxX=Math.Max(maxX,p.X); maxY=Math.Max(maxY,p.Y);
+        }
+    }
+    public void SetView(string value,int index) {
+        if(value!="Original"&&value!="Repaired"&&value!="Overlay") throw new ArgumentException("Unknown view.");
+        mode=value; selected=index; Invalidate();
+    }
+    private void Pick(Point mouse) {
+        if(current.Length==0||double.IsInfinity(minX)||ClientSize.Width<=24||ClientSize.Height<=24) return;
+        double scale=zoom*Math.Min((ClientSize.Width-24)/Math.Max(maxX-minX,1e-12),(ClientSize.Height-24)/Math.Max(maxY-minY,1e-12));
+        if(scale<=0||double.IsInfinity(scale)||double.IsNaN(scale)) return;
+        double x=(mouse.X-12-panX)/scale+minX,y=(ClientSize.Height-12-panY-mouse.Y)/scale+minY;
+        int best=-1; double distance=6/scale;
+        for(int i=0;i<current.Length;i++) {
+            var p=mode=="Original"?original[i]:current[i].Points;
+            for(int j=1;j<p.Length;j++) {
+                double dx=p[j].X-p[j-1].X,dy=p[j].Y-p[j-1].Y;
+                double len=dx*dx+dy*dy;
+                double t=len==0?0:Math.Max(0,Math.Min(1,((x-p[j-1].X)*dx+(y-p[j-1].Y)*dy)/len));
+                double a=x-p[j-1].X-t*dx,b=y-p[j-1].Y-t*dy;
+                double d=Math.Sqrt(a*a+b*b);
+                if(d<distance){distance=d;best=i;}
+            }
+        }
+        if(best>=0&&ContourSelected!=null) ContourSelected(best);
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        base.OnPaint(e);
+        if(current.Length==0||double.IsInfinity(minX)||ClientSize.Width<=24||ClientSize.Height<=24) return;
+        double w=Math.Max(maxX-minX,1e-12),h=Math.Max(maxY-minY,1e-12);
+        double scale=zoom*Math.Min((ClientSize.Width-24)/w,(ClientSize.Height-24)/h);
+        if(double.IsInfinity(scale)||double.IsNaN(scale)||scale<=0) return;
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        for(int i=0;i<current.Length;i++) {
+            var r=current[i];
+            Color color=r.Disposition=="Rejected"?Color.Tomato:r.Disposition=="Repaired"?Color.Gold:Color.MediumSeaGreen;
+            if(mode=="Original"||mode=="Overlay") Draw(e.Graphics,original[i],scale,mode=="Overlay"?Color.SlateGray:color,i==selected,false,mode=="Overlay");
+            if(mode!="Original") Draw(e.Graphics,r.Points,scale,color,i==selected,r.Disposition!="Rejected",false);
+        }
+    }
+    private void Draw(Graphics g,DxfArcGeometry.Point[] points,double scale,Color color,bool highlight,bool close,bool dashed) {
+        if(points.Length<2) return;
+        var screen=new PointF[points.Length];
+        for(int i=0;i<points.Length;i++) {
+            double x=12+panX+(points[i].X-minX)*scale,y=ClientSize.Height-12-panY-(points[i].Y-minY)*scale;
+            if(double.IsNaN(x)||double.IsInfinity(x)||double.IsNaN(y)||double.IsInfinity(y)) return;
+            screen[i]=new PointF((float)x,(float)y);
+        }
+        using(var pen=new Pen(color,highlight?3f:1.4f)) {
+            if(dashed) pen.DashStyle=DashStyle.Dash;
+            if(close&&screen.Length>=3) g.DrawPolygon(pen,screen); else g.DrawLines(pen,screen);
+        }
+    }
+}
+
+
+
+
+
+
+/// <summary>Prototype modal inspector. Operations are serialized on the UI thread;
+/// the session performs bulk geometry work using its bounded worker pool.</summary>
+public sealed class DxfInspectorDialog : Form {
+    private readonly DxfInspectorSession session;
+    private readonly DxfInspectorView canvas=new DxfInspectorView();
+    private readonly ListBox list=new ListBox();
+    private readonly TextBox details=new TextBox();
+    private readonly Label status=new Label();
+    private readonly ComboBox mode=new ComboBox();
+    private readonly Button export=new Button(), cancel=new Button();
+    private CancellationTokenSource operation;
+    private readonly Button selected=new Button(), all=new Button(), reset=new Button(), proceed=new Button();
+    public DxfInspectorDialog(DxfInspectorSession value) {
+        if(value==null) throw new ArgumentNullException("value");
+        session=value;
+        Text="DXF Geometry Inspector — development preview";
+        Size=new Size(1000,700); MinimumSize=new Size(720,480);
+        StartPosition=FormStartPosition.CenterParent;
+        var toolbar=new FlowLayoutPanel { Dock=DockStyle.Top,Height=42,WrapContents=false };
+        selected.Text="Fix Selected"; all.Text="Fix All"; reset.Text="Reset";
+        proceed.Text="Continue"; proceed.AutoSize=true;
+        selected.AutoSize=all.AutoSize=reset.AutoSize=true;
+        mode.DropDownStyle=ComboBoxStyle.DropDownList;
+        mode.Items.AddRange(new object[]{"Original","Repaired","Overlay"}); mode.SelectedIndex=2;
+        var fit=new Button { Text="Fit",AutoSize=true };
+        fit.Click+=(s,e)=>canvas.Fit();
+        export.Text="Export repaired DXF"; export.AutoSize=true;
+        export.Click+=(s,e)=>{using(var save=new SaveFileDialog { Filter="DXF drawing (*.dxf)|*.dxf", DefaultExt="dxf", AddExtension=true, OverwritePrompt=true }) { if(save.ShowDialog(this)==DialogResult.OK) Execute(()=>session.Export(save.FileName)); }};
+        cancel.Text="Cancel operation"; cancel.AutoSize=true; cancel.Enabled=false;
+        cancel.Click+=(s,e)=>{if(operation!=null) operation.Cancel();};
+        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,proceed,cancel});
+        FormClosing+=(s,e)=>{if(operation!=null){operation.Cancel();e.Cancel=true;}};
+        var split=new SplitContainer { Dock=DockStyle.Fill,Orientation=Orientation.Vertical };
+        canvas.Dock=DockStyle.Fill; split.Panel1.Controls.Add(canvas);
+        list.Dock=DockStyle.Top; list.Height=220;
+        details.Dock=DockStyle.Fill; details.Multiline=true; details.ReadOnly=true; details.ScrollBars=ScrollBars.Vertical;
+        split.Panel2.Controls.Add(details); split.Panel2.Controls.Add(list);
+        status.Dock=DockStyle.Bottom; status.Height=28;
+        Controls.Add(split); Controls.Add(toolbar); Controls.Add(status);
+        canvas.LoadOriginal(session);
+        canvas.ContourSelected+=i=>{if(operation==null&&i>=0&&i<list.Items.Count) list.SelectedIndex=i;};
+        selected.Click+=(s,e)=>{int index=list.SelectedIndex; RunRepair(t=>session.FixSelected(index,t));};
+        all.Click+=(s,e)=>RunRepair(t=>session.FixAll(t));
+        reset.Click+=(s,e)=>RunRepair(t=>session.Reset(t));
+        proceed.Click+=(s,e)=>{if(session.CanExport){DialogResult=DialogResult.OK;Close();}};
+        list.SelectedIndexChanged+=(s,e)=>ShowSelection();
+        mode.SelectedIndexChanged+=(s,e)=>ShowSelection();
+        RefreshState();
+    }
+    private async void RunRepair(Action<CancellationToken> action) {
+        if(operation!=null) return;
+        operation=new CancellationTokenSource();
+        var token=operation.Token;
+        selected.Enabled=all.Enabled=reset.Enabled=export.Enabled=proceed.Enabled=list.Enabled=mode.Enabled=false;
+        cancel.Enabled=true; UseWaitCursor=true; status.Text="Analyzing geometry...";
+        try {
+            await System.Threading.Tasks.Task.Run(()=>action(token),token);
+        } catch(OperationCanceledException) {
+            // Session transactions preserve the previous state on cancellation.
+        } catch(Exception ex) {
+            MessageBox.Show(this,ex.Message,"Geometry operation failed",MessageBoxButtons.OK,MessageBoxIcon.Error);
+        } finally {
+            operation.Dispose(); operation=null;
+            cancel.Enabled=false; UseWaitCursor=false;
+            all.Enabled=reset.Enabled=list.Enabled=mode.Enabled=true;
+            RefreshState();
+        }
+    }
+    private void Execute(Action action) {
+        UseWaitCursor=true;
+        try { action(); RefreshState(); }
+        catch(Exception ex) { MessageBox.Show(this,ex.Message,"Geometry operation failed",MessageBoxButtons.OK,MessageBoxIcon.Error); }
+        finally { UseWaitCursor=false; }
+    }
+    private void RefreshState() {
+        int previous=list.SelectedIndex,valid=0,repaired=0,rejected=0;
+        list.BeginUpdate();
+        try {
+            list.Items.Clear();
+            for(int i=0;i<session.Count;i++) {
+                var c=session.GetContour(i);
+                list.Items.Add(c.Handle+" — "+c.Disposition);
+                if(c.Disposition=="Accepted") valid++; else if(c.Disposition=="Repaired") repaired++; else rejected++;
+            }
+            if(session.Count>0) list.SelectedIndex=Math.Max(0,Math.Min(previous,session.Count-1));
+        } finally {list.EndUpdate();}
+        canvas.RefreshResults(session);
+        status.Text=string.Format("Valid: {0}   Repaired: {1}   Rejected: {2}   Layer validation: {3}",valid,repaired,rejected,session.CanExport?"passed":"blocked");
+        proceed.Enabled=session.CanExport; export.Enabled=session.CanExport;
+        ShowSelection();
+    }
+    private void ShowSelection() {
+        int i=list.SelectedIndex;
+        selected.Enabled=i>=0;
+        canvas.SetView((string)mode.SelectedItem,i);
+        if(i<0){details.Clear();return;}
+        var c=session.GetContour(i);
+        var lines=new System.Collections.Generic.List<string>(c.Diagnostics);
+        foreach(var r in session.GetRelationships())
+            if(r.First==i||r.Second==i) lines.Add(r.Kind+" — contour indices "+r.First+", "+r.Second);
+        details.Lines=lines.ToArray();
+    }
+}
+
+'@
+        }
+        $workers=[Math]::Max(1,[Math]::Min(16,[Math]::Floor([Environment]::ProcessorCount*0.75)))
+        $session=New-Object DxfInspectorSession -ArgumentList $fields['Source'].Text,$dxfOptions.Layer,([int]$dxfOptions.Units),0.00005,0.00005,0.02,100000,([int]$workers),([Threading.CancellationToken]::None)
+        $inspector=New-Object DxfInspectorDialog -ArgumentList $session
+        try {if ($inspector.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK) {return}} finally {$inspector.Dispose()}
+        $inspectorPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-inspector-'+[guid]::NewGuid().ToString('N')+'.dxf')
+        $session.Export($inspectorPath)
+        $argsList+=@('-SourcePath',$inspectorPath,'-SourceMode','Shapes','-DxfLayer',$dxfOptions.Layer,'-DxfSide',$dxfOptions.Side,'-DxfUnits','0','-DisableDxfRepair')
+        Add-LogLine 'Inspector geometry validated; merging staged repaired contours.'
       } else {
       $argsList+=@('-SourcePath',$fields['Source'].Text,'-SourceMode',$mode.SelectedItem.ToString())
       if ($layerOverride.Checked) {$argsList+=@('-TargetLayer',$layer.Value.ToString())}
@@ -823,7 +1898,7 @@ $run.Add_Click({
   }
   # Restore mode-dependent states on success, validation failure or child failure.
   finally {
-    foreach ($tempPath in @($optionsPath,$preferencesPath)) {
+    foreach ($tempPath in @($optionsPath,$preferencesPath,$inspectorPath)) {
       if ($tempPath) {Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue}
     }
     foreach ($control in $controlStates.Keys) {
