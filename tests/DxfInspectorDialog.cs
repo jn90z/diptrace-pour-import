@@ -43,6 +43,7 @@ public sealed class DxfInspectorDialog : Form {
         status.Dock=DockStyle.Bottom; status.Height=28;
         Controls.Add(split); Controls.Add(toolbar); Controls.Add(status);
         canvas.LoadOriginal(session);
+        canvas.ContourSelected+=i=>{if(operation==null&&i>=0&&i<list.Items.Count) list.SelectedIndex=i;};
         selected.Click+=(s,e)=>{int index=list.SelectedIndex; RunRepair(t=>session.FixSelected(index,t));};
         all.Click+=(s,e)=>RunRepair(t=>session.FixAll(t));
         reset.Click+=(s,e)=>RunRepair(t=>session.Reset(t));
