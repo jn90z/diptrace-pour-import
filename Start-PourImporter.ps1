@@ -1228,7 +1228,33 @@ public static class DxfContourAnalysis {
                     double length=vx*vx+vy*vy;
                     double projection=length>0?(tx*vx+ty*vy)/length:-1;
                     double cross=Math.Abs(vx*ty-vy*tx);
-                    if(start.X==repeat.X&&start.Y==repeat.Y&&projection>0&&projection<=1&&cross<=1e-10*Math.Sqrt(length)*Math.Sqrt(tx*tx+ty*ty)) {
+                    bool retraced=projection>0&&projection<=1&&cross<=1e-10*Math.Sqrt(length)*Math.Sqrt(tx*tx+ty*ty);
+                    // A terminal tail may follow the incoming tessellated arc.
+                    // Require the entire straight tail to remain within a narrow
+                    // corridor of the completed boundary, not merely its endpoint.
+                    double corridor=3*tolerance;
+                    if(!retraced&&start.X==repeat.X&&start.Y==repeat.Y) {
+                        double tailLength=Math.Sqrt(tx*tx+ty*ty);
+                        double steps=Math.Ceiling(tailLength/corridor);
+                        if(steps>=1&&steps<=100000) {
+                            int samples=(int)steps;
+                            retraced=true;
+                            for(int k=1;k<=samples&&retraced;k++) {
+                                double x=start.X+tx*k/samples,y=start.Y+ty*k/samples;
+                                double best=double.PositiveInfinity;
+                                for(int j=n-3;j>=0;j--) {
+                                    var a=points[j]; var b=points[j+1];
+                                    double dx=b.X-a.X,dy=b.Y-a.Y,l=dx*dx+dy*dy;
+                                    double t=l==0?0:Math.Max(0,Math.Min(1,((x-a.X)*dx+(y-a.Y)*dy)/l));
+                                    double px=x-a.X-t*dx,py=y-a.Y-t*dy;
+                                    best=Math.Min(best,px*px+py*py);
+                                    if(best<=corridor*corridor) break;
+                                }
+                                if(best>corridor*corridor) retraced=false;
+                            }
+                        }
+                    }
+                    if(start.X==repeat.X&&start.Y==repeat.Y&&retraced) {
                         var ring=new DxfArcGeometry.Point[n-2];
                         Array.Copy(points,ring,ring.Length);
                         if(DxfRingValidator.Validate(ring).Length==0) {
