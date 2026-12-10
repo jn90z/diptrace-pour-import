@@ -7,6 +7,7 @@ $names=@('DxfPolylineReader','DxfArcGeometry','DxfContourBuilder','DxfRingValida
 Add-Type -Path ($names | ForEach-Object {Join-Path $PSScriptRoot ($_+'.cs')})
 $p=[IO.Path]::GetTempFileName()
 $t=[Threading.CancellationToken]::None
+$out=$p+'.dxf'
 try {
   [IO.File]::WriteAllLines($p,[string[]]@('0','SECTION','2','ENTITIES',
     '0','LWPOLYLINE','5','A1','8','POURS','90','4','70','1','10','0','20','0','10','1','20','0','10','1','20','1','10','0','20','1',
@@ -33,5 +34,15 @@ try {
     if(!$caught -or !$s.CanExport){throw 'Cancellation changed session'}
   } finally {$cancel.Dispose()}
   if((Get-FileHash $p).Hash -ne $hash){throw 'Source changed'}
+  $s.Export($out)
+  $round=New-Object DxfInspectorSession -ArgumentList $out,'POURS',0,0.00005,0.00005,0.02,10000,1,$t
+  if(!$round.CanExport -or $round.Count -ne $s.Count -or $round.InchesPerUnit -ne $s.InchesPerUnit){throw 'Export round trip failed'}
+  for($i=0;$i -lt $s.Count;$i++){
+    if(($round.GetContour($i).Points|ConvertTo-Json -Depth 5 -Compress) -cne ($s.GetContour($i).Points|ConvertTo-Json -Depth 5 -Compress)){throw 'Export geometry changed'}
+  }
+  $exportHash=(Get-FileHash $out).Hash
+  $caught=$false
+  try {$s.Export($out)} catch {$caught=$true}
+  if(!$caught -or (Get-FileHash $out).Hash -ne $exportHash){throw 'Existing export overwritten'}
   Write-Host 'Inspector session regression passed.'
-} finally {Remove-Item -LiteralPath $p -Force}
+} finally {Remove-Item -LiteralPath $p,$out -Force -ErrorAction SilentlyContinue}
