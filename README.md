@@ -8,6 +8,12 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 [Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [GUI options](#gui-options) · [Changelog](CHANGELOG.md)
 
+## v1.5.0 development preview
+
+The feature branch contains experimental ASCII DXF layer discovery, lightweight polyline conversion, adaptive bulge tessellation, local contour repair and concurrent contour analysis. These components are not yet connected to the GUI or merge engine. The supported workflow below remains v1.4.0.
+
+See [DXF import design](docs/DXF-IMPORT-DESIGN.md) for architecture, repair policy and planned regression coverage. No additional runtime dependencies are planned.
+
 ## Features
 
 Automatic net assignment and sequential priorities are enabled by default in both interfaces. Explicit opt-out switches remain available.
