@@ -950,6 +950,37 @@ using System.Collections.Generic;
 // Angles are radians. These routines produce evidence, not exported copper boundaries.
 /// <summary>Stateless geometry operations; coordinates use the caller's consistent units.</summary>
 public static class PourGeometryV2 {
+  /// <summary>Prepared numeric evidence for a single pour. Arrays are owned by
+  /// the caller and must not be modified during evaluation.</summary>
+  public sealed class PourEvidenceJob {
+    private readonly double[] polygon,segments,centers;
+    private readonly bool[] endpoints;
+    private readonly CoverageJob[] pads;
+    public PourEvidenceJob(double[] polygon,double[] segments,bool[] endpoints,double[] centers,CoverageJob[] pads) {
+      this.polygon=polygon;this.segments=segments;this.endpoints=endpoints;this.centers=centers;this.pads=pads;
+    }
+    public PourEvidenceResult Evaluate() {
+      return new PourEvidenceResult(RouteBatch(polygon,segments,endpoints,1),DepthBatch(polygon,centers,1),CoverageBatch(polygon,pads,1));
+    }
+  }
+  /// <summary>Indexed numeric results; scoring and XML remain on the caller thread.</summary>
+  public sealed class PourEvidenceResult {
+    public readonly double[] Routes,Depths,Coverages;
+    internal PourEvidenceResult(double[] routes,double[] depths,double[] coverages) {
+      Routes=routes;Depths=depths;Coverages=coverages;
+    }
+  }
+  /// <summary>Schedule independent pours with one bounded parallel loop.
+  /// Inner kernels are sequential to avoid oversubscription.</summary>
+  public static PourEvidenceResult[] EvaluatePours(PourEvidenceJob[] jobs,int workers) {
+    if(workers<1||workers>16) throw new ArgumentOutOfRangeException("workers");
+    var results=new PourEvidenceResult[jobs.Length];
+    Action<int> evaluate=i=>results[i]=jobs[i].Evaluate();
+    if(workers==1||jobs.Length<2) {for(int i=0;i<jobs.Length;i++) evaluate(i);}
+    else System.Threading.Tasks.Parallel.For(0,jobs.Length,new System.Threading.Tasks.ParallelOptions {MaxDegreeOfParallelism=workers},evaluate);
+    return results;
+  }
+
   /// <summary>Immutable-by-contract coverage job prepared on the calling thread.</summary>
   public sealed class CoverageJob {
     private readonly double[] samples;
