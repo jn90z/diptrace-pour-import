@@ -950,6 +950,30 @@ using System.Collections.Generic;
 // Angles are radians. These routines produce evidence, not exported copper boundaries.
 /// <summary>Stateless geometry operations; coordinates use the caller's consistent units.</summary>
 public static class PourGeometryV2 {
+  /// <summary>Immutable-by-contract coverage job prepared on the calling thread.</summary>
+  public sealed class CoverageJob {
+    private readonly double[] samples;
+    private readonly double x,y,angle,constant;
+    private readonly bool mirror,transformed;
+    public CoverageJob(double value) {constant=value;}
+    public CoverageJob(double[] points) {samples=points;}
+    public CoverageJob(double[] points,double cx,double cy,double rotation,bool mirrored) {
+      samples=points;x=cx;y=cy;angle=rotation;mirror=mirrored;transformed=true;
+    }
+    public double Evaluate(double[] polygon) {
+      if(samples==null) return constant;
+      return transformed?CoverageTransformed(polygon,samples,x,y,angle,mirror):Coverage(polygon,samples);
+    }
+  }
+  /// <summary>Evaluate prepared coverage jobs without touching PowerShell objects.</summary>
+  public static double[] CoverageBatch(double[] polygon,CoverageJob[] jobs,int workers) {
+    var result=new double[jobs.Length];
+    Action<int> evaluate=i=>result[i]=jobs[i].Evaluate(polygon);
+    if(workers<=1||jobs.Length<64) {for(int i=0;i<jobs.Length;i++) evaluate(i);}
+    else System.Threading.Tasks.Parallel.For(0,jobs.Length,new System.Threading.Tasks.ParallelOptions {MaxDegreeOfParallelism=workers},evaluate);
+    return result;
+  }
+
   /// <summary>Compute independent pad center depths without shared mutable state.</summary>
   public static double[] DepthBatch(double[] xy,double[] centers,int workers) {
     if(centers.Length%2!=0) throw new ArgumentException("Pad center array mismatch");
@@ -1580,33 +1604,35 @@ function Get-PadEdgeDepth($vertices,$pad) {
 .OUTPUTS
     Double fraction, or -1 when coverage cannot be estimated.
 #>
-function Get-PadCoverage($vertices,$pad,$xs,$ys) {
+function Get-PadCoverage($vertices,$pad,$xs,$ys,[switch]$Prepare) {
   $p=$pad.Surface
   # Compound coverage is available only when every constituent shape is supported.
   if ($p -and $p.CoverageTemplate.HasTerminals) {
     $ct=$p.CoverageTemplate
-    if (-not $script:compiledGeometry -or -not $ct.CompoundSamples) {return -1.0}
+    if (-not $script:compiledGeometry -or -not $ct.CompoundSamples) {if ($Prepare) {return (New-Object 'PourGeometryV2+CoverageJob' -ArgumentList ([double]-1))}; return -1.0}
     $radius=$ct.CompoundRadius
-    if ($pad.X+$radius -lt $xs.Minimum -or $pad.X-$radius -gt $xs.Maximum -or $pad.Y+$radius -lt $ys.Minimum -or $pad.Y-$radius -gt $ys.Maximum) {return 0.0}
+    if ($pad.X+$radius -lt $xs.Minimum -or $pad.X-$radius -gt $xs.Maximum -or $pad.Y+$radius -lt $ys.Minimum -or $pad.Y-$radius -gt $ys.Maximum) {if ($Prepare) {return (New-Object 'PourGeometryV2+CoverageJob' -ArgumentList ([double]0))}; return 0.0}
     Update-PolygonCache $vertices
+    if ($Prepare) {return [PourGeometryV2+CoverageJob]::new($ct.CompoundSamples,$pad.X,$pad.Y,$p.Angle,$p.MirrorX)}
     return [PourGeometryV2]::CoverageTransformed($script:lastXY,$ct.CompoundSamples,$pad.X,$pad.Y,$p.Angle,$p.MirrorX)
   }
   if ($p -and $p.Shape -eq 'Polygon') {
     $ct=$p.CoverageTemplate
-    if (-not $script:compiledGeometry -or -not $ct.PolygonSamples) {return -1.0}
+    if (-not $script:compiledGeometry -or -not $ct.PolygonSamples) {if ($Prepare) {return (New-Object 'PourGeometryV2+CoverageJob' -ArgumentList ([double]-1))}; return -1.0}
     $cx=$pad.X+$p.DeltaX; $cy=$pad.Y+$p.DeltaY
     $radius=$ct.PolygonRadius
-    if ($cx+$radius -lt $xs.Minimum -or $cx-$radius -gt $xs.Maximum -or $cy+$radius -lt $ys.Minimum -or $cy-$radius -gt $ys.Maximum) {return 0.0}
+    if ($cx+$radius -lt $xs.Minimum -or $cx-$radius -gt $xs.Maximum -or $cy+$radius -lt $ys.Minimum -or $cy-$radius -gt $ys.Maximum) {if ($Prepare) {return (New-Object 'PourGeometryV2+CoverageJob' -ArgumentList ([double]0))}; return 0.0}
     Update-PolygonCache $vertices
+    if ($Prepare) {return [PourGeometryV2+CoverageJob]::new($ct.PolygonSamples,$cx,$cy,$p.Angle,$p.MirrorX)}
     return [PourGeometryV2]::CoverageTransformed($script:lastXY,$ct.PolygonSamples,$cx,$cy,$p.Angle,$p.MirrorX)
   }
-  if (-not $p -or $p.W -le 0 -or $p.H -le 0 -or $p.Shape -notin @('Rectangle','Ellipse','Obround')) {return -1.0}
+  if (-not $p -or $p.W -le 0 -or $p.H -le 0 -or $p.Shape -notin @('Rectangle','Ellipse','Obround')) {if ($Prepare) {return (New-Object 'PourGeometryV2+CoverageJob' -ArgumentList ([double]-1))}; return -1.0}
   if (-not $p.PSObject.Properties['CoverageTemplate']) {throw 'Missing shared coverage template'}
   $ct=$p.CoverageTemplate
   $cx=$pad.X+$p.DeltaX
   $cy=$pad.Y+$p.DeltaY
   $radius=[Math]::Sqrt($p.W*$p.W+$p.H*$p.H)/2
-  if ($cx+$radius -lt $xs.Minimum -or $cx-$radius -gt $xs.Maximum -or $cy+$radius -lt $ys.Minimum -or $cy-$radius -gt $ys.Maximum) {return 0.0}
+  if ($cx+$radius -lt $xs.Minimum -or $cx-$radius -gt $xs.Maximum -or $cy+$radius -lt $ys.Minimum -or $cy-$radius -gt $ys.Maximum) {if ($Prepare) {return (New-Object 'PourGeometryV2+CoverageJob' -ArgumentList ([double]0))}; return 0.0}
   $c=[Math]::Cos($p.Angle); $sn=[Math]::Sin($p.Angle)
   if (-not $ct.PSObject.Properties['CornerRadius']) {
     $corner=0.0
@@ -1627,6 +1653,7 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
       $samples=[PourGeometryV2]::TransformSamples($ct.LocalSamples,$cx,$cy,$p.Angle)
       $pad | Add-Member -NotePropertyName CompiledSamples -NotePropertyValue $samples
     }
+    if ($Prepare) {return [PourGeometryV2+CoverageJob]::new([double[]]$pad.CompiledSamples)}
     return [PourGeometryV2]::Coverage($script:lastXY,$pad.CompiledSamples)
   }
   $total=0; $inside=0
@@ -1650,7 +1677,7 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys) {
       if (Test-Inside $vertices ($cx+$u*$c-$v*$sn) ($cy+$u*$sn+$v*$c)) {$inside++}
     }
   }
-  if ($total -eq 0) {return -1.0}
+  if ($total -eq 0) {if ($Prepare) {return (New-Object 'PourGeometryV2+CoverageJob' -ArgumentList ([double]-1))}; return -1.0}
   return ($inside/[double]$total)
 }
 # Build conservative bounds once. Unsupported pads retain their center evidence.
@@ -1794,8 +1821,16 @@ function Get-SharedPourEvidence($pour) {
     "$($entry.Name): trace length=$(Num $entry.TraceLength); estimated strip area=$(Num $entry.Area); ratline length=$(Num $entry.RatLength); internal ratlines=$($entry.InternalRat); internal trace segments=$($entry.InternalTrace); IDs=$(($entry.Ids | Sort-Object -Unique) -join ',')"
   })
   $unsupportedCoverage=New-Object 'System.Collections.Generic.List[string]'
+  $coverageBatch=$null
+  $coverageIndex=0
+  if ($script:compiledGeometry -and $nearPads.Count -ge 64) {
+    Update-PolygonCache $vertices
+    $jobs=[PourGeometryV2+CoverageJob[]]@(foreach ($pad in $nearPads) {Get-PadCoverage $vertices $pad $xs $ys -Prepare})
+    $workers=if ($MaxThreads -eq 0) {[int][Math]::Max(1,[Math]::Min(16,[Math]::Floor([Environment]::ProcessorCount*0.75)))} else {$MaxThreads}
+    $coverageBatch=[PourGeometryV2]::CoverageBatch($script:lastXY,$jobs,$workers)
+  }
   $coverage=@(foreach ($pad in $nearPads) {
-    $fraction=Get-PadCoverage $vertices $pad $xs $ys
+    $fraction=if ($null -ne $coverageBatch) {$coverageBatch[$coverageIndex]; $coverageIndex++} else {Get-PadCoverage $vertices $pad $xs $ys}
     if ($fraction -lt 0) {
       $shape=if ($pad.Surface) {if ($pad.Surface.CoverageTemplate.HasTerminals) {'compound terminal geometry'} else {$pad.Surface.Shape}} else {'missing stack'}
       $unsupportedCoverage.Add("Coverage unavailable: $($pad.RefDes) padId=$($pad.PadId) $($pad.Name); shape=$shape")
