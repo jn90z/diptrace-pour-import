@@ -1,7 +1,7 @@
 name: Geometry and XML regression
 on:
   push:
-    branches: [main, fix/default-export-settings, gui-features, feature/concurrent-geometry-engine]
+    branches: [main, fix/default-export-settings, gui-features, feature/concurrent-geometry-engine, feature/geometry-inspector]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -33,6 +33,9 @@ jobs:
       - name: DXF concurrent analysis regression
         shell: powershell
         run: .\tests\Test-DxfContourAnalysis.ps1
+      - name: DXF inspector session regression
+        shell: powershell
+        run: .\tests\Test-DxfInspectorSession.ps1
       - name: XML helper regression
         shell: powershell
         run: .\tests\Test-XmlHelpers.ps1
@@ -81,7 +84,7 @@ jobs:
           Write-Host "Static analysis findings: $($findings.Count)"
           if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
       - name: Assemble release candidate ZIP
-        if: github.ref != 'refs/heads/feature/concurrent-geometry-engine'
+        if: github.ref != 'refs/heads/feature/concurrent-geometry-engine' && github.ref != 'refs/heads/feature/geometry-inspector'
         id: package
         shell: powershell
         run: |
@@ -112,7 +115,7 @@ jobs:
           "$hash  $zipName" | Set-Content -Encoding Ascii "$zip.sha256"
           @("artifact=$artifact", "archive=$zip", "checksum=$zip.sha256") | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Upload verified candidate package
-        if: github.ref != 'refs/heads/feature/concurrent-geometry-engine'
+        if: github.ref != 'refs/heads/feature/concurrent-geometry-engine' && github.ref != 'refs/heads/feature/geometry-inspector'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.artifact }}
