@@ -10,8 +10,33 @@ public sealed class DxfInspectorView : Control {
     private DxfContourAnalysis.Result[] current = new DxfContourAnalysis.Result[0];
     private double minX,minY,maxX,maxY;
     private int selected=-1;
+    private double zoom=1,panX,panY;
+    private Point dragStart;
+    private bool dragging;
+    public void Fit() { zoom=1; panX=panY=0; Invalidate(); }
+    protected override void OnMouseWheel(MouseEventArgs e) {
+        base.OnMouseWheel(e);
+        double next=Math.Max(0.25,Math.Min(64,zoom*Math.Pow(1.2,e.Delta/120.0)));
+        double ratio=next/zoom;
+        panX=e.X-12-(e.X-12-panX)*ratio;
+        double anchor=ClientSize.Height-12-e.Y;
+        panY=anchor-(anchor-panY)*ratio;
+        zoom=next; Invalidate();
+    }
+    protected override void OnMouseDown(MouseEventArgs e) {
+        base.OnMouseDown(e); Focus();
+        if(e.Button==MouseButtons.Left||e.Button==MouseButtons.Middle) { dragging=true; dragStart=e.Location; Capture=true; }
+    }
+    protected override void OnMouseMove(MouseEventArgs e) {
+        base.OnMouseMove(e);
+        if(!dragging) return;
+        panX+=e.X-dragStart.X; panY-=e.Y-dragStart.Y; dragStart=e.Location; Invalidate();
+    }
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging=false; Capture=false; }
+    protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if(!Capture) dragging=false; }
     private string mode="Overlay";
     public DxfInspectorView() {
+        SetStyle(ControlStyles.Selectable,true); TabStop=true;
         DoubleBuffered=true;
         ResizeRedraw=true;
         BackColor=Color.FromArgb(24,35,44);
@@ -46,7 +71,7 @@ public sealed class DxfInspectorView : Control {
         base.OnPaint(e);
         if(current.Length==0||double.IsInfinity(minX)||ClientSize.Width<=24||ClientSize.Height<=24) return;
         double w=Math.Max(maxX-minX,1e-12),h=Math.Max(maxY-minY,1e-12);
-        double scale=Math.Min((ClientSize.Width-24)/w,(ClientSize.Height-24)/h);
+        double scale=zoom*Math.Min((ClientSize.Width-24)/w,(ClientSize.Height-24)/h);
         if(double.IsInfinity(scale)||double.IsNaN(scale)||scale<=0) return;
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         for(int i=0;i<current.Length;i++) {
@@ -60,7 +85,7 @@ public sealed class DxfInspectorView : Control {
         if(points.Length<2) return;
         var screen=new PointF[points.Length];
         for(int i=0;i<points.Length;i++) {
-            double x=12+(points[i].X-minX)*scale,y=ClientSize.Height-12-(points[i].Y-minY)*scale;
+            double x=12+panX+(points[i].X-minX)*scale,y=ClientSize.Height-12-panY-(points[i].Y-minY)*scale;
             if(double.IsNaN(x)||double.IsInfinity(x)||double.IsNaN(y)||double.IsInfinity(y)) return;
             screen[i]=new PointF((float)x,(float)y);
         }
