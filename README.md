@@ -1,6 +1,8 @@
 # DipTrace Copper Pour Importer
 
-**Version 1.4.0 | DipTrace 5.3 | Windows PowerShell 5.1**
+**Stable version 1.4.0 | DipTrace 5.3 | Windows PowerShell 5.1**
+
+![Development status: Testing](https://img.shields.io/badge/v1.5.0-currently%20testing-orange)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -10,7 +12,32 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 ## v1.5.0 development preview
 
-Native ASCII DXF import is now connected to the CLI and Windows Forms GUI on the development branch. The initial CLI integration regression passes; the GUI and automatic resource policy still require verification. The stable release remains v1.4.0.
+**Currently testing — pre-release development build, not a published release candidate.**
+
+The next version focuses on a shorter CAD-to-PCB workflow, safer geometry handling and automatic use of available CPU resources without additional runtime dependencies.
+
+| Highlight | Status |
+|---|---|
+| Direct ASCII DXF import, layer discovery and independent copper-side selection | Implemented; CLI regression passed |
+| Adaptive bulge tessellation and conservative minor contour repair | Implemented; synthetic regression passed |
+| Boundary intersection, nesting and near-clearance checks | Implemented; expanded coverage pending |
+| Automatic bounded concurrent DXF analysis | Implemented; initial CI passed |
+| Windows Forms DXF configuration dialog | Implemented; manual Windows testing pending |
+| Concurrent GENA evidence evaluation | In development |
+| End-to-end performance and memory comparison | Pending measurement |
+| Release candidate package | Pending final verification |
+
+The stable release remains v1.4.0. No measured v1.5.0 speedup is claimed.
+
+### Try the development build
+
+[Download the development branch ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/feature/concurrent-geometry-engine.zip) or [browse its source](https://github.com/jn90z/diptrace-pour-import/tree/feature/concurrent-geometry-engine). Extract the archive and launch `Start-PourImporter.ps1` using Windows PowerShell 5.1 as described below. Keep the stable installation separate.
+
+Test on copies, preview first, export to a fresh filename, inspect flagged contours and net assignments, then repour and run DRC/connectivity checks in DipTrace. Start with a known XML import to establish a baseline before testing native DXF. Check [branch CI](https://github.com/jn90z/diptrace-pour-import/actions?query=branch%3Afeature%2Fconcurrent-geometry-engine) before downloading. Do not attach confidential boards or raw logs to public issues; use synthetic reproductions or sanitized diagnostics.
+
+### Code quality and release gates
+
+The development branch retains documented PowerShell functions, embedded C# geometry, deterministic ordered results, input immutability and staged export verification. Synthetic CI covers geometry, scheduling, XML preservation and legacy workflows. Release requires passing regression and static-analysis checks, manual GUI verification, expanded safety tests and measured performance comparisons. Production files, identifiers and raw production logs are excluded from release documentation and fixtures.
 
 ### Native DXF workflow
 
