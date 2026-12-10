@@ -12,7 +12,8 @@ public sealed class DxfInspectorDialog : Form {
     private readonly TextBox details=new TextBox();
     private readonly Label status=new Label();
     private readonly ComboBox mode=new ComboBox();
-    private readonly Button export=new Button();
+    private readonly Button export=new Button(), cancel=new Button();
+    private CancellationTokenSource operation;
     private readonly Button selected=new Button(), all=new Button(), reset=new Button(), proceed=new Button();
     public DxfInspectorDialog(DxfInspectorSession value) {
         if(value==null) throw new ArgumentNullException("value");
@@ -30,7 +31,10 @@ public sealed class DxfInspectorDialog : Form {
         fit.Click+=(s,e)=>canvas.Fit();
         export.Text="Export repaired DXF"; export.AutoSize=true;
         export.Click+=(s,e)=>{using(var save=new SaveFileDialog { Filter="DXF drawing (*.dxf)|*.dxf", DefaultExt="dxf", AddExtension=true, OverwritePrompt=true }) { if(save.ShowDialog(this)==DialogResult.OK) Execute(()=>session.Export(save.FileName)); }};
-        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,proceed});
+        cancel.Text="Cancel operation"; cancel.AutoSize=true; cancel.Enabled=false;
+        cancel.Click+=(s,e)=>{if(operation!=null) operation.Cancel();};
+        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,proceed,cancel});
+        FormClosing+=(s,e)=>{if(operation!=null){operation.Cancel();e.Cancel=true;}};
         var split=new SplitContainer { Dock=DockStyle.Fill,Orientation=Orientation.Vertical };
         canvas.Dock=DockStyle.Fill; split.Panel1.Controls.Add(canvas);
         list.Dock=DockStyle.Top; list.Height=220;
@@ -39,13 +43,32 @@ public sealed class DxfInspectorDialog : Form {
         status.Dock=DockStyle.Bottom; status.Height=28;
         Controls.Add(split); Controls.Add(toolbar); Controls.Add(status);
         canvas.LoadOriginal(session);
-        selected.Click+=(s,e)=>Execute(()=>session.FixSelected(list.SelectedIndex,CancellationToken.None));
-        all.Click+=(s,e)=>Execute(()=>session.FixAll(CancellationToken.None));
-        reset.Click+=(s,e)=>Execute(()=>session.Reset(CancellationToken.None));
+        selected.Click+=(s,e)=>{int index=list.SelectedIndex; RunRepair(t=>session.FixSelected(index,t));};
+        all.Click+=(s,e)=>RunRepair(t=>session.FixAll(t));
+        reset.Click+=(s,e)=>RunRepair(t=>session.Reset(t));
         proceed.Click+=(s,e)=>{if(session.CanExport){DialogResult=DialogResult.OK;Close();}};
         list.SelectedIndexChanged+=(s,e)=>ShowSelection();
         mode.SelectedIndexChanged+=(s,e)=>ShowSelection();
         RefreshState();
+    }
+    private async void RunRepair(Action<CancellationToken> action) {
+        if(operation!=null) return;
+        operation=new CancellationTokenSource();
+        var token=operation.Token;
+        selected.Enabled=all.Enabled=reset.Enabled=export.Enabled=proceed.Enabled=list.Enabled=mode.Enabled=false;
+        cancel.Enabled=true; UseWaitCursor=true; status.Text="Analyzing geometry...";
+        try {
+            await System.Threading.Tasks.Task.Run(()=>action(token),token);
+        } catch(OperationCanceledException) {
+            // Session transactions preserve the previous state on cancellation.
+        } catch(Exception ex) {
+            MessageBox.Show(this,ex.Message,"Geometry operation failed",MessageBoxButtons.OK,MessageBoxIcon.Error);
+        } finally {
+            operation.Dispose(); operation=null;
+            cancel.Enabled=false; UseWaitCursor=false;
+            all.Enabled=reset.Enabled=list.Enabled=mode.Enabled=true;
+            RefreshState();
+        }
     }
     private void Execute(Action action) {
         UseWaitCursor=true;
