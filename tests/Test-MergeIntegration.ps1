@@ -45,6 +45,16 @@ try {
     if ($pts.Count -ne 4 -or [Math]::Abs([double]$pts[0].GetAttribute('X')-1) -gt 1e-8 -or [Math]::Abs([double]$pts[2].GetAttribute('X')-2) -gt 1e-8) {throw 'Incorrect DXF coordinates'}
     if ((Get-FileHash $dxf).Hash -ne $hash -or (Get-FileHash $target).Hash -ne $targetHash) {throw 'DXF import changed input'}
   }
+  # Compare the automatic policy with the sequential reference on identical input.
+  $dxf=Join-Path $dir 'native-1.dxf'
+  $reference=Join-Path $dir 'native-1.dipxml'
+  foreach ($limit in @(0,1,16)) {
+    $dest=Join-Path $dir ('native-workers-'+$limit+'.dipxml')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $dxf -OutputPath $dest -DxfLayer POURS -DxfSide Top -MaxThreads $limit
+    if ($LASTEXITCODE -ne 0) {throw "DXF worker policy failed: $limit"}
+    if ((Get-FileHash $dest).Hash -ne (Get-FileHash $reference).Hash) {throw "DXF worker policy changed exported XML: $limit"}
+  }
+  Write-Host 'PASS: native DXF worker limits preserve identical exported XML'
   Write-Host 'PASS: native DXF units, destination sides and input immutability'
   # A second export must never overwrite an existing verified PCB.
   $outputHash=(Get-FileHash $output).Hash
