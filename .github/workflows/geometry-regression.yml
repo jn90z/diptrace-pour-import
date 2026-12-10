@@ -18,6 +18,9 @@ jobs:
       - name: Concurrent scheduler regression
         shell: powershell
         run: .\tests\Test-ConcurrentPourScheduler.ps1
+      - name: DXF layer discovery regression
+        shell: powershell
+        run: .\tests\Test-DxfLayerReader.ps1
       - name: XML helper regression
         shell: powershell
         run: .\tests\Test-XmlHelpers.ps1
