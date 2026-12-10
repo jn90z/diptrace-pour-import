@@ -12,6 +12,7 @@ public sealed class DxfInspectorDialog : Form {
     private readonly TextBox details=new TextBox();
     private readonly Label status=new Label();
     private readonly ComboBox mode=new ComboBox();
+    private readonly Button export=new Button();
     private readonly Button selected=new Button(), all=new Button(), reset=new Button(), proceed=new Button();
     public DxfInspectorDialog(DxfInspectorSession value) {
         if(value==null) throw new ArgumentNullException("value");
@@ -27,7 +28,9 @@ public sealed class DxfInspectorDialog : Form {
         mode.Items.AddRange(new object[]{"Original","Repaired","Overlay"}); mode.SelectedIndex=2;
         var fit=new Button { Text="Fit",AutoSize=true };
         fit.Click+=(s,e)=>canvas.Fit();
-        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,proceed});
+        export.Text="Export repaired DXF"; export.AutoSize=true;
+        export.Click+=(s,e)=>{using(var save=new SaveFileDialog { Filter="DXF drawing (*.dxf)|*.dxf", DefaultExt="dxf", AddExtension=true, OverwritePrompt=true }) { if(save.ShowDialog(this)==DialogResult.OK) Execute(()=>session.Export(save.FileName)); }};
+        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,proceed});
         var split=new SplitContainer { Dock=DockStyle.Fill,Orientation=Orientation.Vertical };
         canvas.Dock=DockStyle.Fill; split.Panel1.Controls.Add(canvas);
         list.Dock=DockStyle.Top; list.Height=220;
@@ -64,7 +67,7 @@ public sealed class DxfInspectorDialog : Form {
         } finally {list.EndUpdate();}
         canvas.RefreshResults(session);
         status.Text=string.Format("Valid: {0}   Repaired: {1}   Rejected: {2}   Layer validation: {3}",valid,repaired,rejected,session.CanExport?"passed":"blocked");
-        proceed.Enabled=session.CanExport;
+        proceed.Enabled=session.CanExport; export.Enabled=session.CanExport;
         ShowSelection();
     }
     private void ShowSelection() {
