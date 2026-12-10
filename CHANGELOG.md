@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased - v1.5.0 development
+
+### Added
+- Native ASCII DXF import with model-space layer selection, explicit units and independent destination copper side.
+- Interactive Geometry Inspector with original/repaired overlay, zoom, pan, contour selection, diagnostics, selected repair, bulk repair and reset.
+- Bounded concurrent DXF contour processing and cooperative cancellation for repair operations.
+- Staged repaired DXF export with round-trip coordinate verification and no overwrite.
+- Explicit opt-in for intersecting outline warnings; invalid rings and detected nesting remain blocking.
+
+### Improved
+- Adaptive bulge tessellation, bounded endpoint normalization and redundant terminal boundary repair.
+- Layer-wide conflict reporting and modal cancellation handling.
+- Synthetic regression coverage for repair, export, intersection consent and worker determinism.
+
+### Pending release gates
+- Concurrent GENA evidence evaluation, performance measurements, final DipTrace repour/DRC verification and release packaging.
+- Initial inspector hands-on testing completed; expanded synthetic regression passed. Production fixtures and raw logs are not distributed.
+
 ## v1.4.0
 
 - Document GUI options, defaults and mode-specific behavior in the README. Add hover help for the operator controls.
