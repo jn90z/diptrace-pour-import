@@ -25,7 +25,9 @@ public sealed class DxfInspectorDialog : Form {
         selected.AutoSize=all.AutoSize=reset.AutoSize=true;
         mode.DropDownStyle=ComboBoxStyle.DropDownList;
         mode.Items.AddRange(new object[]{"Original","Repaired","Overlay"}); mode.SelectedIndex=2;
-        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,proceed});
+        var fit=new Button { Text="Fit",AutoSize=true };
+        fit.Click+=(s,e)=>canvas.Fit();
+        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,proceed});
         var split=new SplitContainer { Dock=DockStyle.Fill,Orientation=Orientation.Vertical };
         canvas.Dock=DockStyle.Fill; split.Panel1.Controls.Add(canvas);
         list.Dock=DockStyle.Top; list.Height=220;
