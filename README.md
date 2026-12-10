@@ -22,7 +22,9 @@ The next version focuses on a shorter CAD-to-PCB workflow, safer geometry handli
 | Adaptive bulge tessellation and conservative minor contour repair | Implemented; synthetic regression passed |
 | Boundary intersection, nesting and near-clearance checks | Implemented; expanded coverage pending |
 | Automatic bounded concurrent DXF analysis | Implemented; initial CI passed |
-| Windows Forms DXF configuration dialog | Implemented; manual Windows testing pending |
+| Windows Forms DXF configuration and interactive Geometry Inspector | Implemented; initial hands-on test completed |
+| Selected and bulk repair, overlay, zoom, pan and repaired DXF export | Implemented; synthetic session regression passed |
+| Explicit intersecting-outline override | Implemented; synthetic regression passed |
 | Concurrent GENA evidence evaluation | In development |
 | End-to-end performance and memory comparison | Pending measurement |
 | Release candidate package | Pending final verification |
@@ -31,9 +33,9 @@ The stable release remains v1.4.0. No measured v1.5.0 speedup is claimed.
 
 ### Try the development build
 
-[Download the development branch ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/feature/concurrent-geometry-engine.zip) or [browse its source](https://github.com/jn90z/diptrace-pour-import/tree/feature/concurrent-geometry-engine). Extract the archive and launch `Start-PourImporter.ps1` using Windows PowerShell 5.1 as described below. Keep the stable installation separate.
+[Download the development branch ZIP](https://github.com/jn90z/diptrace-pour-import/archive/refs/heads/feature/geometry-inspector.zip) or [browse its source](https://github.com/jn90z/diptrace-pour-import/tree/feature/geometry-inspector). Extract the archive and launch `Start-PourImporter.ps1` using Windows PowerShell 5.1 as described below. Keep the stable installation separate.
 
-Test on copies, preview first, export to a fresh filename, inspect flagged contours and net assignments, then repour and run DRC/connectivity checks in DipTrace. Start with a known XML import to establish a baseline before testing native DXF. Check [branch CI](https://github.com/jn90z/diptrace-pour-import/actions?query=branch%3Afeature%2Fconcurrent-geometry-engine) before downloading. Do not attach confidential boards or raw logs to public issues; use synthetic reproductions or sanitized diagnostics.
+Test on copies, preview first, export to a fresh filename, inspect flagged contours and net assignments, then repour and run DRC/connectivity checks in DipTrace. Start with a known XML import to establish a baseline before testing native DXF. Check [branch CI](https://github.com/jn90z/diptrace-pour-import/actions?query=branch%3Afeature%2Fgeometry-inspector) before downloading. Do not attach confidential boards or raw logs to public issues; use synthetic reproductions or sanitized diagnostics.
 
 ### Code quality and release gates
 
@@ -45,10 +47,11 @@ The development branch retains documented PowerShell functions, embedded C# geom
 2. Select a model-space drawing layer in the DXF settings dialog. A unique recognized copper-pour layer is suggested automatically.
 3. Select Top or Bottom independently of the drawing layer name.
 4. Use declared drawing units or explicitly select units if unspecified.
-5. Leave minor geometry repair enabled unless inspecting the original geometry.
-6. Use preview mode before exporting a new PCB XML, then verify the result in DipTrace.
+5. Inspect the contours in Original, Repaired or Overlay mode. Use Fix Selected or Fix All to repair supported defects, or Reset to restore the initial geometry.
+6. Review diagnostics and layer conflicts. Allow intersecting outlines only when intentional; this does not waive invalid-ring or nesting checks.
+7. Export repaired DXF to a new file, or Continue to the PCB merge. Preview before exporting the PCB XML, then repour and run DRC and connectivity checks in DipTrace.
 
-The initial importer accepts planar LWPOLYLINE contours including bulges. Unsupported selected-layer entities, unresolved invalid rings, intersecting boundaries and nested contours block export. Near-clearance findings are advisory outline distances, not final copper clearance measurements. Native DXF supports Preserve and Manual alignment without additional geometry scaling at this stage.
+The initial importer accepts planar LWPOLYLINE contours including bulges. Unsupported selected-layer entities, unresolved invalid rings and nested contours block export. Intersecting boundaries block by default but can be explicitly acknowledged in the inspector or with `-AllowDxfBoundaryIntersections`. This does not establish final copper clearance. Near-clearance findings are advisory outline distances, not final copper clearance measurements. Native DXF supports Preserve and Manual alignment without additional geometry scaling at this stage.
 
 ```powershell
 .\Merge-DipTracePours.ps1 -TargetPath board.dipxml -SourcePath copper.dxf -OutputPath merged.dipxml -DxfLayer POURS -DxfSide Top -AnalyzeOnly
@@ -82,8 +85,10 @@ See [GitHub Actions](https://github.com/jn90z/diptrace-pour-import/actions) for 
 3. Open Windows PowerShell 5.1 in that directory and launch:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Start-PourImporter.ps1
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\Start-PourImporter.ps1
 ```
+
+For a trusted downloaded archive, unblock the ZIP in Windows Properties before extraction, or run `Get-ChildItem -Recurse -File | Unblock-File` from the extracted application directory. Start a fresh PowerShell process after updating the embedded C# code.
 
 No separate compiler, Python installation or PSScriptAnalyzer installation is required for normal operation. The embedded C# geometry helper has a PowerShell fallback.
 
