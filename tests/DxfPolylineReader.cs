@@ -31,9 +31,10 @@ public static class DxfPolylineReader {
         if (String.IsNullOrWhiteSpace(selectedLayer)) throw new ArgumentException("Select a DXF layer.");
         var output=new List<Contour>();
         var fields=new List<KeyValuePair<int,string>>();
-        bool entities=false,pending=false,eof=false,poly=false;
+        bool entities=false,pending=false,eof=false;
+        string entity=null;
         Action flush=delegate {
-            if (!poly) return;
+            if (entity==null) return;
             string layer="0",handle=""; bool paper=false,closed=false;
             foreach(var f in fields) {
                 if(f.Key==8) layer=f.Value;
@@ -42,6 +43,7 @@ public static class DxfPolylineReader {
                 if(f.Key==410 && !f.Value.Equals("Model",StringComparison.OrdinalIgnoreCase)) paper=true;
             }
             if(paper || !layer.Equals(selectedLayer,StringComparison.OrdinalIgnoreCase)) return;
+            if(entity!="LWPOLYLINE") throw new NotSupportedException("Unsupported selected-layer entity: "+entity+" ("+handle+")");
             var vertices=new List<Vertex>();
             double x=0,y=0,b=0; bool hasX=false,hasY=false;
             int declared=-1;
@@ -79,12 +81,12 @@ public static class DxfPolylineReader {
                     entities=value=="ENTITIES"; pending=false; continue;
                 }
                 if(code==0) {
-                    flush(); fields.Clear(); poly=false;
+                    flush(); fields.Clear(); entity=null;
                     if(value=="SECTION") { pending=true; entities=false; }
                     else if(value=="ENDSEC") entities=false;
                     else if(value=="EOF") { eof=true; break; }
-                    else poly=entities&&value=="LWPOLYLINE";
-                } else if(poly) fields.Add(new KeyValuePair<int,string>(code,value));
+                    else if(entities) entity=value;
+                } else if(entity!=null) fields.Add(new KeyValuePair<int,string>(code,value));
             }
         }
         if(!eof||entities||pending) throw new FormatException("Incomplete DXF.");
