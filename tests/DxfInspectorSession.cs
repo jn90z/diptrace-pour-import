@@ -49,8 +49,13 @@ public sealed class DxfInspectorSession {
         if(!CanExport) throw new InvalidOperationException("Unresolved geometry blocks export.");
         if(sourceLayer.IndexOfAny(new char[]{'\r','\n'})>=0) throw new InvalidOperationException("Invalid layer name.");
         var culture=System.Globalization.CultureInfo.InvariantCulture;
-        using(var stream=new System.IO.FileStream(path,System.IO.FileMode.CreateNew,System.IO.FileAccess.Write,System.IO.FileShare.None))
+        path=System.IO.Path.GetFullPath(path);
+        string temp=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path),".pour-"+Guid.NewGuid().ToString("N")+".tmp");
+        bool created=false;
+        try {
+        using(var stream=new System.IO.FileStream(temp,System.IO.FileMode.CreateNew,System.IO.FileAccess.Write,System.IO.FileShare.None))
         using(var writer=new System.IO.StreamWriter(stream,new System.Text.UTF8Encoding(false))) {
+            created=true;
             Action<int,string> pair=(code,value)=>{writer.WriteLine(code.ToString(culture));writer.WriteLine(value);};
             pair(0,"SECTION");pair(2,"HEADER");pair(9,"$ACADVER");pair(1,"AC1015");
             pair(9,"$INSUNITS");pair(70,unitCode.ToString(culture));pair(0,"ENDSEC");
@@ -64,6 +69,15 @@ public sealed class DxfInspectorSession {
             }
             pair(0,"ENDSEC");pair(0,"EOF");
         }
+        var check=new DxfInspectorSession(temp,sourceLayer,unitCode,sagitta*InchesPerUnit,tolerance*InchesPerUnit,clearance*InchesPerUnit,budget,workers,CancellationToken.None);
+        if(!check.CanExport||check.Count!=Count) throw new InvalidOperationException("Staged DXF failed validation.");
+        for(int i=0;i<Count;i++) {
+            var a=current[i].Points; var b=check.current[i].Points;
+            if(a.Length!=b.Length) throw new InvalidOperationException("Staged DXF vertex count changed.");
+            for(int j=0;j<a.Length;j++) if(a[j].X!=b[j].X||a[j].Y!=b[j].Y) throw new InvalidOperationException("Staged DXF coordinates changed.");
+        }
+        System.IO.File.Move(temp,path);
+        } finally { if(created&&System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
     }
     private void Commit(DxfContourAnalysis.Result[] next,CancellationToken token) {
         token.ThrowIfCancellationRequested();
