@@ -49,7 +49,7 @@ param(
   [Parameter(ParameterSetName='Import')][string]$DxfLayer,
   [Parameter(ParameterSetName='Import')][ValidateSet(0,1,2,4,5,6,8,9,13)][int]$DxfUnits=0,
   [Parameter(ParameterSetName='Import')][ValidateSet('Top','Bottom')][string]$DxfSide='Top',
-  [Parameter(ParameterSetName='Import')][ValidateRange(1,64)][int]$DxfWorkers=4,
+  [Parameter(ParameterSetName='Import')][Alias('DxfWorkers')][ValidateRange(0,16)][int]$MaxThreads=0,
   [Parameter(ParameterSetName='Import')][switch]$DisableDxfRepair,
   [Parameter(Mandatory,ParameterSetName='Import')][Parameter(Mandatory,ParameterSetName='Update')][string]$OutputPath,
   [Parameter(Mandatory,ParameterSetName='ListPads')][switch]$ListPadOptions,
@@ -3173,7 +3173,9 @@ public static class DxfImportAnalysis {
         public readonly DxfContourAnalysis.Result[] Contours;
         public readonly DxfContourRelationships.Finding[] Relationships;
         public readonly bool CanExport;
-        internal Result(double scale,DxfContourAnalysis.Result[] contours,DxfContourRelationships.Finding[] relationships) {
+        public readonly int WorkerCount;
+        internal Result(double scale,DxfContourAnalysis.Result[] contours,DxfContourRelationships.Finding[] relationships,int workerCount) {
+            WorkerCount=workerCount;
             InchesPerUnit=scale; Contours=contours; Relationships=relationships;
             bool allowed=contours.Length>0;
             foreach(var c in contours) if(c.Disposition=="Rejected") allowed=false;
@@ -3191,17 +3193,21 @@ public static class DxfImportAnalysis {
         cancellation.ThrowIfCancellationRequested();
         double scale=DxfUnits.InchesPerUnit(DxfUnits.Read(path),selectedUnits);
         var contours=DxfPolylineReader.Read(path,layer);
-        var results=DxfBatchAnalysis.Run(contours,sagittaInches/scale,repairInches/scale,maxVertices,repair,workers,cancellation);
+        // Reserve CPU headroom and avoid scheduling more workers than jobs.
+        int limit=workers==0?Math.Max(1,Math.Min(16,(int)Math.Floor(Environment.ProcessorCount*0.75))):workers;
+        int actual=Math.Max(1,Math.Min(limit,contours.Length));
+        var results=DxfBatchAnalysis.Run(contours,sagittaInches/scale,repairInches/scale,maxVertices,repair,actual,cancellation);
         cancellation.ThrowIfCancellationRequested();
         var relationships=DxfContourRelationships.Check(results,clearanceInches/scale);
         cancellation.ThrowIfCancellationRequested();
-        return new Result(scale,results,relationships);
+        return new Result(scale,results,relationships,actual);
     }
 }
 
 '@
   }
-  $analysis=[DxfImportAnalysis]::Run($sourceFull,$DxfLayer,$DxfUnits,0.00005,0.00005,0.020,100000,(-not $DisableDxfRepair),$DxfWorkers,[Threading.CancellationToken]::None)
+  $analysis=[DxfImportAnalysis]::Run($sourceFull,$DxfLayer,$DxfUnits,0.00005,0.00005,0.020,100000,(-not $DisableDxfRepair),$MaxThreads,[Threading.CancellationToken]::None)
+  Report "DXF resource policy: logical processors=$([Environment]::ProcessorCount); requested limit=$MaxThreads; scheduled workers=$($analysis.WorkerCount)"
   foreach ($c in $analysis.Contours) {Report "DXF $($c.Handle): $($c.Disposition) $($c.Diagnostics -join '; ')"}
   foreach ($f in $analysis.Relationships) {Report "DXF relationship $($f.First)/$($f.Second): $($f.Kind); distance=$($f.Distance)"}
   if (-not $analysis.CanExport) {throw 'DXF preflight blocked export. Review diagnostics.'}
