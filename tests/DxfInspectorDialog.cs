@@ -16,6 +16,7 @@ public sealed class DxfInspectorDialog : Form {
     private CancellationTokenSource operation;
     private bool closePending;
     private readonly Button closeInspector=new Button();
+    private readonly CheckBox allowOverlap=new CheckBox();
     private readonly Button selected=new Button(), all=new Button(), reset=new Button(), proceed=new Button();
     public DxfInspectorDialog(DxfInspectorSession value) {
         if(value==null) throw new ArgumentNullException("value");
@@ -37,7 +38,10 @@ public sealed class DxfInspectorDialog : Form {
         cancel.Click+=(s,e)=>{if(operation!=null) operation.Cancel();};
         closeInspector.Text="Close"; closeInspector.AutoSize=true;
         closeInspector.Click+=(s,e)=>{DialogResult=DialogResult.Cancel;Close();};
-        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,proceed,cancel,closeInspector});
+        allowOverlap.Text="Allow intersecting outlines"; allowOverlap.AutoSize=true;
+        allowOverlap.CheckedChanged+=(s,e)=>{session.AllowBoundaryIntersections=allowOverlap.Checked;RefreshState();};
+        toolbar.WrapContents=true; toolbar.Height=72;
+        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,proceed,cancel,closeInspector,allowOverlap});
         FormClosing+=(s,e)=>{if(operation!=null){closePending=true;operation.Cancel();e.Cancel=true;}};
         var split=new SplitContainer { Dock=DockStyle.Fill,Orientation=Orientation.Vertical };
         canvas.Dock=DockStyle.Fill; split.Panel1.Controls.Add(canvas);
@@ -62,7 +66,7 @@ public sealed class DxfInspectorDialog : Form {
         operation=new CancellationTokenSource();
         var token=operation.Token;
         selected.Enabled=all.Enabled=reset.Enabled=export.Enabled=proceed.Enabled=list.Enabled=mode.Enabled=false;
-        cancel.Enabled=true; UseWaitCursor=true; status.Text="Analyzing geometry...";
+        allowOverlap.Enabled=false; cancel.Enabled=true; UseWaitCursor=true; status.Text="Analyzing geometry...";
         int before=0; for(int i=0;i<session.Count;i++) if(session.GetContour(i).Disposition=="Rejected") before++;
         string outcome="";
         try {
@@ -75,7 +79,7 @@ public sealed class DxfInspectorDialog : Form {
             MessageBox.Show(this,ex.Message,"Geometry operation failed",MessageBoxButtons.OK,MessageBoxIcon.Error);
         } finally {
             operation.Dispose(); operation=null;
-            cancel.Enabled=false; UseWaitCursor=false;
+            allowOverlap.Enabled=true; cancel.Enabled=false; UseWaitCursor=false;
             all.Enabled=reset.Enabled=list.Enabled=mode.Enabled=true;
             if(closePending){DialogResult=DialogResult.Cancel;Close();}
             else { RefreshState();
@@ -92,7 +96,7 @@ public sealed class DxfInspectorDialog : Form {
         int previous=list.SelectedIndex,valid=0,repaired=0,rejected=0;
         var blocked=new System.Collections.Generic.HashSet<int>();
         int conflicts=0;
-        foreach(var r in session.GetRelationships()) if(r.Kind!="NearClearance"){blocked.Add(r.First);blocked.Add(r.Second);conflicts++;}
+        foreach(var r in session.GetRelationships()) if(r.Kind!="NearClearance"&&!(session.AllowBoundaryIntersections&&r.Kind=="BoundaryIntersection")){blocked.Add(r.First);blocked.Add(r.Second);conflicts++;}
         list.BeginUpdate();
         try {
             list.Items.Clear();
@@ -104,7 +108,7 @@ public sealed class DxfInspectorDialog : Form {
             if(session.Count>0) list.SelectedIndex=Math.Max(0,Math.Min(previous,session.Count-1));
         } finally {list.EndUpdate();}
         canvas.RefreshResults(session);
-        status.Text=string.Format("Valid: {0}   Repaired: {1}   Rejected: {2}   Blocking pairs: {3}   Layer: {4}",valid,repaired,rejected,conflicts,session.CanExport?"passed":"blocked");
+        status.Text=string.Format("Valid: {0}   Repaired: {1}   Rejected: {2}   Blocking pairs: {3}   Layer: {4}",valid,repaired,rejected,conflicts,session.CanExport?(session.AllowBoundaryIntersections?"passed (overlap allowed)":"passed"):"blocked");
         proceed.Enabled=session.CanExport; export.Enabled=session.CanExport;
         ShowSelection();
     }
@@ -120,7 +124,7 @@ public sealed class DxfInspectorDialog : Form {
         lines.AddRange(c.Diagnostics);
         foreach(var r in session.GetRelationships())
             if(r.First==i||r.Second==i) lines.Add(r.Kind+" - contour indices "+r.First+", "+r.Second);
-        lines.Add(""); lines.Add("Layer-wide blocking conflicts:");
+        lines.Add(""); lines.Add("Layer-wide outline conflicts (review before repour):");
         foreach(var r in session.GetRelationships()) if(r.Kind!="NearClearance") lines.Add(r.Kind+": "+session.GetContour(r.First).Handle+" / "+session.GetContour(r.Second).Handle);
         details.Lines=lines.ToArray();
     }
