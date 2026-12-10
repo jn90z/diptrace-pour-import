@@ -1,0 +1,37 @@
+<#
+.SYNOPSIS
+Exercise inspector transactions using synthetic, separated contours.
+#>
+$ErrorActionPreference='Stop'
+$names=@('DxfPolylineReader','DxfArcGeometry','DxfContourBuilder','DxfRingValidator','DxfRingRepair','DxfGapRepair','DxfNearVertexRepair','DxfSpikeRepair','DxfContourAnalysis','ConcurrentPourScheduler','DxfBatchAnalysis','DxfUnits','DxfContourRelationships','DxfInspectorSession')
+Add-Type -Path ($names | ForEach-Object {Join-Path $PSScriptRoot ($_+'.cs')})
+$p=[IO.Path]::GetTempFileName()
+$t=[Threading.CancellationToken]::None
+try {
+  [IO.File]::WriteAllLines($p,[string[]]@('0','SECTION','2','ENTITIES',
+    '0','LWPOLYLINE','5','A1','8','POURS','90','4','70','1','10','0','20','0','10','1','20','0','10','1','20','1','10','0','20','1',
+    '0','LWPOLYLINE','5','A2','8','POURS','90','5','70','0','10','3','20','0','10','4','20','0','10','4','20','1','10','3','20','1','10','3','20','0.00001',
+    '0','ENDSEC','0','EOF'))
+  $hash=(Get-FileHash $p).Hash
+  $s=New-Object DxfInspectorSession -ArgumentList $p,'POURS',1,0.00005,0.00005,0.02,10000,2,$t
+  if($s.Count -ne 2 -or $s.CanExport -or $s.GetContour(1).Disposition -ne 'Rejected'){throw 'Unexpected original state'}
+  $s.FixSelected(1,$t)
+  if(!$s.CanExport -or $s.GetContour(1).Disposition -ne 'Repaired'){throw 'Selected repair failed'}
+  $expected=$s.GetContour(1)|ConvertTo-Json -Depth 8 -Compress
+  $s.Reset($t)
+  if($s.CanExport){throw 'Reset failed'}
+  $s.FixAll($t)
+  if(!$s.CanExport){throw 'Bulk repair failed'}
+  if(($s.GetContour(1)|ConvertTo-Json -Depth 8 -Compress) -cne $expected){throw 'Bulk and selected repair differ'}
+  $s.FixAll($t)
+  if(($s.GetContour(1)|ConvertTo-Json -Depth 8 -Compress) -cne $expected){throw 'Bulk repair is not idempotent'}
+  $cancel=New-Object Threading.CancellationTokenSource
+  try {
+    $cancel.Cancel()
+    $caught=$false
+    try {$s.Reset($cancel.Token)} catch {$caught=$true}
+    if(!$caught -or !$s.CanExport){throw 'Cancellation changed session'}
+  } finally {$cancel.Dispose()}
+  if((Get-FileHash $p).Hash -ne $hash){throw 'Source changed'}
+  Write-Host 'Inspector session regression passed.'
+} finally {Remove-Item -LiteralPath $p -Force}
