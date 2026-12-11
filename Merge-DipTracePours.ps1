@@ -3696,9 +3696,12 @@ $importWindow=if ($script:compiledGeometry -and $AutoAssignNet -and $importWorke
 for ($base=0;$base -lt $items.Count;$base+=$importWindow) {
   $pending=New-Object 'System.Collections.Generic.List[object]'
   $windowSignatures=New-Object 'System.Collections.Generic.HashSet[string]'
-  for ($offset=$base;$offset -lt [Math]::Min($base+$importWindow,$items.Count);$offset++) {
-  $item=$items[$offset]
+  # Keep the source cursor independent of coordinate translations (including zero offsets).
+  $windowEnd=[Math]::Min($base+$importWindow,$items.Count)
+  for ($sourceIndex=$base;$sourceIndex -lt $windowEnd;$sourceIndex++) {
+  $item=$items[$sourceIndex]
   $processed++
+  if ($processed -gt $items.Count) {throw 'Internal import error: source traversal exceeded item count.'}
   if ($processed -eq 1 -or $processed % 25 -eq 0 -or $processed -eq $items.Count) { Report "PROGRESS $processed/$($items.Count)" }
   try {
   $layerId=Resolve-PourLayer $item $SourceMode $layerMap $targetLayers.Top $shapeOverride
@@ -3735,8 +3738,8 @@ for ($base=0;$base -lt $items.Count;$base+=$importWindow) {
     if ($factor -ne 1 -or $dx -ne 0 -or $dy -ne 0) {
       foreach ($axis in @('X','Y')) {
         $v=[double]::Parse($pt.GetAttribute($axis),$culture)
-        $offset=if ($axis -eq 'X') {$dx} else {$dy}
-        $transformed=if ($script:compiledGeometry) {[PourGeometryV2]::TransformCoordinate($v,$factor,$offset)} else {Convert-CoordinateValue $v $factor $offset}
+        $axisTranslation=if ($axis -eq 'X') {$dx} else {$dy}
+        $transformed=if ($script:compiledGeometry) {[PourGeometryV2]::TransformCoordinate($v,$factor,$axisTranslation)} else {Convert-CoordinateValue $v $factor $axisTranslation}
         $pt.SetAttribute($axis,(Num $transformed))
       }
     }
@@ -3820,6 +3823,7 @@ for ($base=0;$base -lt $items.Count;$base+=$importWindow) {
   } catch { $invalid++;Report "WARNING item ${sourceItem}: $($_.Exception.Message)" }
   }
 }
+if ($processed -ne $items.Count) {throw "Internal import error: processed $processed of $($items.Count) source items."}
 Report ('PERF conversion ms={0:F1}; net detection ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$netMilliseconds)
 $rp=$script:routeProfile
 $tickMs=1000.0/[Diagnostics.Stopwatch]::Frequency
