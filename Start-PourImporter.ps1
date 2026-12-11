@@ -582,7 +582,7 @@ public static class DxfLayerReader {
         string match = null;
         foreach (LayerInfo layer in layers) {
             string key = layer.Name.Replace(" ", "").Replace("_", "").Replace("-", "").ToUpperInvariant();
-            if (key != "POURS" && key != "COPPERPOURS") continue;
+            if (key != "POUR" && key != "POURS" && key != "COPPER" && key != "COPPERPOUR" && key != "COPPERPOURS") continue;
             if (match != null) return null;
             match = layer.Name;
         }
