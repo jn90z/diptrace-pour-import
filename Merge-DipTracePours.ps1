@@ -72,8 +72,9 @@ param(
   [ValidateSet('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')][string]$PriorityDirection = 'LeftToRight',
   [ValidateSet('Outline','Origin')][string]$CircularCenter='Outline',
   [ValidateSet('Clockwise','Counterclockwise')][string]$RadialRotation='Clockwise',
-  [ValidateSet(0,90,180,270)][int]$StartAngle=0,
+  [ValidateRange(0,359.999999)][double]$StartAngle=0,
   [ValidateRange(1,100)][int]$RadialBands=5,
+  [ValidateRange(0,1e9)][double]$RadialRingTolerance=0,
   [Parameter(ParameterSetName='Import')][ValidateSet('Preserve','Origins','Manual')][string]$CoordinateAlignment='Preserve',
   [Parameter(ParameterSetName='Import')][double]$OffsetX=0,
   [Parameter(ParameterSetName='Import')][double]$OffsetY=0,
@@ -504,7 +505,10 @@ function Get-CoordinateTransform {
 .PARAMETER RadialRotation
     Sweep direction within radial bands.
 .PARAMETER RadialBands
-    Number of equal-width radial bands.
+    Number of equal-width radial bands (legacy mode).
+.PARAMETER RadialRingTolerance
+    Positive radius spread in destination XML units groups observed rings;
+    zero retains legacy equal-width bands.
 .PARAMETER origin
     Destination origin XML node.
 .PARAMETER sourceOrigin
@@ -531,9 +535,10 @@ function Set-SequentialPourPriority {
     [int]$PriorityStart,
     [string]$PriorityDirection,
     [string]$CircularCenter,
-    [int]$StartAngle,
+    [double]$StartAngle,
     [string]$RadialRotation,
     [int]$RadialBands,
+    [double]$RadialRingTolerance=0,
     $origin,
     $sourceOrigin,
     $outline,
@@ -578,6 +583,18 @@ function Set-SequentialPourPriority {
     })
     if ($PriorityDirection -in @('Clockwise','Counterclockwise')) {
       $ordered=@($polar | Sort-Object Angle,Radius,PourId)
+    } elseif ($RadialRingTolerance -gt 0) {
+      # Anchor each observed ring at its smallest radius. Do not chain adjacent
+      # gaps: the complete radius spread of a ring must remain within tolerance.
+      $ring=-1; $anchorRadius=0.0
+      foreach ($candidate in @($polar | Sort-Object Radius,PourId)) {
+        if ($ring -lt 0 -or ($candidate.Radius-$anchorRadius) -gt $RadialRingTolerance) {
+          $ring++; $anchorRadius=$candidate.Radius
+        }
+        $candidate | Add-Member -NotePropertyName Band -NotePropertyValue $ring -Force
+      }
+      Report "Observed radial rings: $($ring+1); maximum radius spread=$(Num $RadialRingTolerance) destination units"
+      $ordered=@($polar | Sort-Object @{Expression='Band';Descending=($PriorityDirection -eq 'OutsideIn')},Angle,Radius,PourId)
     } else {
       if ($boardRadius -le 0) {$boardRadius=($polar | Measure-Object Radius -Maximum).Maximum}
       # Equal-width radial bands; sweep by angle within each band.
@@ -2628,7 +2645,7 @@ if ($updating) {
   $priorityOptions=if ($SequentialPriority) {
     @{
       PriorityStart=$PriorityStart; PriorityDirection=$PriorityDirection; CircularCenter=$CircularCenter
-      StartAngle=$StartAngle; RadialRotation=$RadialRotation; RadialBands=$RadialBands
+      StartAngle=$StartAngle; RadialRotation=$RadialRotation; RadialBands=$RadialBands; RadialRingTolerance=$RadialRingTolerance
     }
   }
   Update-BoardCopperPourSet -Board $target -OutputPath $outputFull -BaselineFingerprint $baselineFingerprint `
@@ -3835,7 +3852,7 @@ $phase.Restart()
 if ($SequentialPriority) {
   Set-SequentialPourPriority -priorityCandidates $priorityCandidates -PriorityStart $PriorityStart `
     -PriorityDirection $PriorityDirection -CircularCenter $CircularCenter -StartAngle $StartAngle `
-    -RadialRotation $RadialRotation -RadialBands $RadialBands -origin $to -sourceOrigin $so `
+    -RadialRotation $RadialRotation -RadialBands $RadialBands -RadialRingTolerance $RadialRingTolerance -origin $to -sourceOrigin $so `
     -outline $outlinePoints -bx $obx -by $oby -CoordinateAlignment $CoordinateAlignment `
     -existingPriorities $existingPriorities -culture $culture
 }
