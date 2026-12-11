@@ -5,7 +5,7 @@
 Latest stable release: **v1.4.0**
 
 ![Development status: Release candidate](https://img.shields.io/badge/v1.5.0--rc.1-acceptance%20testing-orange)
-[![Geometry and XML regression](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml/badge.svg?branch=feature%2Fgeometry-inspector)](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml?query=branch%3Afeature%2Fgeometry-inspector)
+[![Geometry and XML regression](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml/badge.svg?branch=feature%2Fradial-priority-assignment)](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml?query=branch%3Afeature%2Fradial-priority-assignment)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -13,21 +13,51 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 [Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [GUI options](#gui-options) · [Changelog](CHANGELOG.md)
 
-## Experimental radial priority ordering
+## Experimental Pour Priority Inspector
 
-This branch is isolated from the v1.5.0 release candidate. The existing priority modes and defaults remain available.
+This branch is an experimental extension of the frozen v1.5.0 RC1, not a published release. Download a successful **radial-preview** ZIP from [branch CI builds](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml?query=branch%3Afeature%2Fradial-priority-assignment). Verify the accompanying SHA-256 checksum before extracting.
 
-For outside-to-center and center-to-outside ordering, enable **Detect rings** and enter the maximum radius spread in destination PCB XML units. The engine sorts the existing pour bounding-box centers by radius, anchors each ring at its smallest radius, and starts a new ring when the tolerance would be exceeded. Within each ring, it sweeps from the selected start angle in the selected direction. Ties are resolved by radius and pour ID. Ring numbers and sweep angles are reported in the log.
+### Workflow
 
-The start angle now accepts arbitrary degrees clockwise from positive Y (12 o'clock). Existing outline-center and DipTrace-origin reference modes are retained. No pour is moved, rotated, rescaled or reshaped by priority sorting. This is not a placement operation or an electrical connectivity algorithm.
+1. Select an existing PCB update or import operation and a new output filename.
+2. Enable sequential priorities and **Priority viewer**. Run the analysis.
+3. Inspect the board, pour outlines, component origins and eligible pad surfaces. Use layer controls, zoom and pan. Right-click a candidate pour to select its arrangement row.
+4. Open **Ordering settings** to change the reference center, angle convention, sweep direction, ring grouping, priority start or increment. Use **Pick radial center** to select a custom center on the canvas.
+5. Confirm recalculation to replace the automatic arrangement. Recalculation reopens the viewer; it does not currently retain zoom/pan or manual edits.
+6. Move selected rows up/down, reset the order, or save the arrangement JSON.
+7. Choose **Approve and export** to replay the approved order against matching candidate geometry. If Analyze only is enabled, export is unavailable. Closing without approval does not export a PCB.
+8. Open the exported XML in DipTrace, repour and run DRC.
 
-CLI example for an existing PCB, with a radius tolerance of 0.05 destination XML units:
+### Coordinates and angular conventions
+
+All distances use destination PCB XML units. The ordering center is a pour's bounding-box center, not its centroid. Outline center uses stored outline-point bounds; verify arc extrema. Clock angles start at positive Y and increase clockwise; Cartesian angles start at positive X and increase counterclockwise. Both accept signed degrees and normalize full revolutions. Sweep direction is independently selected. XML component rotation remains in native radians. No placement or rotation is performed.
+
+### Radial grouping and selection
+
+| Option | Behavior |
+|---|---|
+| Radial bands | Legacy equal-width groups |
+| Detect rings / ring tolerance | Groups observed radii by maximum spread from the smallest radius in each ring |
+| Fixed spacing | Groups radii into fixed-width bands; mutually exclusive with detected rings |
+| Angular step | Groups angular sectors for CW/CCW ordering |
+| Directed sweep | Inclusive directed distance from start angle, 360 degrees means all |
+| Reference radius | Select radii within the specified tolerance; -1 disables filtering |
+
+Filtering is available only for existing-pour updates in polar ordering modes. Excluded pours retain their priorities. Collisions with existing priorities are reported; review the log. The viewer shows guide boundaries but is not a DRC simulator.
+
+### CLI examples
 
 ```powershell
 .\Merge-DipTracePours.ps1 -UpdateExistingPours -TargetPath board.dipxml -OutputPath reordered.dipxml -DisableAutoAssignNet -PriorityDirection OutsideIn -StartAngle 45 -RadialRotation Clockwise -RadialRingTolerance 0.05
+
+.\Merge-DipTracePours.ps1 -UpdateExistingPours -TargetPath board.dipxml -OutputPath reordered.dipxml -DisableAutoAssignNet -PriorityDirection Clockwise -CircularCenter Custom -PriorityCenterX 5 -PriorityCenterY 5 -StartAngle 315 -PrioritySweep 90 -ReferenceRadius 2 -ReferenceRadiusTolerance 0.05 -AnalyzeOnly -PriorityPreviewPath preview.json
 ```
 
-Omit `-RadialRingTolerance` (or set it to zero) to retain legacy equal-width radial bands. Preview with `-AnalyzeOnly`; repour and run DRC in DipTrace after export. Automatic ring detection is provisional until branch regression and hands-on acceptance pass.
+Manual arrangement JSON schema 2 contains the ordered selected pour IDs and the SHA-256 candidate geometry fingerprint. Replay with the same inputs and settings using `-PriorityArrangementPath`. A stale fingerprint or mismatched ID set is rejected. The preview JSON is not an arrangement file.
+
+### Validation and limitations
+
+Synthetic angular and filtered arrangement regressions passed in builds #289 and #298. The Windows CI workflow includes embedded C# compilation and a rendering smoke test; hands-on interaction and real-board acceptance are still required. Pad coverage is limited to GENA-eligible pads; unsupported surfaces are approximate markers and component markers are placement origins, not body outlines. Explicit end-angle input is not yet implemented; use directed sweep instead.
 
 ## v1.5.0 release candidate
 
