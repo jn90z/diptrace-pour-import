@@ -221,7 +221,7 @@ $form.Controls.Add($unsafe)
 $importControls+=@($alignLabel,$alignment,$offsetLabel,$scaleLabel,$geometryScale,$unsafe)
 # --- Execution and diagnostic controls ---
 $run=New-Object Windows.Forms.Button;
-$run.Text='Merge copper pours';
+$run.Text='Start';
 $run.Location=New-Object Drawing.Point(18,605);
 $run.Size=New-Object Drawing.Size(180,36);
 $run.BackColor=[Drawing.Color]::FromArgb(35,106,177);
@@ -302,7 +302,7 @@ $operation.Add_SelectedIndexChanged({
   $replaceNets.Visible=$script:editingExisting
   $replaceNets.Enabled=$script:editingExisting -and $auto.Checked
   $settingsLabel.Text=if ($script:editingExisting) {'Existing pour settings'} else {'Import settings'}
-  $run.Text=if ($script:editingExisting) {'Update existing pours'} else {'Merge copper pours'}
+  $run.Text='Start'
 })
 <#
 .SYNOPSIS
@@ -2161,7 +2161,7 @@ public sealed class DxfInspectorDialog : Form {
         Text="DXF Geometry Inspector - development preview";
         Size=new Size(1200,800); MinimumSize=new Size(900,480);
         StartPosition=FormStartPosition.CenterParent;
-        var toolbar=new FlowLayoutPanel { Dock=DockStyle.Top,Height=42,WrapContents=false };
+        var toolbar=new FlowLayoutPanel { Dock=DockStyle.Top,Height=32,WrapContents=true };
         selected.Text="Fix Selected"; all.Text="Fix All"; reset.Text="Reset";
         proceed.Text="Continue"; proceed.AutoSize=true;
         selected.AutoSize=all.AutoSize=reset.AutoSize=true;
@@ -2171,15 +2171,21 @@ public sealed class DxfInspectorDialog : Form {
         fit.Click+=(s,e)=>canvas.Fit();
         export.Text="Export repaired DXF"; export.AutoSize=true;
         export.Click+=(s,e)=>{using(var save=new SaveFileDialog { Filter="DXF drawing (*.dxf)|*.dxf", DefaultExt="dxf", AddExtension=true, OverwritePrompt=true }) { if(save.ShowDialog(this)==DialogResult.OK) Execute(()=>session.Export(save.FileName)); }};
-        cancel.Text="Cancel operation"; cancel.AutoSize=true; cancel.Enabled=false;
+        cancel.Text="Cancel repair"; cancel.AutoSize=true; cancel.Enabled=false;
         cancel.Click+=(s,e)=>{if(operation!=null) operation.Cancel();};
         closeInspector.Text="Close"; closeInspector.AutoSize=true;
-        closeInspector.Click+=(s,e)=>{DialogResult=DialogResult.Cancel;Close();};
+        closeInspector.DialogResult=DialogResult.None;
+        CancelButton=closeInspector;
+        closeInspector.Click+=(s,e)=>{if(operation!=null){closePending=true;operation.Cancel();return;} DialogResult=DialogResult.Cancel;Close();};
         allowOverlap.Text="Allow intersecting outlines"; allowOverlap.AutoSize=true;
         allowOverlap.Checked=true; session.AllowBoundaryIntersections=true;
         allowOverlap.CheckedChanged+=(s,e)=>{session.AllowBoundaryIntersections=allowOverlap.Checked;RefreshState();};
-        toolbar.WrapContents=true; toolbar.Height=72;
-        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,proceed,cancel,closeInspector,allowOverlap});
+        toolbar.Height=40;
+        toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,allowOverlap});
+        var actions=new FlowLayoutPanel { Dock=DockStyle.Top,Height=36,WrapContents=false };
+        actions.Controls.AddRange(new Control[]{proceed,closeInspector,cancel});
+        var topPanel=new Panel { Dock=DockStyle.Top,Height=76 };
+        topPanel.Controls.Add(actions); topPanel.Controls.Add(toolbar);
         FormClosing+=(s,e)=>{if(operation!=null){closePending=true;operation.Cancel();e.Cancel=true;}};
         var split=new SplitContainer { Dock=DockStyle.Fill,Orientation=Orientation.Vertical };
         canvas.Dock=DockStyle.Fill; split.Panel1.Controls.Add(canvas);
@@ -2188,7 +2194,7 @@ public sealed class DxfInspectorDialog : Form {
         details.Dock=DockStyle.Fill; details.Multiline=true; details.ReadOnly=true; details.ScrollBars=ScrollBars.Vertical;
         split.Panel2.Controls.Add(details); split.Panel2.Controls.Add(list);
         status.Dock=DockStyle.Bottom; status.Height=28;
-        Controls.Add(split); Controls.Add(toolbar); Controls.Add(status);
+        Controls.Add(split); Controls.Add(topPanel); Controls.Add(status);
         canvas.LoadOriginal(session);
         canvas.ContourSelected+=i=>{if(operation==null&&i>=0&&i<list.Items.Count) list.SelectedIndex=i;};
         selected.Click+=(s,e)=>{int index=list.SelectedIndex; RunRepair(t=>session.FixSelected(index,t));};
