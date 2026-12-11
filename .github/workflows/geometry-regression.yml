@@ -67,12 +67,25 @@ jobs:
               }
             }
           }
+      - name: Cache pinned PowerShell analyzer
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ps-analyzer
+          key: windows-powershell51-psscriptanalyzer-1.24.0-v1
       - name: PowerShell static analysis
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force -Repository PSGallery
-          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
+          $moduleRoot = Join-Path $env:RUNNER_TEMP 'ps-analyzer'
+          $manifest = Join-Path $moduleRoot 'PSScriptAnalyzer/1.24.0/PSScriptAnalyzer.psd1'
+          $setup = [Diagnostics.Stopwatch]::StartNew()
+          if (!(Test-Path -LiteralPath $manifest)) {
+            New-Item -ItemType Directory -Path $moduleRoot -Force | Out-Null
+            Save-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Path $moduleRoot -Force -Repository PSGallery
+          }
+          Import-Module -Name $manifest -ErrorAction Stop
+          Write-Host "Analyzer setup seconds: $($setup.Elapsed.TotalSeconds)"
+          $analysisTimer = [Diagnostics.Stopwatch]::StartNew()
           $findings = @(foreach ($path in @('Merge-DipTracePours.ps1','Start-PourImporter.ps1')) {
             $tokens = $null
             $errors = $null
@@ -81,6 +94,7 @@ jobs:
             Invoke-ScriptAnalyzer -Path $path
           })
           $findings | Format-Table Severity, RuleName, ScriptName, Line, Message -Wrap
+          Write-Host "Analyzer scan seconds: $($analysisTimer.Elapsed.TotalSeconds)"
           Write-Host "Static analysis findings: $($findings.Count)"
           if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
       - name: Assemble release candidate ZIP
