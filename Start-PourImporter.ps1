@@ -754,6 +754,8 @@ public sealed class PriorityPreviewCanvas : Control {
     private float scale=1, ox, oy;
     private Point last;
     private bool dragging;
+    public string SelectedId="";
+    public event EventHandler SelectionChanged;
     public bool ShowOutline=true, ShowPours=true, ShowComponents=true, ShowPads=true, ShowRefs=true, ShowPriorities=true, Original=false;
     public string Layer="Both";
     public PriorityPreviewCanvas(string json) {
@@ -782,7 +784,19 @@ public sealed class PriorityPreviewCanvas : Control {
     }
     protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);Focus();if(e.Button==MouseButtons.Left||e.Button==MouseButtons.Middle){last=e.Location;dragging=true;Capture=true;}}
     protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(dragging){ox+=e.X-last.X;oy+=e.Y-last.Y;last=e.Location;Invalidate();}}
-    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);dragging=false;Capture=false;}
+    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);dragging=false;Capture=false; if(e.Button==MouseButtons.Right) SelectAt(e.Location);}
+    private void SelectAt(Point point) {
+        string selected=""; double best=double.PositiveInfinity;
+        foreach(object v in Items(data,"Pours")) {
+            var p=Map(v); if(!Flag(p,"Candidate")||!VisibleLayer(Str(p,"Layer")))continue;
+            var pts=new List<PointF>(); foreach(object node in Items(p,"Points")){var n=Map(node);pts.Add(Screen(Num(n,"X"),Num(n,"Y")));}
+            if(pts.Count<3)continue;
+            using(var path=new GraphicsPath()){path.AddPolygon(pts.ToArray());if(!path.IsVisible(point))continue;}
+            PointF center=Screen(Num(p,"CenterX"),Num(p,"CenterY"));double dx=point.X-center.X,dy=point.Y-center.Y,dist=dx*dx+dy*dy;
+            if(dist<best){best=dist;selected=Str(p,"Id");}
+        }
+        SelectedId=selected;Invalidate();if(SelectionChanged!=null)SelectionChanged(this,EventArgs.Empty);
+    }
     protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture)dragging=false;}
     protected override void OnMouseWheel(MouseEventArgs e){base.OnMouseWheel(e);float old=scale;scale=Math.Max(1e-9f,Math.Min(1e9f,scale*(float)Math.Pow(1.2,e.Delta/120.0)));float ratio=scale/old;ox=e.X-(e.X-ox)*ratio;oy=e.Y-(e.Y-oy)*ratio;Invalidate();}
     private void Ring(Graphics g,object[] nodes,Color color,bool fill) {
@@ -798,7 +812,7 @@ public sealed class PriorityPreviewCanvas : Control {
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);Graphics g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
         if(ShowOutline)Ring(g,Items(data,"Outline"),Color.SlateGray,false);
-        if(ShowPours)foreach(object v in Items(data,"Pours")){var p=Map(v);if(!VisibleLayer(Str(p,"Layer")))continue;Color c=Flag(p,"Candidate")?Color.MediumSeaGreen:Color.SteelBlue;Ring(g,Items(p,"Points"),c,true);}
+        if(ShowPours)foreach(object v in Items(data,"Pours")){var p=Map(v);if(!VisibleLayer(Str(p,"Layer")))continue;Color c=Str(p,"Id")==SelectedId?Color.Orange:Flag(p,"Candidate")?Color.MediumSeaGreen:Color.SteelBlue;Ring(g,Items(p,"Points"),c,true);}
         if(ShowPads)foreach(object v in Items(data,"Pads")){
             var p=Map(v);if(!PadVisible(p))continue;PointF pt=Screen(Num(p,"CopperX"),Num(p,"CopperY"));float w=(float)(Num(p,"Width")*scale),h=(float)(Num(p,"Height")*scale);
             var state=g.Save();g.TranslateTransform(pt.X,pt.Y);g.RotateTransform((float)(-Num(p,"Angle")*180/Math.PI));
@@ -826,8 +840,29 @@ public sealed class PriorityPreviewCanvas : Control {
   $bar.Dock='Top';$bar.Height=65;$bar.WrapContents=$true
   $status=New-Object Windows.Forms.Label
   $status.Dock='Bottom';$status.Height=42
-  $status.Text="Units: $($data.Units) | Drag to pan; wheel to zoom | Component crosses are origins; dashed arcs and pad markers are approximate."
-  $dialog.Controls.Add($canvas);$dialog.Controls.Add($bar);$dialog.Controls.Add($status)
+  $status.Text="Units: $($data.Units) | Drag to pan; wheel to zoom; right-click pour to select | Component crosses are origins; dashed arcs and pad markers are approximate."
+  $arrangement=New-Object Windows.Forms.ListView
+  $arrangement.Dock='Right';$arrangement.Width=285;$arrangement.View='Details';$arrangement.FullRowSelect=$true;$arrangement.MultiSelect=$false;$arrangement.HideSelection=$false
+  foreach ($column in @(@('Pour',55),@('Layer',50),@('Old',65),@('Proposed',90))) {[void]$arrangement.Columns.Add($column[0],[int]$column[1])}
+  foreach ($pour in @($data.Pours | Where-Object {$_.Candidate} | Sort-Object {[long]$_.ProposedPriority})) {
+    $row=New-Object Windows.Forms.ListViewItem([string]$pour.Id)
+    $row.Tag=[string]$pour.Id
+    [void]$row.SubItems.Add([string]$pour.Layer)
+    [void]$row.SubItems.Add([string]$pour.OriginalPriority)
+    [void]$row.SubItems.Add([string]$pour.ProposedPriority)
+    [void]$arrangement.Items.Add($row)
+  }
+  $arrangement.Add_SelectedIndexChanged({
+    $canvas.SelectedId=if ($arrangement.SelectedItems.Count) {[string]$arrangement.SelectedItems[0].Tag} else {''}
+    $canvas.Invalidate()
+  })
+  $canvas.Add_SelectionChanged({
+    foreach ($row in $arrangement.Items) {
+      $row.Selected=([string]$row.Tag -ceq $canvas.SelectedId)
+      if ($row.Selected) {$row.EnsureVisible()}
+    }
+  })
+  $dialog.Controls.Add($canvas);$dialog.Controls.Add($arrangement);$dialog.Controls.Add($bar);$dialog.Controls.Add($status)
   foreach ($entry in @(@('Outline','ShowOutline'),@('Pours','ShowPours'),@('Components','ShowComponents'),@('Pads','ShowPads'),@('RefDes','ShowRefs'),@('Priorities','ShowPriorities'),@('Original','Original'))) {
     $check=New-Object Windows.Forms.CheckBox
     $check.Text=$entry[0];$check.Tag=$entry[1];$check.AutoSize=$true;$check.Checked=$entry[1] -ne 'Original'
