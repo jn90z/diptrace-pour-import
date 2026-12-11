@@ -17,6 +17,15 @@ try {
     $pairs = @('0','SECTION','2','ENTITIES','0','LINE','8','pours','0','LINE','8','copper_pours','0','ENDSEC','0','EOF')
     [IO.File]::WriteAllLines($path,[string[]]$pairs)
     if ($null -ne [DxfLayerReader]::Suggest([DxfLayerReader]::Read($path))) { throw 'Ambiguous selection must not be automatic' }
+    foreach ($alias in @('POURS','POUR','COPPERPOURS','COPPERPOUR','COPPER_POURS','COPPER_POUR','Copper Pours','copper-pour','COPPER',' copper ')) {
+        [IO.File]::WriteAllLines($path,[string[]]@('0','SECTION','2','ENTITIES','0','LWPOLYLINE','8',$alias,'0','LINE','8','ANNOTATIONS','0','ENDSEC','0','EOF'))
+        $actual=[DxfLayerReader]::Suggest([DxfLayerReader]::Read($path))
+        if ($actual -cne $alias.Trim()) {throw "Layer alias not recognized: $alias"}
+    }
+    [IO.File]::WriteAllLines($path,[string[]]@('0','SECTION','2','ENTITIES','0','LINE','8','COPPER','0','LINE','8','POUR','0','ENDSEC','0','EOF'))
+    if ($null -ne [DxfLayerReader]::Suggest([DxfLayerReader]::Read($path))) {throw 'Multiple aliases must require manual selection'}
+    [IO.File]::WriteAllLines($path,[string[]]@('0','SECTION','2','ENTITIES','0','LINE','8','COPPERNOTES','0','LINE','8','POUR_GUIDES','0','ENDSEC','0','EOF'))
+    if ($null -ne [DxfLayerReader]::Suggest([DxfLayerReader]::Read($path))) {throw 'Unrecognized prefix matches must not be selected'}
     [IO.File]::WriteAllLines($path,[string[]]@('0','SECTION','2','ENTITIES'))
     $rejected = $false
     try { [void][DxfLayerReader]::Read($path) } catch { $rejected = $true }
