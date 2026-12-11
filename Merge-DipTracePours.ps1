@@ -69,6 +69,7 @@ param(
   [switch]$SequentialPriority,
   [switch]$DisableSequentialPriority,
   [ValidateRange(0,2147483647)][int]$PriorityStart = 100,
+  [ValidateRange(1,2147483647)][int]$PriorityIncrement=1,
   [ValidateSet('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')][string]$PriorityDirection = 'LeftToRight',
   [ValidateSet('Outline','Origin','Custom')][string]$CircularCenter='Outline',
   [double]$PriorityCenterX=0,
@@ -537,6 +538,7 @@ function Set-SequentialPourPriority {
   param(
     $priorityCandidates,
     [int]$PriorityStart,
+    [int]$PriorityIncrement=1,
     [string]$PriorityDirection,
     [string]$CircularCenter,
     [double]$StartAngle,
@@ -556,7 +558,7 @@ function Set-SequentialPourPriority {
     $existingPriorities,
     [Globalization.CultureInfo]$culture
   )
-  if ([long]$PriorityStart+$priorityCandidates.Count-1 -gt [int]::MaxValue) {throw 'Sequential priority exceeds integer range.'}
+  if ([long]$PriorityStart+[long][Math]::Max(0,$priorityCandidates.Count-1)*$PriorityIncrement -gt [int]::MaxValue) {throw 'Sequential priority exceeds integer range.'}
   $descending=($PriorityDirection -eq 'RightToLeft')
   if ($PriorityDirection -in @('LeftToRight','RightToLeft') -or $priorityCandidates.Count -eq 0) {
     $ordered=@($priorityCandidates | Sort-Object @{Expression='X';Descending=$descending},@{Expression='Y';Descending=$false},@{Expression='PourId';Descending=$false})
@@ -623,14 +625,14 @@ function Set-SequentialPourPriority {
     }
   }
 
-  Report "Sequential priorities: start=$PriorityStart; direction=$PriorityDirection; pours=$($ordered.Count)"
+  Report "Sequential priorities: start=$PriorityStart; increment=$PriorityIncrement; direction=$PriorityDirection; pours=$($ordered.Count)"
   $sequence=[long]$PriorityStart
   foreach ($candidate in $ordered) {
     if ($candidate.PSObject.Properties['Angle']) { $bandDetail=if ($candidate.PSObject.Properties['Band']) {"; band=$($candidate.Band)"} else {''}; Report "Circular detail: pour $($candidate.PourId); radius=$(Num $candidate.Radius); sweep angle=$(Num $candidate.Angle)$bandDetail"}
     $candidate.Node.SetAttribute('Priority',[string]$sequence)
     Report "Priority assignment: pour $($candidate.PourId); priority=$sequence; center X=$(Num $candidate.X), Y=$(Num $candidate.Y)"
     if ($existingPriorities.ContainsKey([string]$sequence)) {Report "WARNING priority $sequence also used by an existing pour; verify fill order in DipTrace."}
-    $sequence++
+    $sequence+=$PriorityIncrement
   }
 }
 
@@ -2662,7 +2664,7 @@ $baselineFingerprint=Get-NonPourFingerprint $target -ExcludePackedPourFill:$upda
 if ($updating) {
   $priorityOptions=if ($SequentialPriority) {
     @{
-      PriorityStart=$PriorityStart; PriorityDirection=$PriorityDirection; CircularCenter=$CircularCenter
+      PriorityStart=$PriorityStart; PriorityIncrement=$PriorityIncrement; PriorityDirection=$PriorityDirection; CircularCenter=$CircularCenter
       StartAngle=$StartAngle; RadialRotation=$RadialRotation; RadialBands=$RadialBands; RadialRingTolerance=$RadialRingTolerance; PriorityCenterX=$PriorityCenterX; PriorityCenterY=$PriorityCenterY; RadialSpacing=$RadialSpacing; AngularStep=$AngularStep
     }
   }
@@ -3868,7 +3870,7 @@ $tickMs=1000.0/[Diagnostics.Stopwatch]::Frequency
 Report ('Route evaluation profile: pours={0}; candidates={1}; contained={2}; indexMs={3:F1}; clippingAndAggregationMs={4:F1}; connectivityMs={5:F1}' -f $rp.Pours,$rp.Candidates,$rp.Contained,($rp.IndexTicks*$tickMs),($rp.MetricTicks*$tickMs),($rp.ConnectivityTicks*$tickMs))
 $phase.Restart()
 if ($SequentialPriority) {
-  Set-SequentialPourPriority -priorityCandidates $priorityCandidates -PriorityStart $PriorityStart `
+  Set-SequentialPourPriority -priorityCandidates $priorityCandidates -PriorityStart $PriorityStart -PriorityIncrement $PriorityIncrement `
     -PriorityDirection $PriorityDirection -CircularCenter $CircularCenter -StartAngle $StartAngle `
     -RadialRotation $RadialRotation -RadialBands $RadialBands -RadialRingTolerance $RadialRingTolerance -PriorityCenterX $PriorityCenterX -PriorityCenterY $PriorityCenterY -RadialSpacing $RadialSpacing -AngularStep $AngularStep -origin $to -sourceOrigin $so `
     -outline $outlinePoints -bx $obx -by $oby -CoordinateAlignment $CoordinateAlignment `
@@ -3913,7 +3915,7 @@ Export-VerifiedBoard -Document $target -OutputPath $outputFull -Verify {
     $verifiedPriorities=New-Object 'System.Collections.Generic.HashSet[int]'
     for ($i=$oldPours.Count;$i -lt $newPours.Count;$i++) {
       $priorityValue=[int]::Parse($newPours[$i].GetAttribute('Priority'),$culture)
-      if ($priorityValue -lt $PriorityStart -or [long]$priorityValue -ge ([long]$PriorityStart+$added) -or !$verifiedPriorities.Add($priorityValue)) {
+      if ($priorityValue -lt $PriorityStart -or [long]$priorityValue -gt ([long]$PriorityStart+[long]($added-1)*$PriorityIncrement) -or (([long]$priorityValue-$PriorityStart)%$PriorityIncrement) -ne 0 -or !$verifiedPriorities.Add($priorityValue)) {
         throw "New pour $i has invalid or duplicate sequential priority: $priorityValue"
       }
     }
