@@ -86,17 +86,57 @@ jobs:
           Import-Module -Name $manifest -ErrorAction Stop
           Write-Host "Analyzer setup seconds: $($setup.Elapsed.TotalSeconds)"
           $analysisTimer = [Diagnostics.Stopwatch]::StartNew()
+          # Keep every analyzer finding visible. Review exceptions by exact rule,
+          # source file and enclosing function, never by global rule exclusion.
+          $reviewed = @{
+            'Merge-DipTracePours.ps1' = @{
+              'Set-SequentialPourPriority' = 'In-memory candidate priority mutation'
+              'Update-PolygonCache' = 'In-memory geometry cache'
+              'New-EvidenceIndex' = 'In-memory evidence index'
+              'New-LayerEvidenceIndex' = 'In-memory layer index'
+              'New-PourEvidenceContext' = 'In-memory evidence context'
+              'New-PourNumericJob' = 'In-memory numeric job'
+              'New-PourPriorityCandidate' = 'In-memory priority candidate'
+              'Update-BoardCopperPourSet' = 'Explicit update mode; AnalyzeOnly and verified new-file export already control publication'
+            }
+            'Start-PourImporter.ps1' = @{
+              'Update-PriorityControlState' = 'GUI control refresh'
+              'Update-LogView' = 'GUI log refresh'
+              'New-PadPreferenceDialog' = 'In-memory dialog construction'
+            }
+          }
           $findings = @(foreach ($path in @('Merge-DipTracePours.ps1','Start-PourImporter.ps1')) {
             $tokens = $null
             $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path), [ref]$tokens, [ref]$errors)
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path), [ref]$tokens, [ref]$errors)
             if ($errors.Count) { throw ($errors | Out-String) }
-            Invoke-ScriptAnalyzer -Path $path
+            $functions = @($ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst]}, $true))
+            foreach ($finding in (Invoke-ScriptAnalyzer -Path $path)) {
+              $owner = $functions | Where-Object {$_.Extent.StartLineNumber -le $finding.Line -and $_.Extent.EndLineNumber -ge $finding.Line} | Sort-Object {$_.Extent.EndOffset - $_.Extent.StartOffset} | Select-Object -First 1
+              $reason = $null
+              if ($owner -and $finding.Severity -eq 'Warning') {
+                if ($finding.RuleName -eq 'PSUseShouldProcessForStateChangingFunctions' -and $reviewed[$path].ContainsKey($owner.Name)) {
+                  $reason = $reviewed[$path][$owner.Name]
+                } elseif ($path -eq 'Merge-DipTracePours.ps1' -and $owner.Name -eq 'Update-BoardCopperPourSet' -and $finding.RuleName -eq 'PSReviewUnusedParameter' -and $finding.Message -match 'BaselineFingerprint') {
+                  $reason = 'Parameter is consumed by the synchronous staged-export verification scriptblock'
+                } elseif ($path -eq 'Merge-DipTracePours.ps1' -and $owner.Name -eq 'Report' -and $finding.RuleName -eq 'PSAvoidUsingWriteHost') {
+                  $reason = 'PowerShell 5.1 host logging avoids contaminating function return values and feeds GUI diagnostics'
+                }
+              }
+              [pscustomobject]@{
+                Severity=$finding.Severity; RuleName=$finding.RuleName; ScriptName=$finding.ScriptName; Line=$finding.Line
+                Message=$finding.Message; ReviewedReason=$reason
+              }
+            }
           })
-          $findings | Format-Table Severity, RuleName, ScriptName, Line, Message -Wrap
+          $findings | Format-Table Severity, RuleName, ScriptName, Line, Message, ReviewedReason -Wrap
+          $reviewedWarnings = @($findings | Where-Object {$_.Severity -eq 'Warning' -and $_.ReviewedReason})
+          $unreviewedWarnings = @($findings | Where-Object {$_.Severity -eq 'Warning' -and -not $_.ReviewedReason})
           Write-Host "Analyzer scan seconds: $($analysisTimer.Elapsed.TotalSeconds)"
           Write-Host "Static analysis findings: $($findings.Count)"
+          Write-Host "Reviewed warnings: $($reviewedWarnings.Count); unreviewed warnings: $($unreviewedWarnings.Count)"
           if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
+          if ($unreviewedWarnings.Count) { throw 'Static analysis reported unreviewed warnings.' }
       - name: Assemble release candidate ZIP
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/geometry-inspector'
         id: package
