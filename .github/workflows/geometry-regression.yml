@@ -39,6 +39,33 @@ jobs:
       - name: XML helper regression
         shell: powershell
         run: .\tests\Test-XmlHelpers.ps1
+      - name: Priority viewer compilation and rendering smoke test
+        if: github.ref == 'refs/heads/feature/radial-priority-assignment'
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'Start-PourImporter.ps1'),[ref]$tokens,[ref]$errors)
+          if($errors.Count){throw ($errors | Out-String)}
+          $source=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -match 'public sealed class PriorityPreviewCanvas : Control'},$true))
+          if($source.Count -ne 1){throw 'Expected exactly one priority canvas source'}
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing,System.Web.Extensions
+          Add-Type -ReferencedAssemblies @('System.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll') -TypeDefinition $source[0].Value
+          $json='{"TopLayer":"0","BottomLayer":"1","Outline":[{"X":0,"Y":0},{"X":10,"Y":0},{"X":10,"Y":10},{"X":0,"Y":10}],"Pours":[{"Id":"1","Layer":"0","Candidate":true,"OriginalPriority":"10","ProposedPriority":"100","CenterX":5,"CenterY":5,"Points":[{"X":4,"Y":4},{"X":6,"Y":4},{"X":6,"Y":6},{"X":4,"Y":6}]}],"Pads":[{"Key":"1:1","X":5,"Y":5,"CopperX":5,"CopperY":5,"Shape":"Rectangle","Width":0.5,"Height":0.5,"Layers":["0"]}],"Components":[{"Id":"1","RefDes":"U1","X":5,"Y":5,"Angle":0}]}'
+          $canvas=New-Object PriorityPreviewCanvas($json)
+          $bitmap=New-Object Drawing.Bitmap(640,480)
+          try {
+            $canvas.Size=New-Object Drawing.Size(640,480)
+            if($canvas.PourCount -ne 1 -or $canvas.PadCount -ne 1 -or $canvas.ComponentCount -ne 1){throw 'Preview geometry counts incorrect'}
+            $canvas.CreateControl()
+            $canvas.FitBoard()
+            $canvas.SetProposedPriority('1','123')
+            foreach($layer in @('Both','Top','Bottom')){
+              $canvas.Layer=$layer
+              $canvas.DrawToBitmap($bitmap,(New-Object Drawing.Rectangle(0,0,640,480)))
+            }
+            Write-Host 'PASS: C# priority canvas compiled and rendered all layer modes'
+          } finally {$bitmap.Dispose();$canvas.Dispose()}
       - name: End-to-end merge and input immutability
         shell: powershell
         run: .\tests\Test-MergeIntegration.ps1
