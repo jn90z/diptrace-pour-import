@@ -13,6 +13,22 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 [Downloads and releases](https://github.com/jn90z/diptrace-pour-import/releases) · [GUI options](#gui-options) · [Changelog](CHANGELOG.md)
 
+## Experimental radial priority ordering
+
+This branch is isolated from the v1.5.0 release candidate. The existing priority modes and defaults remain available.
+
+For outside-to-center and center-to-outside ordering, enable **Detect rings** and enter the maximum radius spread in destination PCB XML units. The engine sorts the existing pour bounding-box centers by radius, anchors each ring at its smallest radius, and starts a new ring when the tolerance would be exceeded. Within each ring, it sweeps from the selected start angle in the selected direction. Ties are resolved by radius and pour ID. Ring numbers and sweep angles are reported in the log.
+
+The start angle now accepts arbitrary degrees clockwise from positive Y (12 o'clock). Existing outline-center and DipTrace-origin reference modes are retained. No pour is moved, rotated, rescaled or reshaped by priority sorting. This is not a placement operation or an electrical connectivity algorithm.
+
+CLI example for an existing PCB, with a radius tolerance of 0.05 destination XML units:
+
+```powershell
+.\Merge-DipTracePours.ps1 -UpdateExistingPours -TargetPath board.dipxml -OutputPath reordered.dipxml -DisableAutoAssignNet -PriorityDirection OutsideIn -StartAngle 45 -RadialRotation Clockwise -RadialRingTolerance 0.05
+```
+
+Omit `-RadialRingTolerance` (or set it to zero) to retain legacy equal-width radial bands. Preview with `-AnalyzeOnly`; repour and run DRC in DipTrace after export. Automatic ring detection is provisional until branch regression and hands-on acceptance pass.
+
 ## v1.5.0 release candidate
 
 **Feature frozen — automated validation passed; final hands-on DipTrace acceptance testing pending.**
@@ -205,9 +221,11 @@ On the documented LED footprints, `J2835` pad `1` with note `K` is the thermal c
 | **Start** | `100` | First priority in the sequence. Each subsequent pour receives one higher value. |
 | Priority order | **Left to right** | **Left to right** and **Right to left** sort by the pour centers' X coordinates. **Clockwise** and **Counterclockwise** sweep around a center. **Outside to center** and **Center to outside** order by radial bands and sweep within each band. |
 | Center | **Auto center from board outline** | Available for circular and radial orders. Use the midpoint of the destination outline bounds or choose **DipTrace origin is board center** to use the destination's stored origin. |
-| Start angle | **12 o'clock** | Available for circular and radial orders. Set the starting direction to **12 o'clock**, **3 o'clock**, **6 o'clock** or **9 o'clock**. |
+| Start angle | `0°` (12 o'clock) | Available for circular and radial orders. Enter degrees clockwise from positive Y. |
 | Radial sweep direction | **Clockwise** | Available for the two radial orders. Choose **Clockwise** or **Counterclockwise** within each band. |
-| **Radial bands** | `5` | Available for the two radial orders. Choose how many equal-width bands to use, from 1 to 100. |
+| **Radial bands** | `5` | Legacy equal-width band ordering, from 1 to 100. |
+| **Detect rings** | Off | Group pours by observed center radius rather than equal-width bands. |
+| **Radius tolerance (PCB units)** | `0.01` | Maximum radial spread within a detected ring, in destination PCB XML units. Adjust to suit the drawing scale. |
 
 ### Preview and logging
 
