@@ -746,7 +746,8 @@ $form.Add_FormClosing({
     segments are explicitly marked as approximations.
 #>
 function Show-PriorityInspector {
-  param([string]$Path,[Windows.Forms.Form]$Owner,[string]$ApprovedPath,[string]$RecalculatePath,[switch]$AllowExport)
+  param([string]$Path,[Windows.Forms.Form]$Owner,[string]$ApprovedPath,[string]$RecalculatePath,[switch]$AllowExport,[switch]$AllowRangeFiltering)
+  $rangeFilteringEnabled=[bool]$AllowRangeFiltering
   $approvedFull=[IO.Path]::GetFullPath($ApprovedPath)
   $recalculateFull=[IO.Path]::GetFullPath($RecalculatePath)
   $data=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path))
@@ -843,13 +844,31 @@ public sealed class PriorityPreviewCanvas : Control {
         using(var pen=new Pen(Color.FromArgb(140,150,165,180))){
             pen.DashStyle=DashStyle.Dash;
             foreach(double radius in radii.Values){float r=(float)(radius*scale);if(r>0&&r<1000000)g.DrawEllipse(pen,center.X-r,center.Y-r,2*r,2*r);}
-            double step=Num(guide,"AngularStep"),start=Num(guide,"StartAngle");
+            double step=Num(guide,"AngularStep"),start=Num(guide,"StartAngle"),sweep=Num(guide,"Sweep");
             double sign=(Str(guide,"Direction")=="Counterclockwise"||((Str(guide,"Direction")=="InsideOut"||Str(guide,"Direction")=="OutsideIn")&&Str(guide,"Rotation")=="Counterclockwise"))?-1:1;
-            int count=step>0?(int)Math.Min(360,Math.Ceiling(360/step)):1;
+            int count=step>0?(int)Math.Min(360,Math.Floor(sweep/step)+1):1;
             for(int i=0;i<count;i++){
                 double a=(start+sign*i*step)*Math.PI/180;
                 float length=(float)Math.Max(20,max*scale);
                 if(length<1000000)g.DrawLine(pen,center.X,center.Y,center.X+length*(float)Math.Sin(a),center.Y-length*(float)Math.Cos(a));
+            }
+            float extent=(float)Math.Max(20,max*scale);
+            if(sweep<360&&extent<1000000) {
+                double end=(start+sign*sweep)*Math.PI/180;
+                using(var endPen=new Pen(Color.Gold,1.5f)) {
+                    endPen.DashStyle=DashStyle.Dash;
+                    g.DrawLine(endPen,center.X,center.Y,center.X+extent*(float)Math.Sin(end),center.Y-extent*(float)Math.Cos(end));
+                }
+            }
+            double reference=Num(guide,"ReferenceRadius"),tolerance=Num(guide,"ReferenceRadiusTolerance");
+            if(reference>=0) {
+                using(var radiusPen=new Pen(Color.Gold,1.5f)) {
+                    radiusPen.DashStyle=DashStyle.Dot;
+                    foreach(double bound in new double[]{Math.Max(0,reference-tolerance),reference,reference+tolerance}) {
+                        float rr=(float)(bound*scale);
+                        if(rr>0&&rr<1000000)g.DrawEllipse(radiusPen,center.X-rr,center.Y-rr,2*rr,2*rr);
+                    }
+                }
             }
             g.DrawLine(pen,center.X-7,center.Y,center.X+7,center.Y);g.DrawLine(pen,center.X,center.Y-7,center.X,center.Y+7);
         }
@@ -991,7 +1010,7 @@ public sealed class PriorityPreviewCanvas : Control {
   $settingsButton.Add_Click({
     $settingsDialog=New-Object Windows.Forms.Form
     $settingsDialog.Text='Priority arrangement settings'
-    $settingsDialog.Size=New-Object Drawing.Size(550,620)
+    $settingsDialog.Size=New-Object Drawing.Size(570,740)
     $settingsDialog.StartPosition='CenterParent'
     $settingsDialog.FormBorderStyle='FixedDialog'
     $settingsDialog.MaximizeBox=$false;$settingsDialog.MinimizeBox=$false
@@ -1013,6 +1032,9 @@ public sealed class PriorityPreviewCanvas : Control {
       @{Key='RadialBands';Label='Legacy band count';Min=1;Max=100;Decimals=0},
       @{Key='RadialRingTolerance';Label='Ring tolerance (0 = off)';Min=0;Max=1000000000;Decimals=6},
       @{Key='RadialSpacing';Label='Fixed spacing (0 = off)';Min=0;Max=1000000000;Decimals=6},
+      @{Key='PrioritySweep';Label='Directed sweep (360 = all)';Min=0;Max=360;Decimals=4},
+      @{Key='ReferenceRadius';Label='Reference radius (-1 = all)';Min=-1;Max=1000000000;Decimals=6},
+      @{Key='ReferenceRadiusTolerance';Label='Reference radius tolerance';Min=0;Max=1000000000;Decimals=6},
       @{Key='PriorityStart';Label='Starting priority';Min=0;Max=2147483647;Decimals=0},
       @{Key='PriorityIncrement';Label='Priority increment';Min=1;Max=2147483647;Decimals=0}
     )
@@ -1031,11 +1053,12 @@ public sealed class PriorityPreviewCanvas : Control {
         $editor.DecimalPlaces=$definition.Decimals;$editor.Minimum=$definition.Min;$editor.Maximum=$definition.Max
         $editor.Value=[decimal]$value
       }
+      if ($key -in @('PrioritySweep','ReferenceRadius','ReferenceRadiusTolerance') -and -not $rangeFilteringEnabled) {$editor.Enabled=$false}
       $editor.Dock='Fill';$editors[$key]=$editor
       [void]$layout.Controls.Add($label);[void]$layout.Controls.Add($editor)
     }
     $hint=New-Object Windows.Forms.Label
-    $hint.Text='Use either fixed spacing or detected-ring tolerance, not both. Angles use the selected convention. Recalculation replaces manual edits.'
+    $hint.Text='Use either fixed spacing or detected-ring tolerance. Range filtering applies only to existing pours. Sweep is measured in the selected direction from the start angle. Recalculation replaces manual edits.'
     $hint.AutoSize=$true;$hint.MaximumSize=New-Object Drawing.Size(470,0)
     [void]$layout.Controls.Add($hint);$layout.SetColumnSpan($hint,2)
     $ok=New-Object Windows.Forms.Button;$ok.Text='Recalculate';$ok.AutoSize=$true
@@ -1049,6 +1072,10 @@ public sealed class PriorityPreviewCanvas : Control {
         foreach ($key in $editors.Keys) {
           $editor=$editors[$key]
           $settings[$key]=if ($editor -is [Windows.Forms.ComboBox]) {[string]$editor.SelectedItem} else {[double]$editor.Value}
+        }
+        if (($settings.PrioritySweep -lt 360 -or $settings.ReferenceRadius -ge 0) -and $settings.PriorityDirection -in @('LeftToRight','RightToLeft')) {
+          [void][Windows.Forms.MessageBox]::Show($dialog,'Range filtering requires circular or radial ordering.','Invalid ordering mode')
+          return
         }
         if ($settings.RadialSpacing -gt 0 -and $settings.RadialRingTolerance -gt 0) {
           [void][Windows.Forms.MessageBox]::Show($dialog,'Choose fixed spacing OR detected-ring tolerance.','Conflicting radial settings')
@@ -2377,10 +2404,10 @@ public sealed class DxfInspectorDialog : Form {
       $approvedPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-approved-'+[guid]::NewGuid().ToString('N')+'.json')
       $recalculatePath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-center-'+[guid]::NewGuid().ToString('N')+'.json')
       do {
-        $decision=Show-PriorityInspector -Path $priorityPreviewPath -Owner $form -ApprovedPath $approvedPath -RecalculatePath $recalculatePath -AllowExport:(-not $requestedAnalysis)
+        $decision=Show-PriorityInspector -Path $priorityPreviewPath -Owner $form -ApprovedPath $approvedPath -RecalculatePath $recalculatePath -AllowExport:(-not $requestedAnalysis) -AllowRangeFiltering:$update
         if ($decision -eq [Windows.Forms.DialogResult]::Retry) {
           $newSettings=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recalculatePath))
-          $settingKeys=@('PriorityStart','PriorityIncrement','PriorityDirection','CircularCenter','PriorityCenterX','PriorityCenterY','StartAngle','PriorityAngleConvention','RadialRotation','RadialBands','RadialRingTolerance','RadialSpacing','AngularStep')
+          $settingKeys=@('PriorityStart','PriorityIncrement','PriorityDirection','CircularCenter','PriorityCenterX','PriorityCenterY','StartAngle','PriorityAngleConvention','RadialRotation','RadialBands','RadialRingTolerance','RadialSpacing','AngularStep','PrioritySweep','ReferenceRadius','ReferenceRadiusTolerance')
           $newArgs=@()
           for ($argIndex=0;$argIndex -lt $argsList.Count;$argIndex++) {
             if ($argsList[$argIndex] -in @($settingKeys | ForEach-Object {"-$_"})) {$argIndex++;continue}
