@@ -403,4 +403,33 @@ try {
   }
   if ($ratFixture.DocumentElement.OuterXml -cne $ratResult.DocumentElement.OuterXml) {throw 'Ratline merge changed existing geometry'}
   Write-Host 'PASS: ratline-only connectivity and PCB preservation'
+  # Regression: coordinate translation must never overwrite the source cursor.
+  [IO.File]::WriteAllText($target,$targetXml)
+  [xml]$cursorSource=$sourceXml
+  $shapeParent=$cursorSource.SelectSingleNode('/Source/Board/Shapes')
+  $shape=$shapeParent.SelectSingleNode('Shape')
+  [void]$shapeParent.AppendChild($shape.CloneNode($true))
+  $distinct=$shape.CloneNode($true)
+  foreach($point in $distinct.SelectNodes('Points/Point')){
+    $point.SetAttribute('X',([double]::Parse($point.GetAttribute('X'),[Globalization.CultureInfo]::InvariantCulture)+2).ToString([Globalization.CultureInfo]::InvariantCulture))
+  }
+  [void]$shapeParent.AppendChild($distinct)
+  $cursorPath=Join-Path $dir 'cursor-source.dipxml'
+  $cursorSource.Save($cursorPath)
+  $cursorTargetHash=(Get-FileHash $target).Hash
+  $cursorSourceHash=(Get-FileHash $cursorPath).Hash
+  foreach($workers in @(1,4)){
+    foreach($translation in @(-1,0,1)){
+      $dest=Join-Path $dir "cursor-$workers-$translation.dipxml"
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $cursorPath -OutputPath $dest -SourceMode Shapes -CoordinateAlignment Manual -OffsetX 0.25 -OffsetY $translation -MaxThreads $workers
+      if($LASTEXITCODE -ne 0){throw "Cursor regression failed: workers=$workers, Y=$translation"}
+      [xml]$cursorResult=Get-Content -LiteralPath $dest -Raw
+      if($cursorResult.SelectNodes('/Source/Board/CopperPours/CopperPour').Count -ne 3){throw 'Expected two unique imports plus one existing pour'}
+      $cursorLog=Get-ChildItem -LiteralPath $dir -Filter ([IO.Path]::GetFileName($dest)+'.*.log') | Get-Content -Raw
+      if($cursorLog -notmatch 'PROGRESS 3/3' -or $cursorLog -notmatch 'SUMMARY detected=3;[^\r\n]*duplicates=1; invalid=0; plannedMerge=2'){throw 'Incorrect traversal or duplicate count'}
+      if((Get-FileHash $target).Hash -ne $cursorTargetHash -or (Get-FileHash $cursorPath).Hash -ne $cursorSourceHash){throw 'Cursor regression modified inputs'}
+    }
+  }
+  Write-Host 'PASS: transformed import cursor, duplicate handling and exact source traversal'
+
 } finally {Remove-Item -LiteralPath $dir -Recurse -Force}
