@@ -578,6 +578,62 @@ using System.Globalization;
 
 /// <summary>Discovers model-space entity layers without modifying the drawing.
 /// This is a metadata reader, not a geometry converter.</summary>
+public static class DxfImportUnitMetadata {
+    public static int Read(string path) {
+        bool header=false,section=false,pending=false,found=false,eof=false;
+        int units=0;
+        using(var reader=new StreamReader(path)) {
+            string line;
+            while((line=reader.ReadLine())!=null) {
+                string value=reader.ReadLine();
+                int code;
+                if(value==null||!int.TryParse(line.Trim(),NumberStyles.Integer,CultureInfo.InvariantCulture,out code))
+                    throw new FormatException("Invalid DXF group pair.");
+                value=value.Trim();
+                if(pending) {
+                    if(code!=70||!int.TryParse(value,NumberStyles.Integer,CultureInfo.InvariantCulture,out units)||units<0)
+                        throw new FormatException("Invalid DXF INSUNITS.");
+                    pending=false; found=true; continue;
+                }
+                if(section) {
+                    if(code!=2) throw new FormatException("Invalid DXF section.");
+                    header=value=="HEADER"; section=false; continue;
+                }
+                if(code==0) {
+                    if(value=="SECTION") section=true;
+                    if(value=="ENDSEC") header=false;
+                    if(value=="EOF") { eof=true; break; }
+                }
+                if(header&&code==9&&value=="$INSUNITS") {
+                    if(found) throw new FormatException("Duplicate DXF INSUNITS.");
+                    pending=true;
+                }
+            }
+        }
+        if(!eof||pending||section) throw new FormatException("Incomplete DXF.");
+        return units;
+    }
+    /// <summary>Returns physical inches per drawing unit. An explicit override
+    /// is permitted only for unitless drawings or when matching declared units.</summary>
+    public static double InchesPerUnit(int declared,int selected) {
+        if(declared!=0&&selected!=0&&declared!=selected)
+            throw new ArgumentException("Selected units conflict with declared DXF units.");
+        switch(declared==0?selected:declared) {
+            case 1:return 1.0;
+            case 2:return 12.0;
+            case 4:return 1.0/25.4;
+            case 5:return 10.0/25.4;
+            case 6:return 1000.0/25.4;
+            case 8:return 0.000001;
+            case 9:return 0.001;
+            case 13:return 0.001/25.4;
+            case 0:throw new ArgumentException("Unitless DXF requires explicit units.");
+            default:throw new NotSupportedException("Unsupported DXF drawing units.");
+        }
+    }
+}
+
+
 public static class DxfLayerReader {
     /// <summary>Layer name and number of top-level model-space entities.</summary>
     public sealed class LayerInfo {
@@ -698,7 +754,12 @@ public static class DxfLayerReader {
     $units.DropDownStyle='DropDownList'
     $units.Width=200
     [void]$units.Items.AddRange(@('Auto-detect','Inches','Feet','Millimeters','Centimeters','Meters','Microinches','Mils','Microns'))
-    $units.SelectedIndex=0
+    $unitCodes=@(0,1,2,4,5,6,8,9,13)
+    $declared=[DxfImportUnitMetadata]::Read($Path)
+    $detectedIndex=[array]::IndexOf($unitCodes,$declared)
+    if ($detectedIndex -lt 0) {throw "Unsupported declared DXF units: $declared"}
+    if ($declared -eq 0) {$units.SelectedIndex=-1;$label.Text='Units unspecified: select actual drawing units to continue'}
+    else {$units.SelectedIndex=$detectedIndex;$units.Enabled=$false;$label.Text='Declared drawing units (from DXF header)'}
     $layout.Controls.Add($units)
     $repair=New-Object Windows.Forms.CheckBox
     $repair.Text='Automatically repair minor geometry defects'
@@ -714,8 +775,10 @@ public static class DxfLayerReader {
     $ok=New-Object Windows.Forms.Button
     $ok.Text='Continue'
     $ok.DialogResult='OK'
-    $ok.Enabled=$choice.SelectedIndex -ge 0
-    $choice.Add_SelectedIndexChanged({$ok.Enabled=$choice.SelectedIndex -ge 0}.GetNewClosure())
+    $ok.Enabled=($choice.SelectedIndex -ge 0 -and $units.SelectedIndex -gt 0)
+    $validateSelection={$ok.Enabled=($choice.SelectedIndex -ge 0 -and $units.SelectedIndex -gt 0)}.GetNewClosure()
+    $choice.Add_SelectedIndexChanged($validateSelection)
+    $units.Add_SelectedIndexChanged($validateSelection)
     $cancel=New-Object Windows.Forms.Button
     $cancel.Text='Cancel'
     $cancel.DialogResult='Cancel'
@@ -1205,7 +1268,8 @@ public static class DxfPolylineReader {
     /// <summary>Extracts vertices in source order. Bulge belongs to the outgoing edge.
     /// Rejects non-default extrusion, elevation, widths and inconsistent vertex counts.
     /// Does not close, repair or tessellate the original contour.</summary>
-    public static Contour[] Read(string path,string selectedLayer) {
+    public static Contour[] Read(string path,string selectedLayer) { return Read(path,selectedLayer,new List<string>()); }
+    public static Contour[] Read(string path,string selectedLayer,List<string> ignored) {
         if (String.IsNullOrWhiteSpace(selectedLayer)) throw new ArgumentException("Select a DXF layer.");
         var output=new List<Contour>();
         var fields=new List<KeyValuePair<int,string>>();
@@ -1221,6 +1285,7 @@ public static class DxfPolylineReader {
                 if(f.Key==410 && !f.Value.Equals("Model",StringComparison.OrdinalIgnoreCase)) paper=true;
             }
             if(paper || !layer.Equals(selectedLayer,StringComparison.OrdinalIgnoreCase)) return;
+            if(entity=="DIMENSION"||entity=="TEXT"||entity=="MTEXT"||entity=="LEADER"||entity=="MLEADER"||entity=="TOLERANCE") { ignored.Add(entity+" ("+handle+")"); return; }
             if(entity!="LWPOLYLINE") throw new NotSupportedException("Unsupported selected-layer entity: "+entity+" ("+handle+")");
             var vertices=new List<Vertex>();
             double x=0,y=0,b=0; bool hasX=false,hasY=false;
