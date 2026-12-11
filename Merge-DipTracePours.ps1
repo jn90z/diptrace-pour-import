@@ -600,6 +600,8 @@ function Set-SequentialPourPriority {
       $sector=if ($AngularStep -gt 0) {[Math]::Floor($angle/$AngularStep)} else {0}
       $candidate | Add-Member -NotePropertyName Sector -NotePropertyValue $sector -Force
       $candidate | Add-Member -NotePropertyName Radius -NotePropertyValue ([Math]::Sqrt($dx*$dx+$dy*$dy)) -Force
+      $candidate | Add-Member -NotePropertyName ReferenceX -NotePropertyValue $cx -Force
+      $candidate | Add-Member -NotePropertyName ReferenceY -NotePropertyValue $cy -Force
       $candidate
     })
     if ($PriorityDirection -in @('Clockwise','Counterclockwise')) {
@@ -693,9 +695,11 @@ function Write-PriorityPreview([System.Xml.XmlDocument]$Board,[object[]]$Candida
     $points=@(foreach ($point in $pour.SelectNodes('./Points/Point')) {
       @{X=[double]::Parse($point.GetAttribute('X'),$culture);Y=[double]::Parse($point.GetAttribute('Y'),$culture);Arc=($point.GetAttribute('Arc') -eq 'Y')}
     })
-    @{Id=$id;Layer=$pour.GetAttribute('Lay');NetId=$pour.GetAttribute('NetId');Candidate=($null -ne $candidate);OriginalPriority=$(if ($candidate) {$candidate.OldPriority} else {$pour.GetAttribute('Priority')});ProposedPriority=$pour.GetAttribute('Priority');Points=$points;CenterX=$(if ($candidate) {$candidate.X} else {$null});CenterY=$(if ($candidate) {$candidate.Y} else {$null});Ring=$(if ($candidate -and $candidate.PSObject.Properties['Band']) {$candidate.Band} else {$null});SweepAngle=$(if ($candidate -and $candidate.PSObject.Properties['Angle']) {$candidate.Angle} else {$null})}
+    @{Id=$id;Layer=$pour.GetAttribute('Lay');NetId=$pour.GetAttribute('NetId');Candidate=($null -ne $candidate);OriginalPriority=$(if ($candidate) {$candidate.OldPriority} else {$pour.GetAttribute('Priority')});ProposedPriority=$pour.GetAttribute('Priority');Points=$points;CenterX=$(if ($candidate) {$candidate.X} else {$null});CenterY=$(if ($candidate) {$candidate.Y} else {$null});Ring=$(if ($candidate -and $candidate.PSObject.Properties['Band']) {$candidate.Band} else {$null});SweepAngle=$(if ($candidate -and $candidate.PSObject.Properties['Angle']) {$candidate.Angle} else {$null});Radius=$(if ($candidate -and $candidate.PSObject.Properties['Radius']) {$candidate.Radius} else {$null})}
   })
-  $snapshot=[ordered]@{SchemaVersion=1;Units=Get-DocumentUnit $Board;TopLayer=$layers.Top;BottomLayer=$layers.Bottom;Outline=$outline;Components=$components;Pads=$pads;Pours=$pours;PadCoverage='GENA-eligible pads only; unsupported surfaces are approximate markers'}
+  $polarCandidate=@($Candidates | Where-Object {$_.PSObject.Properties['ReferenceX']} | Select-Object -First 1)
+  $guides=if ($polarCandidate.Count) {@{CenterX=$polarCandidate[0].ReferenceX;CenterY=$polarCandidate[0].ReferenceY;StartAngle=$StartAngle;AngularStep=$AngularStep;Direction=$PriorityDirection;Rotation=$RadialRotation}} else {$null}
+  $snapshot=[ordered]@{SchemaVersion=1;Guides=$guides;Units=Get-DocumentUnit $Board;TopLayer=$layers.Top;BottomLayer=$layers.Bottom;Outline=$outline;Components=$components;Pads=$pads;Pours=$pours;PadCoverage='GENA-eligible pads only; unsupported surfaces are approximate markers'}
   $full=[IO.Path]::GetFullPath($Path)
   $json=ConvertTo-Json -InputObject $snapshot -Depth 12 -Compress
   $stream=[IO.File]::Open($full,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
