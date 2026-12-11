@@ -66,7 +66,7 @@ param(
   [Parameter(ParameterSetName='Import')][double]$MinimumArea = 0,
   [Parameter(ParameterSetName='Import')][double]$SpokeWidth = 0.013,
   [Parameter(ParameterSetName='Import')][int]$Priority = 0,
-  [switch]$SequentialPriority = $true,
+  [switch]$SequentialPriority,
   [switch]$DisableSequentialPriority,
   [ValidateRange(0,2147483647)][int]$PriorityStart = 100,
   [ValidateSet('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')][string]$PriorityDirection = 'LeftToRight',
@@ -83,13 +83,16 @@ param(
   [switch]$AnalyzeOnly,
   [switch]$WriteReviewCsv,
   [Parameter(ParameterSetName='Import')][ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
-  [switch]$AutoAssignNet = $true,
+  [switch]$AutoAssignNet,
   [switch]$DisableAutoAssignNet,
   [Parameter(Mandatory,ParameterSetName='Update')][switch]$UpdateExistingPours,
   [Parameter(ParameterSetName='Update')][switch]$ReplaceExistingNets
 )
 $updating=$PSCmdlet.ParameterSetName -eq 'Update'
 if ($updating -and -not $UpdateExistingPours) {throw 'Enable UpdateExistingPours to update this PCB.'}
+# Preserve default-on behavior, including explicit -AutoAssignNet:$false.
+if (-not $PSBoundParameters.ContainsKey('AutoAssignNet')) {$AutoAssignNet = [switch]$true}
+if (-not $PSBoundParameters.ContainsKey('SequentialPriority')) {$SequentialPriority = [switch]$true}
 if ($DisableAutoAssignNet) {$AutoAssignNet = $false}
 if ($DisableSequentialPriority) {$SequentialPriority = $false}
 Set-StrictMode -Version Latest
@@ -297,8 +300,8 @@ function Get-CopperLayerMap($SourceLayers,$TargetLayers) {
     } elseif ($id -eq $SourceLayers.Top) {$destinationId=$TargetLayers.Top}
     elseif ($id -eq $SourceLayers.Bottom) {$destinationId=$TargetLayers.Bottom}
     elseif ($sourceLayer.Name) {
-      $matches=@($TargetLayers.ById.Keys | Where-Object {$_ -notin $TargetLayers.Outer -and $TargetLayers.ById[$_].Name -eq $sourceLayer.Name})
-      if ($matches.Count -eq 1) {$destinationId=$matches[0]}
+      $matchingLayerIds=@($TargetLayers.ById.Keys | Where-Object {$_ -notin $TargetLayers.Outer -and $TargetLayers.ById[$_].Name -eq $sourceLayer.Name})
+      if ($matchingLayerIds.Count -eq 1) {$destinationId=$matchingLayerIds[0]}
     } elseif ($TargetLayers.ById.ContainsKey($id) -and $id -notin $TargetLayers.Outer) {
       $destinationId=$id
     }
