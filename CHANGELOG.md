@@ -14,8 +14,10 @@
 - Layer-wide conflict reporting and modal cancellation handling.
 - Synthetic regression coverage for repair, export, intersection consent and worker determinism.
 
+- Bounded concurrent GENA evidence evaluation and ordered pour scheduling for import and update operations.
+
 ### Pending release gates
-- Concurrent GENA evidence evaluation, performance measurements, final DipTrace repour/DRC verification and release packaging.
+- Final regression, release candidate packaging and DipTrace repour/DRC verification. Additional concurrency optimization is outside the v1.5.0 release scope.
 - Initial inspector hands-on testing completed; expanded synthetic regression passed. Production fixtures and raw logs are not distributed.
 
 ## v1.4.0
