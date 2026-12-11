@@ -194,13 +194,19 @@ $rotation.SelectedIndex=0;
 $rotation.Location=New-Object Drawing.Point(290,515);
 $rotation.Width=145;
 $form.Controls.Add($rotation)
-$angle=New-Object Windows.Forms.ComboBox;
-$angle.DropDownStyle='DropDownList';
-[void]$angle.Items.AddRange(@("12 o'clock","3 o'clock","6 o'clock","9 o'clock"));
-$angle.SelectedIndex=0;
-$angle.Location=New-Object Drawing.Point(450,515);
-$angle.Width=125;
+$angle=New-Object Windows.Forms.NumericUpDown
+$angle.Minimum=0
+$angle.Maximum=359.99
+$angle.DecimalPlaces=2
+$angle.Increment=1
+$angle.Location=New-Object Drawing.Point(450,515)
+$angle.Width=85
 $form.Controls.Add($angle)
+$angleLabel=New-Object Windows.Forms.Label
+$angleLabel.Text='Start deg.'
+$angleLabel.Location=New-Object Drawing.Point(540,518)
+$angleLabel.AutoSize=$true
+$form.Controls.Add($angleLabel)
 $bandLabel=New-Object Windows.Forms.Label;
 $bandLabel.Text='Radial bands';
 $bandLabel.Location=New-Object Drawing.Point(18,553);
@@ -213,6 +219,25 @@ $bands.Value=5;
 $bands.Location=New-Object Drawing.Point(125,550);
 $bands.Width=75;
 $form.Controls.Add($bands)
+$observedRings=New-Object Windows.Forms.CheckBox
+$observedRings.Text='Detect rings'
+$observedRings.Location=New-Object Drawing.Point(215,550)
+$observedRings.AutoSize=$true
+$form.Controls.Add($observedRings)
+$ringTolerance=New-Object Windows.Forms.NumericUpDown
+$ringTolerance.DecimalPlaces=4
+$ringTolerance.Minimum=0.0001
+$ringTolerance.Maximum=100000
+$ringTolerance.Value=0.01
+$ringTolerance.Increment=0.01
+$ringTolerance.Location=New-Object Drawing.Point(330,550)
+$ringTolerance.Width=95
+$form.Controls.Add($ringTolerance)
+$ringLabel=New-Object Windows.Forms.Label
+$ringLabel.Text='Radius tolerance (PCB units)'
+$ringLabel.Location=New-Object Drawing.Point(430,553)
+$ringLabel.AutoSize=$true
+$form.Controls.Add($ringLabel)
 <#
 .SYNOPSIS
     Enable only controls relevant to the selected ordering mode; preserve the user's selections.
@@ -227,10 +252,13 @@ function Update-PriorityControlState {
   $center.Enabled=$circular;
   $angle.Enabled=$circular;
   $rotation.Enabled=$radial;
-  $bands.Enabled=$radial
+  $bands.Enabled=$radial -and -not $observedRings.Checked
+  $observedRings.Enabled=$radial
+  $ringTolerance.Enabled=$radial -and $observedRings.Checked
 }
 $seq.Add_CheckedChanged({Update-PriorityControlState})
 $direction.Add_SelectedIndexChanged({Update-PriorityControlState})
+$observedRings.Add_CheckedChanged({Update-PriorityControlState})
 Update-PriorityControlState
 # --- Coordinate alignment ---
 $alignLabel=New-Object Windows.Forms.Label
@@ -350,7 +378,9 @@ $optionHelp.SetToolTip($startPriority,'Choose the first assigned priority. The s
 $optionHelp.SetToolTip($direction,'Choose a left-to-right, right-to-left, circular or radial order based on pour centers.')
 $optionHelp.SetToolTip($center,'For circular and radial orders, use the center of the destination outline bounds or the destination DipTrace origin.')
 $optionHelp.SetToolTip($rotation,'Choose the sweep direction within each radial band.')
-$optionHelp.SetToolTip($angle,'Choose where a circular or radial sweep begins around its center.')
+$optionHelp.SetToolTip($angle,'Start angle in degrees clockwise from positive Y (12 o clock).')
+$optionHelp.SetToolTip($observedRings,'Group pours by actual radius instead of equal-width bands.')
+$optionHelp.SetToolTip($ringTolerance,'Maximum radius spread within each detected ring, in destination PCB XML units.')
 $optionHelp.SetToolTip($bands,'Choose how many equal-width bands to use for outside-to-center or center-to-outside ordering.')
 $optionHelp.SetToolTip($alignment,'Preserve coordinates by default. Align XML origins uses both stored origins. Manual offset uses the values you enter.')
 foreach ($axis in @('X','Y')) {
@@ -1925,7 +1955,8 @@ public sealed class DxfInspectorDialog : Form {
     } else {$argsList+='-DisableSequentialPriority'}
     if ($seq.Checked -and $direction.SelectedIndex -ge 2) {
       $centerMode=@('Outline','Origin')[$center.SelectedIndex]
-      $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',([string]($angle.SelectedIndex*90)),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
+      $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',$angle.Value.ToString([Globalization.CultureInfo]::InvariantCulture),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
+      if ($direction.SelectedIndex -ge 4 -and $observedRings.Checked) {$argsList+=@('-RadialRingTolerance',$ringTolerance.Value.ToString([Globalization.CultureInfo]::InvariantCulture))}
     }
     if ($auto.Checked) {
       $argsList+='-AutoAssignNet'
