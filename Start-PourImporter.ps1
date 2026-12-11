@@ -195,8 +195,8 @@ $rotation.Location=New-Object Drawing.Point(290,515);
 $rotation.Width=145;
 $form.Controls.Add($rotation)
 $angle=New-Object Windows.Forms.NumericUpDown
-$angle.Minimum=0
-$angle.Maximum=359.99
+$angle.Minimum=-360
+$angle.Maximum=360
 $angle.DecimalPlaces=2
 $angle.Increment=1
 $angle.Location=New-Object Drawing.Point(450,515)
@@ -207,6 +207,13 @@ $angleLabel.Text='Start deg.'
 $angleLabel.Location=New-Object Drawing.Point(540,518)
 $angleLabel.AutoSize=$true
 $form.Controls.Add($angleLabel)
+$angleConvention=New-Object Windows.Forms.ComboBox
+$angleConvention.DropDownStyle='DropDownList'
+[void]$angleConvention.Items.AddRange(@('Clock','Cartesian'))
+$angleConvention.SelectedIndex=0
+$angleConvention.Location=New-Object Drawing.Point(615,515)
+$angleConvention.Width=130
+$form.Controls.Add($angleConvention)
 $bandLabel=New-Object Windows.Forms.Label;
 $bandLabel.Text='Radial bands';
 $bandLabel.Location=New-Object Drawing.Point(18,553);
@@ -251,6 +258,7 @@ function Update-PriorityControlState {
   $radial=$seq.Checked -and $direction.SelectedIndex -ge 4
   $center.Enabled=$circular;
   $angle.Enabled=$circular;
+  $angleConvention.Enabled=$circular
   $rotation.Enabled=$radial;
   $bands.Enabled=$radial -and -not $observedRings.Checked
   $observedRings.Enabled=$radial
@@ -383,7 +391,8 @@ $optionHelp.SetToolTip($startPriority,'Choose the first assigned priority. The s
 $optionHelp.SetToolTip($direction,'Choose a left-to-right, right-to-left, circular or radial order based on pour centers.')
 $optionHelp.SetToolTip($center,'For circular and radial orders, use the center of the destination outline bounds or the destination DipTrace origin.')
 $optionHelp.SetToolTip($rotation,'Choose the sweep direction within each radial band.')
-$optionHelp.SetToolTip($angle,'Start angle in degrees clockwise from positive Y (12 o clock).')
+$optionHelp.SetToolTip($angle,'Start angle in degrees, interpreted using the selected convention.')
+$optionHelp.SetToolTip($angleConvention,'Clock: 0 at positive Y, increasing CW. Cartesian: 0 at positive X, increasing CCW. XML rotations remain radians.')
 $optionHelp.SetToolTip($observedRings,'Group pours by actual radius instead of equal-width bands.')
 $optionHelp.SetToolTip($ringTolerance,'Maximum radius spread within each detected ring, in destination PCB XML units.')
 $optionHelp.SetToolTip($bands,'Choose how many equal-width bands to use for outside-to-center or center-to-outside ordering.')
@@ -904,7 +913,7 @@ public sealed class PriorityPreviewCanvas : Control {
   foreach ($entry in @(@('Outline','ShowOutline'),@('Pours','ShowPours'),@('Components','ShowComponents'),@('Pads','ShowPads'),@('RefDes','ShowRefs'),@('Priorities','ShowPriorities'),@('Original','Original'),@('Guides','ShowGuides'))) {
     $check=New-Object Windows.Forms.CheckBox
     $check.Text=$entry[0];$check.Tag=$entry[1];$check.AutoSize=$true;$check.Checked=$entry[1] -ne 'Original'
-    $check.Add_CheckedChanged({param($sender,$eventArgs) $canvas.($sender.Tag)=$sender.Checked;$canvas.Invalidate()})
+    $check.Add_CheckedChanged({$canvas.($this.Tag)=$this.Checked;$canvas.Invalidate()})
     $bar.Controls.Add($check)
   }
   $side=New-Object Windows.Forms.ComboBox
@@ -926,9 +935,8 @@ public sealed class PriorityPreviewCanvas : Control {
     $moveButton.Text=if ($delta -lt 0) {'Move up'} else {'Move down'}
     $moveButton.Tag=$delta;$moveButton.AutoSize=$true
     $moveButton.Add_Click({
-      param($sender,$eventArgs)
       if ($arrangement.SelectedItems.Count -ne 1) {return}
-      $item=$arrangement.SelectedItems[0];$index=$item.Index;$destination=$index+[int]$sender.Tag
+      $item=$arrangement.SelectedItems[0];$index=$item.Index;$destination=$index+[int]$this.Tag
       if ($destination -lt 0 -or $destination -ge $arrangement.Items.Count) {return}
       $arrangement.Items.RemoveAt($index)
       [void]$arrangement.Items.Insert($destination,$item)
@@ -2211,7 +2219,7 @@ public sealed class DxfInspectorDialog : Form {
     } else {$argsList+='-DisableSequentialPriority'}
     if ($seq.Checked -and $direction.SelectedIndex -ge 2) {
       $centerMode=@('Outline','Origin')[$center.SelectedIndex]
-      $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',$angle.Value.ToString([Globalization.CultureInfo]::InvariantCulture),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
+      $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',$angle.Value.ToString([Globalization.CultureInfo]::InvariantCulture),'-PriorityAngleConvention',$angleConvention.SelectedItem.ToString(),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
       if ($direction.SelectedIndex -ge 4 -and $observedRings.Checked) {$argsList+=@('-RadialRingTolerance',$ringTolerance.Value.ToString([Globalization.CultureInfo]::InvariantCulture))}
     }
     if ($auto.Checked) {
