@@ -727,7 +727,8 @@ function Write-PriorityPreview([System.Xml.XmlDocument]$Board,[object[]]$Candida
   })
   $polarCandidate=@($Candidates | Where-Object {$_.PSObject.Properties['ReferenceX']} | Select-Object -First 1)
   $guides=if ($polarCandidate.Count) {@{CenterX=$polarCandidate[0].ReferenceX;CenterY=$polarCandidate[0].ReferenceY;StartAngle=$polarCandidate[0].ClockStart;AngularStep=$AngularStep;Direction=$PriorityDirection;Rotation=$RadialRotation}} else {$null}
-  $snapshot=[ordered]@{SchemaVersion=1;GeometryFingerprint=(Get-PriorityGeometryFingerprint -Candidates $Candidates);Guides=$guides;Units=Get-DocumentUnit $Board;TopLayer=$layers.Top;BottomLayer=$layers.Bottom;Outline=$outline;Components=$components;Pads=$pads;Pours=$pours;PadCoverage='GENA-eligible pads only; unsupported surfaces are approximate markers'}
+  $settings=[ordered]@{PriorityStart=$PriorityStart;PriorityIncrement=$PriorityIncrement;PriorityDirection=$PriorityDirection;CircularCenter=$CircularCenter;PriorityCenterX=$PriorityCenterX;PriorityCenterY=$PriorityCenterY;StartAngle=$StartAngle;PriorityAngleConvention=$PriorityAngleConvention;RadialRotation=$RadialRotation;RadialBands=$RadialBands;RadialRingTolerance=$RadialRingTolerance;RadialSpacing=$RadialSpacing;AngularStep=$AngularStep}
+  $snapshot=[ordered]@{SchemaVersion=1;Settings=$settings;GeometryFingerprint=(Get-PriorityGeometryFingerprint -Candidates $Candidates);Guides=$guides;Units=Get-DocumentUnit $Board;TopLayer=$layers.Top;BottomLayer=$layers.Bottom;Outline=$outline;Components=$components;Pads=$pads;Pours=$pours;PadCoverage='GENA-eligible pads only; unsupported surfaces are approximate markers'}
   $full=[IO.Path]::GetFullPath($Path)
   $json=ConvertTo-Json -InputObject $snapshot -Depth 12 -Compress
   $stream=[IO.File]::Open($full,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
