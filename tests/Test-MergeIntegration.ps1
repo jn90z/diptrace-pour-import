@@ -118,6 +118,46 @@ try {
   }
   Write-Host 'PASS: observed ring ordering, arbitrary start and geometry preservation'
 
+  # Explicit expected ID sequences for cardinal axes, quadrants, wrapping and center.
+  # Source IDs: E, NE, N, NW, W, SW, S, SE, center.
+  $angleCenters=@(@(7,5),@(7,7),@(5,7),@(3,7),@(3,5),@(3,3),@(5,3),@(7,3),@(5,5))
+  $angleSource=Join-Path $dir 'angle-source.dipxml'
+  $angleShapes=@(foreach($xy in $angleCenters){
+    '<Shape Type="Polygon" Layer="Signal/Plane"><Points><Point X="{0}" Y="{1}"/><Point X="{2}" Y="{1}"/><Point X="{2}" Y="{3}"/><Point X="{0}" Y="{3}"/></Points></Shape>' -f ($xy[0]-0.125),($xy[1]-0.125),($xy[0]+0.125),($xy[1]+0.125)
+  })
+  [IO.File]::WriteAllText($angleSource,('<Source Type="DipTrace-PCB" Units="inch"><Board><Shapes>'+($angleShapes -join '')+'</Shapes></Board></Source>'))
+  $angleHash=(Get-FileHash $angleSource).Hash
+  foreach($case in @(
+    @{Name='cart-zero';Convention='Cartesian';Start=0;Direction='Counterclockwise';Expected=@(9,1,2,3,4,5,6,7,8)},
+    @{Name='cart-full';Convention='Cartesian';Start=360;Direction='Counterclockwise';Expected=@(9,1,2,3,4,5,6,7,8)},
+    @{Name='cart-negative';Convention='Cartesian';Start=-90;Direction='Counterclockwise';Expected=@(9,7,8,1,2,3,4,5,6)},
+    @{Name='clock-zero';Convention='Clock';Start=0;Direction='Clockwise';Expected=@(9,3,2,1,8,7,6,5,4)},
+    @{Name='clock-negative';Convention='Clock';Start=-90;Direction='Clockwise';Expected=@(9,5,4,3,2,1,8,7,6)},
+    @{Name='clock-wrap';Convention='Clock';Start=350;Direction='Clockwise';Expected=@(9,3,2,1,8,7,6,5,4)}
+  )){
+    $angleOutput=Join-Path $dir ('angles-'+$case.Name+'.dipxml')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $angleSource -OutputPath $angleOutput -SourceMode Shapes -CircularCenter Custom -PriorityCenterX 5 -PriorityCenterY 5 -PriorityDirection $case.Direction -PriorityAngleConvention $case.Convention -StartAngle $case.Start -PriorityIncrement 10 -DisableAutoAssignNet
+    if($LASTEXITCODE -ne 0){throw "Angle import failed: $($case.Name)"}
+    [xml]$angleResult=Get-Content -LiteralPath $angleOutput -Raw
+    $orderedAngles=@($angleResult.SelectNodes('/Source/Board/CopperPours/CopperPour') | Where-Object {$_.GetAttribute('Id') -ne '0'} | Sort-Object {[int]$_.GetAttribute('Priority')})
+    $actual=@($orderedAngles | ForEach-Object {[int]$_.GetAttribute('Id')})
+    if(($actual -join ',') -cne ($case.Expected -join ',')){throw "Incorrect angle order $($case.Name): $($actual -join ',')"}
+    for($j=0;$j -lt $orderedAngles.Count;$j++){
+      $node=$orderedAngles[$j]
+      if([int]$node.GetAttribute('Priority') -ne (100+10*$j)){throw 'Incorrect priority increment'}
+      $xy=$angleCenters[[int]$node.GetAttribute('Id')-1]
+      $points=$node.SelectNodes('Points/Point')
+      if($points.Count -ne 4){throw 'Angle ordering changed point count'}
+      for($v=0;$v -lt 4;$v++){
+        $ex=$xy[0]+@(-0.125,0.125,0.125,-0.125)[$v]
+        $ey=$xy[1]+@(-0.125,-0.125,0.125,0.125)[$v]
+        if([Math]::Abs([double]$points[$v].GetAttribute('X')-$ex) -gt 1e-8 -or [Math]::Abs([double]$points[$v].GetAttribute('Y')-$ey) -gt 1e-8){throw 'Angle ordering changed geometry'}
+      }
+    }
+    if((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $angleSource).Hash -ne $angleHash){throw 'Angle ordering modified input'}
+    Write-Host "PASS: angle convention and geometry preservation $($case.Name)"
+  }
+
   # Coordinate regression: scale about a nonzero source origin, then align and offset.
   $ct=Join-Path $dir 'coordinate-target.dipxml'
   $cs=Join-Path $dir 'coordinate-source.dipxml'
