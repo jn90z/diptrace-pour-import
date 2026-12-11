@@ -161,10 +161,13 @@ try {
   # Existing-pour selection and preview/approval replay.
   $filterTarget=Join-Path $dir 'filter-target.dipxml'
   $filterInput=Join-Path $dir 'angles-cart-zero.dipxml'
-  [IO.File]::Copy($filterInput,$filterTarget)
+  [xml]$filterBoard=Get-Content -LiteralPath $filterInput -Raw
+  $unrelatedPour=$filterBoard.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="0"]')
+  [void]$unrelatedPour.ParentNode.RemoveChild($unrelatedPour)
+  $filterBoard.Save($filterTarget)
   $filterHash=(Get-FileHash $filterTarget).Hash
   foreach($case in @(
-    @{Name='wrap';Start=315;Sweep=90;Radius=-1;Tolerance=0.01;Direction='Clockwise';Ids=@(4,9,3,2)},
+    @{Name='wrap';Start=315;Sweep=90;Radius=-1;Tolerance=0.01;Direction='Clockwise';Ids=@(9,4,3,2)},
     @{Name='ccw';Start=90;Sweep=90;Radius=-1;Tolerance=0.01;Direction='Counterclockwise';Ids=@(9,1,2,3)},
     @{Name='ring';Start=0;Sweep=360;Radius=2;Tolerance=0;Direction='Clockwise';Ids=@(3,1,7,5)},
     @{Name='combined';Start=0;Sweep=90;Radius=2;Tolerance=0;Direction='Clockwise';Ids=@(3,1)}
