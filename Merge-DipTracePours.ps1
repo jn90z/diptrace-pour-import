@@ -1379,7 +1379,7 @@ function Test-Inside($vertices,[double]$x,[double]$y) {
     Update-PolygonCache $vertices
     return [PourGeometryV2]::Inside($script:lastXY,$x,$y)
   }
-  return (Test-InsidePowerShell $vertices $x $y)
+  return (Test-InsidePowerShell -vertices $vertices -x $x -y $y)
 }
 $script:lastVertices=$null
 $script:lastXY=$null
@@ -1413,7 +1413,7 @@ function Get-InsideLength($vertices,$a,$b) {
   $insideLength=0.0
   for ($i=1;$i -lt $cuts.Count;$i++) {
     $mid=($cuts[$i]+$cuts[$i-1])/2
-    if (Test-Inside $vertices ($a.X+$mid*$dx) ($a.Y+$mid*$dy)) {$insideLength+=($cuts[$i]-$cuts[$i-1])*$length}
+    if (Test-Inside -vertices $vertices -x ($a.X+$mid*$dx) -y ($a.Y+$mid*$dy)) {$insideLength+=($cuts[$i]-$cuts[$i-1])*$length}
   }
   return $insideLength
 }
@@ -1543,7 +1543,7 @@ function Get-RouteEvidence($doc,$pads,$layers) {
     foreach ($layerId in $layers) {
       if ($layerId -notin $a.Layers -or $layerId -notin $b.Layers) {continue}
       $ratCount++
-      $routes.Add([pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');Layer=$layerId;PadA=$k1;PadB=$k2;A=(Get-RatlineEndpoint $rl 1 $a);B=(Get-RatlineEndpoint $rl 2 $b);Width=0.0})
+      $routes.Add([pscustomobject]@{Net=$a.Net;Name=$a.Name;Kind='Ratline';Id=$rl.GetAttribute('Id');Layer=$layerId;PadA=$k1;PadB=$k2;A=(Get-RatlineEndpoint -ratline $rl -endpoint 1 -pad $a);B=(Get-RatlineEndpoint -ratline $rl -endpoint 2 -pad $b);Width=0.0})
     }
   }
   $routeTimer.Stop()
@@ -1579,7 +1579,7 @@ function Get-RouteMetric($vertices,$routes,$xs,$ys,$containedRoutes,$preparedBat
   foreach ($route in $routes) {
     $batchIndex++
     if ([Math]::Max($route.A.X,$route.B.X) -lt $xs.Minimum -or [Math]::Min($route.A.X,$route.B.X) -gt $xs.Maximum -or [Math]::Max($route.A.Y,$route.B.Y) -lt $ys.Minimum -or [Math]::Min($route.A.Y,$route.B.Y) -gt $ys.Maximum) {continue}
-    $len=if ($null -ne $batch) {$batch[2*$batchIndex]} elseif ($compiled) {[PourGeometryV2]::Length($xy,$route.A.X,$route.A.Y,$route.B.X,$route.B.Y)} else {Get-InsideLength $vertices $route.A $route.B}
+    $len=if ($null -ne $batch) {$batch[2*$batchIndex]} elseif ($compiled) {[PourGeometryV2]::Length($xy,$route.A.X,$route.A.Y,$route.B.X,$route.B.Y)} else {Get-InsideLength -vertices $vertices -a $route.A -b $route.B}
     if ($len -le 0) {continue}
     $containedRoutes.Add($route)
     if (!$metrics.ContainsKey($route.Net)) {$metrics[$route.Net]=[pscustomobject]@{Name=$route.Name;Net=$route.Net;TraceLength=0.0;Area=0.0;RatLength=0.0;InternalRat=0;InternalTrace=0;Ids=(New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))}}
@@ -1591,7 +1591,7 @@ function Get-RouteMetric($vertices,$routes,$xs,$ys,$containedRoutes,$preparedBat
       $both=if ($null -ne $batch) {$batch[2*$batchIndex+1] -eq 1} elseif ($compiled) {
         [PourGeometryV2]::Inside($xy,$route.A.X,$route.A.Y) -and [PourGeometryV2]::Inside($xy,$route.B.X,$route.B.Y)
       } else {
-        (Test-Inside $vertices $route.A.X $route.A.Y) -and (Test-Inside $vertices $route.B.X $route.B.Y)
+        (Test-Inside -vertices $vertices -x $route.A.X -y $route.A.Y) -and (Test-Inside -vertices $vertices -x $route.B.X -y $route.B.Y)
       }
     }
     if ($route.Kind -eq 'Trace') {
@@ -1708,7 +1708,7 @@ function Get-PadCoverage($vertices,$pad,$xs,$ys,[switch]$Prepare) {
         if ($ex*$ex+$ey*$ey -gt $corner*$corner) {continue}
       }
       $total++
-      if (Test-Inside $vertices ($cx+$u*$c-$v*$sn) ($cy+$u*$sn+$v*$c)) {$inside++}
+      if (Test-Inside -vertices $vertices -x ($cx+$u*$c-$v*$sn) -y ($cy+$u*$sn+$v*$c)) {$inside++}
     }
   }
   if ($total -eq 0) {if ($Prepare) {return (New-Object 'PourGeometryV2+CoverageJob' -ArgumentList ([double]-1))}; return -1.0}
@@ -1810,14 +1810,14 @@ function New-PourEvidenceContext($pour) {
   $ys=$vertices | Measure-Object Y -Minimum -Maximum
   $lay=$pour.GetAttribute('Lay')
   $indexes=$script:layerEvidence[$lay]
-  $nearPads=@(Get-NearbyEvidence $indexes.Pads $xs $ys)
+  $nearPads=@(Get-NearbyEvidence -index $indexes.Pads -xs $xs -ys $ys)
   $profileStart=[Diagnostics.Stopwatch]::GetTimestamp()
-  $routes=@(Get-NearbyEvidence $indexes.Routes $xs $ys)
+  $routes=@(Get-NearbyEvidence -index $indexes.Routes -xs $xs -ys $ys)
   $script:routeProfile.IndexTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$profileStart)
   $script:routeProfile.Candidates+=$routes.Count
   $script:routeProfile.Pours++
   $hits=@(foreach ($pad in $nearPads) {
-    if ($pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$pad}
+    if ($pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside -vertices $vertices -x $pad.X -y $pad.Y)) {$pad}
   })
   $groups=@($hits | Group-Object Net | Sort-Object Count -Descending)
   return [pscustomobject]@{Vertices=$vertices;Xs=$xs;Ys=$ys;Lay=$lay;NearPads=$nearPads;Routes=$routes;Hits=$hits;Groups=$groups}
@@ -1843,7 +1843,7 @@ function New-PourNumericJob($context) {
   foreach ($group in $context.Groups) {
     foreach ($pad in $group.Group) {$centers.Add([double]$pad.X); $centers.Add([double]$pad.Y)}
   }
-  $pads=[PourGeometryV2+CoverageJob[]]@(foreach ($pad in $context.NearPads) {Get-PadCoverage $vertices $pad $xs $ys -Prepare})
+  $pads=[PourGeometryV2+CoverageJob[]]@(foreach ($pad in $context.NearPads) {Get-PadCoverage -vertices $vertices -pad $pad -xs $xs -ys $ys -Prepare})
   return [PourGeometryV2+PourEvidenceJob]::new($polygon,$segments.ToArray(),$flags.ToArray(),$centers.ToArray(),$pads)
 }
 
@@ -1885,7 +1885,7 @@ function Get-SharedPourEvidence($pour,$context=$null,$numeric=$null) {
   $containedRoutes=New-Object 'System.Collections.Generic.List[object]'
   $profileStart=[Diagnostics.Stopwatch]::GetTimestamp()
   $preparedRoutes=if ($null -ne $numeric) {,$numeric.Routes} else {$null}
-  $metrics=Get-RouteMetric $vertices $routes $xs $ys $containedRoutes $preparedRoutes
+  $metrics=Get-RouteMetric -vertices $vertices -routes $routes -xs $xs -ys $ys -containedRoutes $containedRoutes -preparedBatch $preparedRoutes
   $script:routeProfile.MetricTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$profileStart)
   $script:routeProfile.Contained+=$containedRoutes.Count
   $routeDetails=@(foreach ($entry in ($metrics.Values | Sort-Object Net)) {
@@ -1897,12 +1897,12 @@ function Get-SharedPourEvidence($pour,$context=$null,$numeric=$null) {
   if ($null -ne $numeric) {$coverageBatch=$numeric.Coverages}
   elseif ($script:compiledGeometry -and $nearPads.Count -ge 64) {
     Update-PolygonCache $vertices
-    $jobs=[PourGeometryV2+CoverageJob[]]@(foreach ($pad in $nearPads) {Get-PadCoverage $vertices $pad $xs $ys -Prepare})
+    $jobs=[PourGeometryV2+CoverageJob[]]@(foreach ($pad in $nearPads) {Get-PadCoverage -vertices $vertices -pad $pad -xs $xs -ys $ys -Prepare})
     $workers=if ($MaxThreads -eq 0) {[int][Math]::Max(1,[Math]::Min(16,[Math]::Floor([Environment]::ProcessorCount*0.75)))} else {$MaxThreads}
     $coverageBatch=[PourGeometryV2]::CoverageBatch($script:lastXY,$jobs,$workers)
   }
   $coverage=@(foreach ($pad in $nearPads) {
-    $fraction=if ($null -ne $coverageBatch) {$coverageBatch[$coverageIndex]; $coverageIndex++} else {Get-PadCoverage $vertices $pad $xs $ys}
+    $fraction=if ($null -ne $coverageBatch) {$coverageBatch[$coverageIndex]; $coverageIndex++} else {Get-PadCoverage -vertices $vertices -pad $pad -xs $xs -ys $ys}
     if ($fraction -lt 0) {
       $shape=if ($pad.Surface) {if ($pad.Surface.CoverageTemplate.HasTerminals) {'compound terminal geometry'} else {$pad.Surface.Shape}} else {'missing stack'}
       $unsupportedCoverage.Add("Coverage unavailable: $($pad.RefDes) padId=$($pad.PadId) $($pad.Name); shape=$shape")
@@ -2207,7 +2207,7 @@ function Report([string]$Message) {
     Run the shared weighted GENA policy and flag disagreements with the legacy classifier.
 #>
 function Get-PourNetDecision([System.Xml.XmlElement]$Pour,[hashtable]$PadWeights=@{},$Context=$null,$Numeric=$null) {
-  $shared=Get-SharedPourEvidence $Pour $Context $Numeric
+  $shared=Get-SharedPourEvidence -pour $Pour -context $Context -numeric $Numeric
   $legacy=Invoke-GeometricEvidenceNetAssignment $shared
   $choice=Invoke-WeightedNetAssignment $shared $PadWeights
   Report "Algorithm comparison: legacy=$($legacy.Name) (NetId=$($legacy.Id)); weighted=$($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
@@ -2522,7 +2522,7 @@ function Update-BoardCopperPourSet {
       Report 'Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (outer copper layers)'
       $pads=Get-PadEvidence $Board $copperLayers
       $layers=@($activeLayers | ForEach-Object {$_})
-      $script:layerEvidence=New-LayerEvidenceIndex $pads @(Get-RouteEvidence $Board $pads $layers) $layers -IncludeRoutes
+      $script:layerEvidence=New-LayerEvidenceIndex -Pads $pads -Routes @(Get-RouteEvidence -doc $Board -pads $pads -layers $layers) -Layers $layers -IncludeRoutes
     }
     # Bound retained job memory; prepare and evaluate a window before scoring.
     $prepared=@{}
@@ -2556,14 +2556,14 @@ function Update-BoardCopperPourSet {
         $reason="Unsupported outline: $($_.Exception.Message) Existing NetId=$oldNet retained."
         Report "WARNING pour ${id}: $reason"
         $choice=[pscustomobject]@{Id='-1';Name='Unassigned';Reason=$reason;Location=''; Details='';PadDetails=@();RouteDetails=@()}
-        Add-PourReviewRow $reviewRows $choice $id $item $units
+        Add-PourReviewRow -Rows $reviewRows -Choice $choice -PourId $id -Item $item -Units $units
         continue
       }
       $choice=if ($prepared.ContainsKey($i)) {Get-PourNetDecision $pour -Context $prepared[$i].Context -Numeric $prepared[$i].Numeric} else {Get-PourNetDecision $pour}
       if ($choice.Id -eq '-1' -or $choice.Competing) {
         $choice.Reason+=" Existing NetId=$oldNet retained."
         Report "WARNING pour ${id}: $($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
-        Add-PourReviewRow $reviewRows $choice $id $item $units
+        Add-PourReviewRow -Rows $reviewRows -Choice $choice -PourId $id -Item $item -Units $units
       } elseif ($choice.Id -ne $oldNet) {
         $pour.SetAttribute('NetId',$choice.Id)
         $netsChanged++
@@ -2600,7 +2600,7 @@ function Update-BoardCopperPourSet {
 
   $expectedPours=Canonical $container
   $expectedCache=if ($packedFill -and -not $discardPackedFill) {Canonical $packedFill}
-  Export-VerifiedBoard $Board $OutputPath {
+  Export-VerifiedBoard -Document $Board -OutputPath $OutputPath -Verify {
     param($check)
     if ($BaselineFingerprint -cne (Get-NonPourFingerprint $check -ExcludePackedPourFill)) {throw 'Non-pour XML changed.'}
     $exported=$check.SelectSingleNode('/Source/Board/CopperPours')
@@ -3579,12 +3579,12 @@ $routes=@()
 if ($needsRouteEvidence) {
   Report 'Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (weighted authoritative; legacy comparison)'
   $initStage.Restart()
-  $routes=@(Get-RouteEvidence $target $evidence $targetLayers.Outer)
+  $routes=@(Get-RouteEvidence -doc $target -pads $evidence -layers $targetLayers.Outer)
   $routeBuildMs=$initStage.Elapsed.TotalMilliseconds
   Report "Route evidence records: $($routes.Count)"
 }
 $initStage.Restart()
-$script:layerEvidence=New-LayerEvidenceIndex $evidence $routes $targetLayers.Outer -IncludeRoutes:$needsRouteEvidence
+$script:layerEvidence=New-LayerEvidenceIndex -Pads $evidence -Routes $routes -Layers $targetLayers.Outer -IncludeRoutes:$needsRouteEvidence
 $indexBuildMs=$initStage.Elapsed.TotalMilliseconds
 Report "Spatial bounds index active: $script:compiledGeometry"
 $initStage.Restart()
@@ -3613,10 +3613,10 @@ foreach ($check in $checks) {
   $minX=[double]::PositiveInfinity; $minY=$minX; $maxX=[double]::NegativeInfinity; $maxY=$maxX
   foreach ($item in $items) {
     try {
-      $layerId=Resolve-PourLayer $item $SourceMode $layerMap $targetLayers.Top $shapeOverride
+      $layerId=Resolve-PourLayer -Item $item -Mode $SourceMode -LayerMap $layerMap -DefaultLayer $targetLayers.Top -ShapeOverride $shapeOverride
       if (-not $script:layerEvidence.ContainsKey($layerId)) {continue}
       if ($SourceMode -eq 'Shapes') {
-        if (!$preparedShapes.ContainsKey($item)) {$preparedShapes.Add($item,(Convert-Shape $item $target $layerId))}
+        if (!$preparedShapes.ContainsKey($item)) {$preparedShapes.Add($item,(Convert-Shape -Shape $item -Doc $target -Lay $layerId))}
         $candidate=$preparedShapes[$item]
       } else {$candidate=$item}
     } catch {continue}
@@ -3629,7 +3629,7 @@ foreach ($check in $checks) {
       if ($script:compiledGeometry) {
         [pscustomobject]@{X=[PourGeometryV2]::TransformCoordinate($_.X,$factor,$check.X);Y=[PourGeometryV2]::TransformCoordinate($_.Y,$factor,$check.Y)}
       } else {
-      [pscustomobject]@{X=(Convert-CoordinateValue ($_.X) $factor $check.X);Y=(Convert-CoordinateValue ($_.Y) $factor $check.Y)}
+      [pscustomobject]@{X=(Convert-CoordinateValue -Value ($_.X) -Scale $factor -Translation $check.X);Y=(Convert-CoordinateValue -Value ($_.Y) -Scale $factor -Translation $check.Y)}
       }
     })
     if ($vertices.Count -lt 3) {continue}
@@ -3648,8 +3648,8 @@ foreach ($check in $checks) {
     $minX=[Math]::Min($minX,$xs.Minimum); $maxX=[Math]::Max($maxX,$xs.Maximum)
     $minY=[Math]::Min($minY,$ys.Minimum); $maxY=[Math]::Max($maxY,$ys.Maximum)
     if ($outlinePoints.Count -gt 0 -and ($xs.Maximum -lt $obx.Minimum -or $xs.Minimum -gt $obx.Maximum -or $ys.Maximum -lt $oby.Minimum -or $ys.Minimum -gt $oby.Maximum)) {$outside++}
-    foreach ($pad in @(Get-NearbyEvidence $script:layerEvidence[$layerId].Pads $xs $ys)) {
-      if ($pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside $vertices $pad.X $pad.Y)) {$covered++;break}
+    foreach ($pad in @(Get-NearbyEvidence -index $script:layerEvidence[$layerId].Pads -xs $xs -ys $ys)) {
+      if ($pad.X -ge $xs.Minimum -and $pad.X -le $xs.Maximum -and $pad.Y -ge $ys.Minimum -and $pad.Y -le $ys.Maximum -and (Test-Inside -vertices $vertices -x $pad.X -y $pad.Y)) {$covered++;break}
     }
   }
   $preflightCache[$cacheKey]=[pscustomobject]@{Name=$check.Name;Covered=$covered;Tested=$tested;PadTested=$padTested;Outside=$outside;MinX=$minX;MaxX=$maxX;MinY=$minY;MaxY=$maxY}
@@ -3707,7 +3707,7 @@ for ($base=0;$base -lt $items.Count;$base+=$importWindow) {
   if ($processed -gt $items.Count) {throw 'Internal import error: source traversal exceeded item count.'}
   if ($processed -eq 1 -or $processed % 25 -eq 0 -or $processed -eq $items.Count) { Report "PROGRESS $processed/$($items.Count)" }
   try {
-  $layerId=Resolve-PourLayer $item $SourceMode $layerMap $targetLayers.Top $shapeOverride
+  $layerId=Resolve-PourLayer -Item $item -Mode $SourceMode -LayerMap $layerMap -DefaultLayer $targetLayers.Top -ShapeOverride $shapeOverride
   if (-not $layerId -or -not $targetLayers.ById.ContainsKey($layerId)) {throw "Invalid destination copper layer: '$layerId'"}
   if ($SourceMode -eq 'Pours') {
     $new=[System.Xml.XmlElement]$target.ImportNode($item,$true)
@@ -3733,7 +3733,7 @@ for ($base=0;$base -lt $items.Count;$base+=$importWindow) {
     if ($preparedShapes.ContainsKey($item)) {
       $new=$preparedShapes[$item]
       [void]$preparedShapes.Remove($item)
-    } else {$new=Convert-Shape $item $target $layerId}
+    } else {$new=Convert-Shape -Shape $item -Doc $target -Lay $layerId}
   }
   $pts=@($new.SelectNodes('./Points/Point'))
   if ($pts.Count -lt 3) { throw 'Fewer than three vertices' }
@@ -3742,7 +3742,7 @@ for ($base=0;$base -lt $items.Count;$base+=$importWindow) {
       foreach ($axis in @('X','Y')) {
         $v=[double]::Parse($pt.GetAttribute($axis),$culture)
         $axisTranslation=if ($axis -eq 'X') {$dx} else {$dy}
-        $transformed=if ($script:compiledGeometry) {[PourGeometryV2]::TransformCoordinate($v,$factor,$axisTranslation)} else {Convert-CoordinateValue $v $factor $axisTranslation}
+        $transformed=if ($script:compiledGeometry) {[PourGeometryV2]::TransformCoordinate($v,$factor,$axisTranslation)} else {Convert-CoordinateValue -Value $v -Scale $factor -Translation $axisTranslation}
         $pt.SetAttribute($axis,(Num $transformed))
       }
     }
@@ -3799,7 +3799,7 @@ for ($base=0;$base -lt $items.Count;$base+=$importWindow) {
       $reviewCount++
       $reviewSeverity=if ($choice.Id -eq '-1') {'HIGH'} else {'REVIEW'}
       $reviewList.Add("Pour $nextId [$reviewSeverity] $($choice.Name); $($choice.Location) $targetUnit; $($choice.Details)")
-      Add-PourReviewRow $reviewRows $choice $nextId $sourceItem $targetUnit
+      Add-PourReviewRow -Rows $reviewRows -Choice $choice -PourId $nextId -Item $sourceItem -Units $targetUnit
       Report "WARNING DRC REVIEW [$reviewSeverity] pour ${nextId}: verify intended net, pad connections, clearance to other nets and repour before DRC."
     }
     if ($review -or $VerbosePreference -eq 'Continue') {
@@ -3861,7 +3861,7 @@ $preparedVertices.Clear()
 $script:lastVertices=$null
 $script:lastXY=$null
 # Verify before publishing the staged export.
-Export-VerifiedBoard $target $outputFull {
+Export-VerifiedBoard -Document $target -OutputPath $outputFull -Verify {
   param($check)
   $newPours=$check.SelectNodes('/Source/Board/CopperPours/CopperPour')
   $finalCount=$newPours.Count
