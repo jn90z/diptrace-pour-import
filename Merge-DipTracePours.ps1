@@ -3691,7 +3691,13 @@ $preflightMs=$initStage.Elapsed.TotalMilliseconds
 Report ('Initialization profile: fingerprintCompileMs={0:F1}; targetLoadMs={1:F1}; baselineMs={2:F1}; sourceLoadMs={3:F1}; padBuildMs={4:F1}; routeBuildMs={5:F1}; indexBuildMs={6:F1}; preflightMs={7:F1}' -f $fingerprintCompileMs,$targetLoadMs,$baselineMs,$sourceLoadMs,$padBuildMs,$routeBuildMs,$indexBuildMs,$preflightMs)
 Report ('PERF initialization ms={0:F1}' -f $phase.Elapsed.TotalMilliseconds)
 $phase.Restart()
-foreach ($item in $items) {
+$importWorkers=if ($MaxThreads -eq 0) {[int][Math]::Max(1,[Math]::Min(16,[Math]::Floor([Environment]::ProcessorCount*0.75)))} else {$MaxThreads}
+$importWindow=if ($script:compiledGeometry -and $AutoAssignNet -and $importWorkers -gt 1) {[Math]::Max(16,$importWorkers*4)} else {1}
+for ($base=0;$base -lt $items.Count;$base+=$importWindow) {
+  $pending=New-Object 'System.Collections.Generic.List[object]'
+  $windowSignatures=New-Object 'System.Collections.Generic.HashSet[string]'
+  for ($offset=$base;$offset -lt [Math]::Min($base+$importWindow,$items.Count);$offset++) {
+  $item=$items[$offset]
   $processed++
   if ($processed -eq 1 -or $processed % 25 -eq 0 -or $processed -eq $items.Count) { Report "PROGRESS $processed/$($items.Count)" }
   try {
@@ -3736,11 +3742,11 @@ foreach ($item in $items) {
     }
   }
   Assert-PourPolygon $new
-  $new.SetAttribute('Id',[string]$nextId)
+  $new.SetAttribute('Id',[string]($nextId+$pending.Count))
   $signature=Get-PolygonSignature $new
   $converted++
   if ($VerbosePreference -eq 'Continue') { Report "Item $processed prepared: $($pts.Count) vertices" }
-  if ($DuplicateMode -eq 'Skip' -and $existing.Contains($signature)) { $skipped++;Report "Item $processed skipped: duplicate outline";continue }
+  if ($DuplicateMode -eq 'Skip' -and ($existing.Contains($signature) -or $windowSignatures.Contains($signature))) { $skipped++;Report "Item $processed skipped: duplicate outline";continue }
   if ($SourceMode -eq 'Shapes' -or $layerId -eq $targetLayers.Top) {
   foreach ($pair in @{Clearance=$Clearance;LineWidth=$LineWidth;LineSpacing=$LineSpacing;SpokeWidth=$SpokeWidth;SMD_SpokeWidth=$SpokeWidth}.GetEnumerator()) {
     $new.SetAttribute($pair.Key,(Num $pair.Value))
@@ -3748,6 +3754,28 @@ foreach ($item in $items) {
   $new.SetAttribute('UseNetClearance','N')
   }
   $sourceNetId=$item.GetAttribute('NetId')
+  $context=$null; $job=$null
+  if ($importWindow -gt 1 -and $script:layerEvidence.ContainsKey($layerId) -and -not ($SourceMode -eq 'Pours' -and $verifiedSourceNets.ContainsKey($sourceNetId))) {
+    $context=New-PourEvidenceContext $new
+    $job=New-PourNumericJob $context
+  }
+  $pending.Add([pscustomobject]@{Node=$new;Layer=$layerId;Signature=$signature;SourceNet=$sourceNetId;Item=$processed;Context=$context;Job=$job;Numeric=$null})
+  [void]$windowSignatures.Add($signature)
+  } catch { $invalid++;Report "WARNING item ${processed}: $($_.Exception.Message)" }
+  }
+  $scheduled=@($pending | Where-Object {$null -ne $_.Job})
+  if ($scheduled.Count -gt 0) {
+    $jobs=[PourGeometryV2+PourEvidenceJob[]]@($scheduled | ForEach-Object {$_.Job})
+    $netTimer=[Diagnostics.Stopwatch]::StartNew()
+    $results=[PourGeometryV2]::EvaluatePours($jobs,$importWorkers)
+    $netMilliseconds+=$netTimer.Elapsed.TotalMilliseconds
+    for ($k=0;$k -lt $scheduled.Count;$k++) {$scheduled[$k].Numeric=$results[$k]}
+  }
+  foreach ($entry in $pending) {
+  $new=$entry.Node; $layerId=$entry.Layer; $signature=$entry.Signature; $sourceNetId=$entry.SourceNet
+  $sourceItem=$entry.Item
+  try {
+  $new.SetAttribute('Id',[string]$nextId)
   if ($SourceMode -eq 'Pours' -and $verifiedSourceNets.ContainsKey($sourceNetId)) {
     $verified=$verifiedSourceNets[$sourceNetId]
     $new.SetAttribute('NetId',$verified.Id)
@@ -3755,7 +3783,7 @@ foreach ($item in $items) {
     Report "Pour $nextId assigned $($verified.Name) (NetId=$($verified.Id)) from verified source net membership on layer $layerId"
   } elseif ($AutoAssignNet -and $script:layerEvidence.ContainsKey($layerId)) {
     $netTimer=[Diagnostics.Stopwatch]::StartNew()
-    $choice=Get-PourNetDecision $new $padWeights
+    $choice=Get-PourNetDecision $new $padWeights -Context $entry.Context -Numeric $entry.Numeric
     $netMilliseconds+=$netTimer.Elapsed.TotalMilliseconds
     $new.SetAttribute('NetId',$choice.Id)
     if ($choice.Id -eq '-1') { $unassigned++;Report "WARNING pour $nextId remains unassigned; pad evidence: $($choice.Details)" }
@@ -3765,11 +3793,11 @@ foreach ($item in $items) {
       $reviewCount++
       $reviewSeverity=if ($choice.Id -eq '-1') {'HIGH'} else {'REVIEW'}
       $reviewList.Add("Pour $nextId [$reviewSeverity] $($choice.Name); $($choice.Location) $targetUnit; $($choice.Details)")
-      Add-PourReviewRow $reviewRows $choice $nextId $processed $targetUnit
+      Add-PourReviewRow $reviewRows $choice $nextId $sourceItem $targetUnit
       Report "WARNING DRC REVIEW [$reviewSeverity] pour ${nextId}: verify intended net, pad connections, clearance to other nets and repour before DRC."
     }
     if ($review -or $VerbosePreference -eq 'Continue') {
-      Report "INSPECTION pour $nextId; source item $processed; layer $layerId ($($targetLayers.ById[$layerId].Name)); units=$targetUnit; $($choice.Location)"
+      Report "INSPECTION pour $nextId; source item $sourceItem; layer $layerId ($($targetLayers.ById[$layerId].Name)); units=$targetUnit; $($choice.Location)"
       Report "  Decision: $($choice.Name) (NetId=$($choice.Id)); $($choice.Reason)"
       foreach ($line in $choice.PadDetails) {Report "  Enclosed pad centers: $line"}
       if ($choice.PadDetails.Count -eq 0) {Report '  No eligible pad centers found; inspect nearby pads and rails manually.'}
@@ -3789,7 +3817,8 @@ foreach ($item in $items) {
   }
   $nextId++;
   $added++
-  } catch { $invalid++;Report "WARNING item ${processed}: $($_.Exception.Message)" }
+  } catch { $invalid++;Report "WARNING item ${sourceItem}: $($_.Exception.Message)" }
+  }
 }
 Report ('PERF conversion ms={0:F1}; net detection ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$netMilliseconds)
 $rp=$script:routeProfile
