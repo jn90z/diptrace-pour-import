@@ -158,6 +158,58 @@ try {
     Write-Host "PASS: angle convention and geometry preservation $($case.Name)"
   }
 
+  # Existing-pour selection and preview/approval replay.
+  $filterTarget=Join-Path $dir 'filter-target.dipxml'
+  $filterInput=Join-Path $dir 'angles-cart-zero.dipxml'
+  [IO.File]::Copy($filterInput,$filterTarget)
+  $filterHash=(Get-FileHash $filterTarget).Hash
+  foreach($case in @(
+    @{Name='wrap';Start=315;Sweep=90;Radius=-1;Tolerance=0.01;Direction='Clockwise';Ids=@(4,9,3,2)},
+    @{Name='ccw';Start=90;Sweep=90;Radius=-1;Tolerance=0.01;Direction='Counterclockwise';Ids=@(9,1,2,3)},
+    @{Name='ring';Start=0;Sweep=360;Radius=2;Tolerance=0;Direction='Clockwise';Ids=@(3,1,7,5)},
+    @{Name='combined';Start=0;Sweep=90;Radius=2;Tolerance=0;Direction='Clockwise';Ids=@(3,1)}
+  )){
+    $filteredOutput=Join-Path $dir ('filtered-'+$case.Name+'.dipxml')
+    $snapshotPath=Join-Path $dir ('snapshot-'+$case.Name+'.json')
+    $approvedPath=Join-Path $dir ('approved-'+$case.Name+'.json')
+    $filterArgs=@('-UpdateExistingPours','-TargetPath',$filterTarget,'-OutputPath',$filteredOutput,'-CircularCenter','Custom','-PriorityCenterX','5','-PriorityCenterY','5','-PriorityDirection',$case.Direction,'-StartAngle',[string]$case.Start,'-PrioritySweep',[string]$case.Sweep,'-ReferenceRadius',[string]$case.Radius,'-ReferenceRadiusTolerance',[string]$case.Tolerance,'-PriorityStart','1000','-PriorityIncrement','5','-DisableAutoAssignNet')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine @filterArgs -AnalyzeOnly -PriorityPreviewPath $snapshotPath
+    if($LASTEXITCODE -ne 0 -or (Test-Path $filteredOutput) -or !(Test-Path $snapshotPath)){throw "Filter preview failed: $($case.Name)"}
+    $snapshot=Get-Content -LiteralPath $snapshotPath -Raw | ConvertFrom-Json
+    $selected=@($snapshot.Pours | Where-Object {$_.Candidate} | Sort-Object {[int]$_.ProposedPriority})
+    $selectedIds=@($selected | ForEach-Object {[int]$_.Id})
+    if(($selectedIds -join ',') -cne ($case.Ids -join ',')){throw "Filter order incorrect $($case.Name): $($selectedIds -join ',')"}
+    if($snapshot.GeometryFingerprint -notmatch '^[a-f0-9]{64}$'){throw 'Missing preview fingerprint'}
+    [array]::Reverse($selectedIds)
+    $plan=@{SchemaVersion=2;GeometryFingerprint=$snapshot.GeometryFingerprint;PourIds=@($selectedIds | ForEach-Object {[string]$_})}
+    [IO.File]::WriteAllText($approvedPath,(ConvertTo-Json -InputObject $plan -Depth 4))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine @filterArgs -PriorityArrangementPath $approvedPath
+    if($LASTEXITCODE -ne 0 -or !(Test-Path $filteredOutput)){throw "Approved export failed: $($case.Name)"}
+    [xml]$original=Get-Content -LiteralPath $filterTarget -Raw
+    [xml]$updated=Get-Content -LiteralPath $filteredOutput -Raw
+    foreach($node in $original.SelectNodes('/Source/Board/CopperPours/CopperPour')){
+      $id=[int]$node.GetAttribute('Id')
+      $actualNode=$updated.SelectSingleNode("/Source/Board/CopperPours/CopperPour[@Id='$id']")
+      if($actualNode.SelectSingleNode('Points').OuterXml -cne $node.SelectSingleNode('Points').OuterXml){throw 'Filtered update changed geometry'}
+      $idx=[array]::IndexOf($selectedIds,$id)
+      $expected=if($idx -ge 0){1000+5*$idx}else{[int]$node.GetAttribute('Priority')}
+      if([int]$actualNode.GetAttribute('Priority') -ne $expected){throw "Incorrect filtered priority: $id"}
+    }
+    if((Get-FileHash $filterTarget).Hash -ne $filterHash){throw 'Filtered update modified input'}
+    Write-Host "PASS: filtered preview and approved replay $($case.Name)"
+    if($case.Name -eq 'combined'){
+      $staleTarget=Join-Path $dir 'stale-filter-target.dipxml'
+      $staleOutput=Join-Path $dir 'stale-filter-output.dipxml'
+      $original.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="3"]/Points/Point').SetAttribute('X','4.8')
+      $original.Save($staleTarget)
+      $staleArgs=@($filterArgs)
+      $staleArgs[2]=$staleTarget;$staleArgs[4]=$staleOutput
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine @staleArgs -PriorityArrangementPath $approvedPath
+      if($LASTEXITCODE -eq 0 -or (Test-Path $staleOutput)){throw 'Stale arrangement was accepted'}
+      Write-Host 'PASS: stale arrangement rejected'
+    }
+  }
+
   # Coordinate regression: scale about a nonzero source origin, then align and offset.
   $ct=Join-Path $dir 'coordinate-target.dipxml'
   $cs=Join-Path $dir 'coordinate-source.dipxml'
