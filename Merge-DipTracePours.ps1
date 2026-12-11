@@ -77,7 +77,8 @@ param(
   [ValidateRange(0,1e9)][double]$RadialSpacing=0,
   [ValidateRange(0,360)][double]$AngularStep=0,
   [ValidateSet('Clockwise','Counterclockwise')][string]$RadialRotation='Clockwise',
-  [ValidateRange(0,359.999999)][double]$StartAngle=0,
+  [ValidateRange(-360,360)][double]$StartAngle=0,
+  [ValidateSet('Clock','Cartesian')][string]$PriorityAngleConvention='Clock',
   [ValidateRange(1,100)][int]$RadialBands=5,
   [ValidateRange(0,1e9)][double]$RadialRingTolerance=0,
   [Parameter(ParameterSetName='Import')][ValidateSet('Preserve','Origins','Manual')][string]$CoordinateAlignment='Preserve',
@@ -547,6 +548,7 @@ function Set-SequentialPourPriority {
     [string]$PriorityDirection,
     [string]$CircularCenter,
     [double]$StartAngle,
+    [string]$PriorityAngleConvention='Clock',
     [string]$RadialRotation,
     [int]$RadialBands,
     [double]$RadialRingTolerance=0,
@@ -589,12 +591,18 @@ function Set-SequentialPourPriority {
       if ([double]::IsNaN($cx) -or [double]::IsInfinity($cx) -or [double]::IsNaN($cy) -or [double]::IsInfinity($cy)) {throw 'Priority center must be finite.'}
     }
     Report "Circular priority center: X=$(Num $cx), Y=$(Num $cy); method=$CircularCenter; angular start=$StartAngle; radial rotation=$RadialRotation; bands=$RadialBands"
+    # Keep native XML coordinates unchanged. Convert only the input angle to
+    # our clockwise-from-positive-Y sweep frame; normalize negative/full turns.
+    $clockStart=if ($PriorityAngleConvention -eq 'Cartesian') {90-$StartAngle} else {$StartAngle}
+    $clockStart=(($clockStart%360)+360)%360
     # Angle is clockwise from positive Y (12 o'clock); offset then reverse for CCW.
     $polar=@(foreach ($candidate in $priorityCandidates) {
       $dx=$candidate.X-$cx;
       $dy=$candidate.Y-$cy
       $angle=([Math]::Atan2($dx,$dy)*180/[Math]::PI+360)%360
-      $angle=($angle-$StartAngle+360)%360
+      $angle=($angle-$clockStart+360)%360
+      # At the reference center no polar direction exists; use the sweep start.
+      if ($dx -eq 0 -and $dy -eq 0) {$angle=0}
       if ($PriorityDirection -eq 'Counterclockwise' -or ($PriorityDirection -in @('OutsideIn','InsideOut') -and $RadialRotation -eq 'Counterclockwise')) {$angle=(360-$angle)%360}
       $candidate | Add-Member -NotePropertyName Angle -NotePropertyValue $angle -Force
       $sector=if ($AngularStep -gt 0) {[Math]::Floor($angle/$AngularStep)} else {0}
@@ -602,6 +610,7 @@ function Set-SequentialPourPriority {
       $candidate | Add-Member -NotePropertyName Radius -NotePropertyValue ([Math]::Sqrt($dx*$dx+$dy*$dy)) -Force
       $candidate | Add-Member -NotePropertyName ReferenceX -NotePropertyValue $cx -Force
       $candidate | Add-Member -NotePropertyName ReferenceY -NotePropertyValue $cy -Force
+      $candidate | Add-Member -NotePropertyName ClockStart -NotePropertyValue $clockStart -Force
       $candidate
     })
     if ($PriorityDirection -in @('Clockwise','Counterclockwise')) {
@@ -698,7 +707,7 @@ function Write-PriorityPreview([System.Xml.XmlDocument]$Board,[object[]]$Candida
     @{Id=$id;Layer=$pour.GetAttribute('Lay');NetId=$pour.GetAttribute('NetId');Candidate=($null -ne $candidate);OriginalPriority=$(if ($candidate) {$candidate.OldPriority} else {$pour.GetAttribute('Priority')});ProposedPriority=$pour.GetAttribute('Priority');Points=$points;CenterX=$(if ($candidate) {$candidate.X} else {$null});CenterY=$(if ($candidate) {$candidate.Y} else {$null});Ring=$(if ($candidate -and $candidate.PSObject.Properties['Band']) {$candidate.Band} else {$null});SweepAngle=$(if ($candidate -and $candidate.PSObject.Properties['Angle']) {$candidate.Angle} else {$null});Radius=$(if ($candidate -and $candidate.PSObject.Properties['Radius']) {$candidate.Radius} else {$null})}
   })
   $polarCandidate=@($Candidates | Where-Object {$_.PSObject.Properties['ReferenceX']} | Select-Object -First 1)
-  $guides=if ($polarCandidate.Count) {@{CenterX=$polarCandidate[0].ReferenceX;CenterY=$polarCandidate[0].ReferenceY;StartAngle=$StartAngle;AngularStep=$AngularStep;Direction=$PriorityDirection;Rotation=$RadialRotation}} else {$null}
+  $guides=if ($polarCandidate.Count) {@{CenterX=$polarCandidate[0].ReferenceX;CenterY=$polarCandidate[0].ReferenceY;StartAngle=$polarCandidate[0].ClockStart;AngularStep=$AngularStep;Direction=$PriorityDirection;Rotation=$RadialRotation}} else {$null}
   $snapshot=[ordered]@{SchemaVersion=1;Guides=$guides;Units=Get-DocumentUnit $Board;TopLayer=$layers.Top;BottomLayer=$layers.Bottom;Outline=$outline;Components=$components;Pads=$pads;Pours=$pours;PadCoverage='GENA-eligible pads only; unsupported surfaces are approximate markers'}
   $full=[IO.Path]::GetFullPath($Path)
   $json=ConvertTo-Json -InputObject $snapshot -Depth 12 -Compress
@@ -2742,7 +2751,7 @@ if ($updating) {
   $priorityOptions=if ($SequentialPriority) {
     @{
       PriorityStart=$PriorityStart; PriorityIncrement=$PriorityIncrement; PriorityArrangementPath=$PriorityArrangementPath; PriorityDirection=$PriorityDirection; CircularCenter=$CircularCenter
-      StartAngle=$StartAngle; RadialRotation=$RadialRotation; RadialBands=$RadialBands; RadialRingTolerance=$RadialRingTolerance; PriorityCenterX=$PriorityCenterX; PriorityCenterY=$PriorityCenterY; RadialSpacing=$RadialSpacing; AngularStep=$AngularStep
+      StartAngle=$StartAngle; PriorityAngleConvention=$PriorityAngleConvention; RadialRotation=$RadialRotation; RadialBands=$RadialBands; RadialRingTolerance=$RadialRingTolerance; PriorityCenterX=$PriorityCenterX; PriorityCenterY=$PriorityCenterY; RadialSpacing=$RadialSpacing; AngularStep=$AngularStep
     }
   }
   Update-BoardCopperPourSet -Board $target -OutputPath $outputFull -BaselineFingerprint $baselineFingerprint `
@@ -3948,7 +3957,7 @@ Report ('Route evaluation profile: pours={0}; candidates={1}; contained={2}; ind
 $phase.Restart()
 if ($SequentialPriority) {
   Set-SequentialPourPriority -priorityCandidates $priorityCandidates -PriorityStart $PriorityStart -PriorityIncrement $PriorityIncrement -PriorityArrangementPath $PriorityArrangementPath `
-    -PriorityDirection $PriorityDirection -CircularCenter $CircularCenter -StartAngle $StartAngle `
+    -PriorityDirection $PriorityDirection -CircularCenter $CircularCenter -StartAngle $StartAngle -PriorityAngleConvention $PriorityAngleConvention `
     -RadialRotation $RadialRotation -RadialBands $RadialBands -RadialRingTolerance $RadialRingTolerance -PriorityCenterX $PriorityCenterX -PriorityCenterY $PriorityCenterY -RadialSpacing $RadialSpacing -AngularStep $AngularStep -origin $to -sourceOrigin $so `
     -outline $outlinePoints -bx $obx -by $oby -CoordinateAlignment $CoordinateAlignment `
     -existingPriorities $existingPriorities -culture $culture
