@@ -242,7 +242,7 @@ function Get-Factor([string]$From,[string]$To) {
 .OUTPUTS
     Layer metadata keyed by ID, plus Top, Bottom and the known outer layer IDs.
 #>
-function Get-CopperLayers([System.Xml.XmlDocument]$Doc) {
+function Get-CopperLayerTable([System.Xml.XmlDocument]$Doc) {
   $nodes=@($Doc.SelectNodes('/Source/Board/CopperLayers/Lay'))
   $byId=@{}
   $top=$null; $bottom=$null
@@ -2028,7 +2028,7 @@ function Invoke-GeometricEvidenceNetAssignment($shared) {
     weight when at least a quarter of the pad overlaps and a direct trace attached
     to that pad also runs inside the pour. The maximum prevents stacking.
 #>
-function Get-PadPreferenceBonuses($Shared,[hashtable]$PadWeights) {
+function Get-PadPreferenceBonusMap($Shared,[hashtable]$PadWeights) {
   $bonuses=@{}
   $routedBonuses=@{}
   if ($PadWeights.Count -eq 0) {return [pscustomobject]@{ByNet=$bonuses;RoutedByNet=$routedBonuses}}
@@ -2085,7 +2085,7 @@ function Invoke-WeightedNetAssignment($shared,[hashtable]$PadWeights=@{}) {
   $routeDetails=$shared.routeDetails
   $coverage=$shared.coverage
   $connected=$shared.connected
-  $padBonuses=Get-PadPreferenceBonuses $shared $PadWeights
+  $padBonuses=Get-PadPreferenceBonusMap $shared $PadWeights
   # All candidates are evaluated before selecting a winner.
   $ids=@(@($groups | ForEach-Object {$_.Name})+@($coverage | ForEach-Object {$_.Net})+@($metrics.Keys) | Sort-Object -Unique)
   $maxCenters=1.0
@@ -2501,7 +2501,7 @@ function Update-BoardCopperPourSet {
   }
 
   if ($AssignNets) {
-    $copperLayers=Get-CopperLayers $Board
+    $copperLayers=Get-CopperLayerTable $Board
     $existingNetIds=New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($net in $Board.SelectNodes('/Source/Board/Nets/Net')) {
       $netId=$net.GetAttribute('Id')
@@ -3484,9 +3484,9 @@ public static class DxfImportAnalysis {
 } else {$source=Read-DipXml $sourceFull}
 $sourceLoadMs=$initStage.Elapsed.TotalMilliseconds
 $padBuildMs=0.0; $routeBuildMs=0.0
-$targetLayers=Get-CopperLayers $target
+$targetLayers=Get-CopperLayerTable $target
 if ($targetLayers.ById.Count -eq 0) {throw 'Destination has no documented copper layer definitions.'}
-$layerMap=Get-CopperLayerMap (Get-CopperLayers $source) $targetLayers
+$layerMap=Get-CopperLayerMap (Get-CopperLayerTable $source) $targetLayers
 $shapeOverride=if ($PSBoundParameters.ContainsKey('TargetLayer')) {[string]$TargetLayer} else {''}
 if ($nativeDxf) {
   $shapeOverride=if ($DxfSide -eq 'Bottom') {$targetLayers.Bottom} else {$targetLayers.Top}
