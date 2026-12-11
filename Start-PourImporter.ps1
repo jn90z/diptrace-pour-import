@@ -784,7 +784,18 @@ public sealed class PriorityPreviewCanvas : Control {
         SetStyle(ControlStyles.Selectable,true); TabStop=true;
     }
     private static Dictionary<string,object> Map(object value) {return (Dictionary<string,object>)value;}
-    private static object[] Items(Dictionary<string,object> map,string key) {object v; return map.TryGetValue(key,out v)&&v is object[]?(object[])v:new object[0];}
+    private static object[] Items(Dictionary<string,object> map,string key) {
+        object v;
+        if(!map.TryGetValue(key,out v)||v==null)return new object[0];
+        var array=v as object[];
+        if(array!=null)return array;
+        var list=v as System.Collections.IList;
+        if(list==null)throw new FormatException("Expected preview array: "+key);
+        var result=new object[list.Count];list.CopyTo(result,0);return result;
+    }
+    public int PourCount {get{return Items(data,"Pours").Length;}}
+    public int PadCount {get{return Items(data,"Pads").Length;}}
+    public int ComponentCount {get{return Items(data,"Components").Length;}}
     private static string Str(Dictionary<string,object> map,string key) {object v;return map.TryGetValue(key,out v)&&v!=null?Convert.ToString(v,System.Globalization.CultureInfo.InvariantCulture):"";}
     private static double Num(Dictionary<string,object> map,string key) {object v;return map.TryGetValue(key,out v)&&v!=null?Convert.ToDouble(v,System.Globalization.CultureInfo.InvariantCulture):0;}
     private static bool Flag(Dictionary<string,object> map,string key) {object v;return map.TryGetValue(key,out v)&&v is bool&&(bool)v;}
