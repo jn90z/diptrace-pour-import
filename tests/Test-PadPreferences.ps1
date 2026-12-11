@@ -77,7 +77,10 @@ try {
       if (@(Get-PadPreferenceSelection $dialog).Count -ne 0) {throw 'The pad preference window should start with no selections.'}
       $row=@($dialog.Grid.Rows | Where-Object {$_.Tag.Key -ceq $rgb[0].Key})[0]
       if ($row.Cells[3].Value -ne '2' -or $row.Cells[4].Value -ne 'CATHODE_(RED)') {throw 'The window displayed the wrong RGB pad identity.'}
-      $row.Cells[$dialog.PreferenceColumn.Index].Value='Strong'
+      $row.Cells[$dialog.PreferenceColumn.Index].Value='Favor (+10pts)'
+      $favor=@(Get-PadPreferenceSelection $dialog)
+      if ($favor.Count -ne 1 -or $favor[0].Weight -ne 10 -or $favor[0].Key -cne $rgb[0].Key) {throw 'Favor label must map to weight 10.'}
+      $row.Cells[$dialog.PreferenceColumn.Index].Value='Strong (+20pts)'
       $dialog.Filter.Text='LED 2835'
       $visible=@($dialog.Grid.Rows | Where-Object Visible)
       $selected=@(Get-PadPreferenceSelection $dialog)
