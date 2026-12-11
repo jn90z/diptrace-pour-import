@@ -755,6 +755,10 @@ public sealed class PriorityPreviewCanvas : Control {
     private Point last;
     private bool dragging;
     public string SelectedId="";
+    public bool ShowGuides=true;
+    public bool PickCenter=false;
+    public double PickedCenterX, PickedCenterY;
+    public event EventHandler CenterPicked;
     public void SetProposedPriority(string id,string priority) {
         foreach(object v in Items(data,"Pours")){var p=Map(v);if(Str(p,"Id")==id){p["ProposedPriority"]=priority;break;}}
     }
@@ -785,9 +789,9 @@ public sealed class PriorityPreviewCanvas : Control {
         scale=(float)Math.Min(Math.Max(1,Width-60)/Math.Max(1e-9,maxX-minX),Math.Max(1,Height-60)/Math.Max(1e-9,maxY-minY));
         ox=Width/2f-(float)((minX+maxX)*scale/2);oy=Height/2f+(float)((minY+maxY)*scale/2);Invalidate();
     }
-    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);Focus();if(e.Button==MouseButtons.Left||e.Button==MouseButtons.Middle){last=e.Location;dragging=true;Capture=true;}}
+    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);Focus();if((e.Button==MouseButtons.Left&&!PickCenter)||e.Button==MouseButtons.Middle){last=e.Location;dragging=true;Capture=true;}}
     protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(dragging){ox+=e.X-last.X;oy+=e.Y-last.Y;last=e.Location;Invalidate();}}
-    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);dragging=false;Capture=false; if(e.Button==MouseButtons.Right) SelectAt(e.Location);}
+    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);dragging=false;Capture=false; if(e.Button==MouseButtons.Right) SelectAt(e.Location);else if(e.Button==MouseButtons.Left&&PickCenter){PickedCenterX=(e.X-ox)/scale;PickedCenterY=(oy-e.Y)/scale;PickCenter=false;Cursor=Cursors.Default;if(CenterPicked!=null)CenterPicked(this,EventArgs.Empty);Invalidate();}}
     private void SelectAt(Point point) {
         string selected=""; double best=double.PositiveInfinity;
         foreach(object v in Items(data,"Pours")) {
@@ -812,8 +816,36 @@ public sealed class PriorityPreviewCanvas : Control {
             else g.DrawLines(pen,pts.ToArray());
         }
     }
+    private void DrawGuides(Graphics g) {
+        object value;
+        if(!data.TryGetValue("Guides",out value)||value==null)return;
+        var guide=Map(value);
+        PointF center=Screen(Num(guide,"CenterX"),Num(guide,"CenterY"));
+        var radii=new Dictionary<string,double>();
+        double max=0;
+        foreach(object v in Items(data,"Pours")){
+            var p=Map(v);if(!Flag(p,"Candidate")||!VisibleLayer(Str(p,"Layer")))continue;
+            double radius=Num(p,"Radius");max=Math.Max(max,radius);
+            string ring=Str(p,"Ring");double previous;
+            if(ring!=""&&(!radii.TryGetValue(ring,out previous)||radius>previous))radii[ring]=radius;
+        }
+        using(var pen=new Pen(Color.FromArgb(140,150,165,180))){
+            pen.DashStyle=DashStyle.Dash;
+            foreach(double radius in radii.Values){float r=(float)(radius*scale);if(r>0&&r<1000000)g.DrawEllipse(pen,center.X-r,center.Y-r,2*r,2*r);}
+            double step=Num(guide,"AngularStep"),start=Num(guide,"StartAngle");
+            double sign=(Str(guide,"Direction")=="Counterclockwise"||((Str(guide,"Direction")=="InsideOut"||Str(guide,"Direction")=="OutsideIn")&&Str(guide,"Rotation")=="Counterclockwise"))?-1:1;
+            int count=step>0?(int)Math.Min(360,Math.Ceiling(360/step)):1;
+            for(int i=0;i<count;i++){
+                double a=(start+sign*i*step)*Math.PI/180;
+                float length=(float)Math.Max(20,max*scale);
+                if(length<1000000)g.DrawLine(pen,center.X,center.Y,center.X+length*(float)Math.Sin(a),center.Y-length*(float)Math.Cos(a));
+            }
+            g.DrawLine(pen,center.X-7,center.Y,center.X+7,center.Y);g.DrawLine(pen,center.X,center.Y-7,center.X,center.Y+7);
+        }
+    }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);Graphics g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
+        if(ShowGuides)DrawGuides(g);
         if(ShowOutline)Ring(g,Items(data,"Outline"),Color.SlateGray,false);
         if(ShowPours)foreach(object v in Items(data,"Pours")){var p=Map(v);if(!VisibleLayer(Str(p,"Layer")))continue;Color c=Str(p,"Id")==SelectedId?Color.Orange:Flag(p,"Candidate")?Color.MediumSeaGreen:Color.SteelBlue;Ring(g,Items(p,"Points"),c,true);}
         if(ShowPads)foreach(object v in Items(data,"Pads")){
@@ -869,7 +901,7 @@ public sealed class PriorityPreviewCanvas : Control {
     }
   })
   $dialog.Controls.Add($canvas);$dialog.Controls.Add($arrangement);$dialog.Controls.Add($bar);$dialog.Controls.Add($status)
-  foreach ($entry in @(@('Outline','ShowOutline'),@('Pours','ShowPours'),@('Components','ShowComponents'),@('Pads','ShowPads'),@('RefDes','ShowRefs'),@('Priorities','ShowPriorities'),@('Original','Original'))) {
+  foreach ($entry in @(@('Outline','ShowOutline'),@('Pours','ShowPours'),@('Components','ShowComponents'),@('Pads','ShowPads'),@('RefDes','ShowRefs'),@('Priorities','ShowPriorities'),@('Original','Original'),@('Guides','ShowGuides'))) {
     $check=New-Object Windows.Forms.CheckBox
     $check.Text=$entry[0];$check.Tag=$entry[1];$check.AutoSize=$true;$check.Checked=$entry[1] -ne 'Original'
     $check.Add_CheckedChanged({param($sender,$eventArgs) $canvas.($sender.Tag)=$sender.Checked;$canvas.Invalidate()})
@@ -927,6 +959,15 @@ public sealed class PriorityPreviewCanvas : Control {
       }
     } catch {[void][Windows.Forms.MessageBox]::Show($dialog,$_.Exception.Message,'Save arrangement failed')} finally {$picker.Dispose()}
   });$bar.Controls.Add($saveOrder)
+  $pickCenterButton=New-Object Windows.Forms.Button
+  $pickCenterButton.Text='Read center X/Y';$pickCenterButton.AutoSize=$true
+  $pickCenterButton.Add_Click({$canvas.PickCenter=$true;$canvas.Cursor=[Windows.Forms.Cursors]::Cross;$status.Text='Click a point to read its PCB coordinates. No ordering changes yet.'})
+  $canvas.Add_CenterPicked({
+    $xy=('{0:G10}, {1:G10}' -f $canvas.PickedCenterX,$canvas.PickedCenterY)
+    $status.Text="Selected center X/Y: $xy (PCB units)"
+    [void][Windows.Forms.MessageBox]::Show($dialog,"Selected center X/Y: $xy`nThis reads coordinates only; automatic recalculation is not yet connected.",'Custom center coordinates')
+  })
+  $bar.Controls.Add($pickCenterButton)
   $close=New-Object Windows.Forms.Button;$close.Text='Close';$close.AutoSize=$true
   $close.Add_Click({$dialog.Close()});$bar.Controls.Add($close)
   $dialog.Add_Shown({$canvas.FitBoard();$canvas.Focus()})
