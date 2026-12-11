@@ -2037,6 +2037,7 @@ public sealed class DxfInspectorSession {
     private readonly double sagitta,tolerance,clearance;
     private readonly int budget,workers,unitCode;
     private readonly string sourceLayer;
+    public readonly List<string> IgnoredAnnotations=new List<string>();
     private DxfContourAnalysis.Result[] current;
     private DxfContourRelationships.Finding[] relationships;
     public readonly double InchesPerUnit;
@@ -2049,7 +2050,7 @@ public sealed class DxfInspectorSession {
         int declared=DxfUnits.Read(path);
         InchesPerUnit=DxfUnits.InchesPerUnit(declared,units);
         unitCode=units==0?declared:units; sourceLayer=layer;
-        source=DxfPolylineReader.Read(path,layer);
+        source=DxfPolylineReader.Read(path,layer,IgnoredAnnotations);
         sagitta=sagittaInches/InchesPerUnit; tolerance=repairInches/InchesPerUnit;
         clearance=clearanceInches/InchesPerUnit; budget=maxVertices; workers=maxWorkers;
         Reset(token);
@@ -2388,6 +2389,7 @@ public sealed class DxfInspectorDialog : Form {
         }
         $workers=[Math]::Max(1,[Math]::Min(16,[Math]::Floor([Environment]::ProcessorCount*0.75)))
         $session=New-Object DxfInspectorSession -ArgumentList $fields['Source'].Text,$dxfOptions.Layer,([int]$dxfOptions.Units),0.00005,0.00005,0.02,100000,([int]$workers),([Threading.CancellationToken]::None)
+        foreach ($annotation in $session.IgnoredAnnotations) {Add-LogLine "DXF annotation ignored: $annotation"}
         $inspector=New-Object DxfInspectorDialog -ArgumentList $session
         try {if ($inspector.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK) {$runStatus.Text='Merge cancelled.'; Add-LogLine 'Geometry inspector closed; merge cancelled.'; return}} finally {$inspector.Dispose(); $form.Activate()}
         $inspectorPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-inspector-'+[guid]::NewGuid().ToString('N')+'.dxf')
