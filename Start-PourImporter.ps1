@@ -746,7 +746,7 @@ $form.Add_FormClosing({
     segments are explicitly marked as approximations.
 #>
 function Show-PriorityInspector {
-  param([string]$Path,[Windows.Forms.Form]$Owner)
+  param([string]$Path,[Windows.Forms.Form]$Owner,[string]$ApprovedPath,[switch]$AllowExport)
   $data=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path))
   if ($data.SchemaVersion -ne 1) {throw 'Unsupported priority preview schema.'}
   if (-not ('PriorityPreviewCanvas' -as [type])) {
@@ -960,7 +960,7 @@ public sealed class PriorityPreviewCanvas : Control {
     $picker.Filter='Priority arrangement (*.json)|*.json';$picker.DefaultExt='json';$picker.OverwritePrompt=$true
     try {
       if ($picker.ShowDialog($dialog) -eq [Windows.Forms.DialogResult]::OK) {
-        $plan=@{SchemaVersion=1;PourIds=@($arrangement.Items | ForEach-Object {[string]$_.Tag})}
+        $plan=@{SchemaVersion=2;GeometryFingerprint=$data.GeometryFingerprint;PourIds=@($arrangement.Items | ForEach-Object {[string]$_.Tag})}
         $json=ConvertTo-Json -InputObject $plan -Depth 4
         [IO.File]::WriteAllText($picker.FileName,$json)
         $status.Text='Arrangement saved. No PCB was modified.'
@@ -976,10 +976,23 @@ public sealed class PriorityPreviewCanvas : Control {
     [void][Windows.Forms.MessageBox]::Show($dialog,"Selected center X/Y: $xy`nThis reads coordinates only; automatic recalculation is not yet connected.",'Custom center coordinates')
   })
   $bar.Controls.Add($pickCenterButton)
+  if ($AllowExport) {
+    $approve=New-Object Windows.Forms.Button
+    $approve.Text='Approve and export';$approve.AutoSize=$true
+    $approve.Add_Click({
+      try {
+        $plan=@{SchemaVersion=2;GeometryFingerprint=$data.GeometryFingerprint;PourIds=@($arrangement.Items | ForEach-Object {[string]$_.Tag})}
+        [IO.File]::WriteAllText($ApprovedPath,(ConvertTo-Json -InputObject $plan -Depth 4))
+        $dialog.DialogResult=[Windows.Forms.DialogResult]::OK
+        $dialog.Close()
+      } catch {[void][Windows.Forms.MessageBox]::Show($dialog,$_.Exception.Message,'Approval failed')}
+    })
+    $bar.Controls.Add($approve)
+  }
   $close=New-Object Windows.Forms.Button;$close.Text='Close';$close.AutoSize=$true
   $close.Add_Click({$dialog.Close()});$bar.Controls.Add($close)
   $dialog.Add_Shown({$canvas.FitBoard();$canvas.Focus()})
-  try {[void]$dialog.ShowDialog($Owner)} finally {$dialog.Dispose()}
+  try {return ($dialog.ShowDialog($Owner) -eq [Windows.Forms.DialogResult]::OK)} finally {$dialog.Dispose()}
 }
 
 $run.Add_Click({
@@ -994,6 +1007,7 @@ $run.Add_Click({
   $preferencesPath=$null
   $inspectorPath=$null
   $priorityPreviewPath=$null
+  $approvedPath=$null
   try {
     foreach ($control in $form.Controls) {
       if ($control -eq $log -or $control -eq $progress -or $control -eq $runStatus -or $control -eq $run) {continue}
@@ -1002,7 +1016,8 @@ $run.Add_Click({
     }
     # Capture mode before invoking the child; completion messaging must use
     # the same mode that was passed to the engine.
-    $analyzeOnly=$preview.Checked -or $priorityView.Checked
+    $requestedAnalysis=$preview.Checked
+    $analyzeOnly=$requestedAnalysis -or $priorityView.Checked
     if ($priorityView.Checked -and -not $seq.Checked) {throw 'Enable sequential priorities to open the priority viewer.'}
     if ($priorityView.Checked) {
       $priorityPreviewPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-priority-'+[guid]::NewGuid().ToString('N')+'.json')
@@ -2271,7 +2286,34 @@ public sealed class DxfInspectorDialog : Form {
     Update-LogView
     if ($mergeExitCode -ne 0) { throw 'The operation failed. Review the log for details.' }
     $progress.Value=100
-    if ($priorityPreviewPath) {Show-PriorityInspector -Path $priorityPreviewPath -Owner $form}
+    if ($priorityPreviewPath) {
+      $approvedPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-approved-'+[guid]::NewGuid().ToString('N')+'.json')
+      $approved=Show-PriorityInspector -Path $priorityPreviewPath -Owner $form -ApprovedPath $approvedPath -AllowExport:(-not $requestedAnalysis)
+      if ($approved -and -not $requestedAnalysis) {
+        # Reuse the exact same inputs and staged repaired DXF. Only the approved
+        # priority order changes. The engine checks the candidate fingerprint.
+        $exportArgs=@()
+        for ($argIndex=0;$argIndex -lt $argsList.Count;$argIndex++) {
+          if ($argsList[$argIndex] -eq '-PriorityPreviewPath') {$argIndex++;continue}
+          if ($argsList[$argIndex] -eq '-AnalyzeOnly') {continue}
+          $exportArgs+=@($argsList[$argIndex])
+        }
+        $exportArgs+=@('-PriorityArrangementPath',$approvedPath)
+        if ($auto.Checked) {$exportArgs+='-WriteReviewCsv'}
+        $runStatus.Text='Exporting approved arrangement...'
+        Add-LogLine $runStatus.Text
+        Update-LogView
+        & powershell.exe @exportArgs 2>&1 | ForEach-Object {
+          $line=$_.ToString()
+          Add-LogLine $line
+          if ($line -match 'WARNING|duplicates=[1-9]|invalid=[1-9]|unresolved=[1-9]') {$script:hasWarnings=$true}
+          if ($script:refreshTimer.ElapsedMilliseconds -ge 100) {Update-LogView;$script:refreshTimer.Restart()}
+        }
+        $exportExitCode=$LASTEXITCODE
+        if ($exportExitCode -ne 0) {throw 'Approved arrangement export failed. Review the log.'}
+        $analyzeOnly=$false
+      }
+    }
     $message=if ($analyzeOnly) {'Analysis complete. No PCB exported.'}
     elseif ($update) {'Update complete. Open the new PCB XML in DipTrace, repour and run DRC.'}
     else {'Merge complete. Verify the new board in DipTrace and run DRC.'}
@@ -2285,7 +2327,7 @@ public sealed class DxfInspectorDialog : Form {
   }
   # Restore mode-dependent states on success, validation failure or child failure.
   finally {
-    foreach ($tempPath in @($optionsPath,$preferencesPath,$inspectorPath,$priorityPreviewPath)) {
+    foreach ($tempPath in @($optionsPath,$preferencesPath,$inspectorPath,$priorityPreviewPath,$approvedPath)) {
       if ($tempPath) {Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue}
     }
     foreach ($control in $controlStates.Keys) {
