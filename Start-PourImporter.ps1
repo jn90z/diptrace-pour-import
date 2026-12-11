@@ -747,6 +747,8 @@ $form.Add_FormClosing({
 #>
 function Show-PriorityInspector {
   param([string]$Path,[Windows.Forms.Form]$Owner,[string]$ApprovedPath,[string]$RecalculatePath,[switch]$AllowExport)
+  $approvedFull=[IO.Path]::GetFullPath($ApprovedPath)
+  $recalculateFull=[IO.Path]::GetFullPath($RecalculatePath)
   $data=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path))
   if ($data.SchemaVersion -ne 1) {throw 'Unsupported priority preview schema.'}
   if (-not ('PriorityPreviewCanvas' -as [type])) {
@@ -974,19 +976,99 @@ public sealed class PriorityPreviewCanvas : Control {
     $xy=('{0:G10}, {1:G10}' -f $canvas.PickedCenterX,$canvas.PickedCenterY)
     $status.Text="Selected center X/Y: $xy (PCB units)"
     if ([Windows.Forms.MessageBox]::Show($dialog,"Recalculate with center $xy? Manual changes to the order will be discarded.",'Recalculate priority order',[Windows.Forms.MessageBoxButtons]::YesNo) -eq [Windows.Forms.DialogResult]::Yes) {
-      [IO.File]::WriteAllText($RecalculatePath,(ConvertTo-Json -InputObject @{X=$canvas.PickedCenterX;Y=$canvas.PickedCenterY} -Compress))
+      $settings=@{}
+      foreach ($property in $data.Settings.PSObject.Properties) {$settings[$property.Name]=$property.Value}
+      $settings.CircularCenter='Custom';$settings.PriorityCenterX=$canvas.PickedCenterX;$settings.PriorityCenterY=$canvas.PickedCenterY
+      if ($settings.PriorityDirection -in @('LeftToRight','RightToLeft')) {$settings.PriorityDirection='OutsideIn'}
+      [IO.File]::WriteAllText($recalculateFull,(ConvertTo-Json -InputObject $settings -Compress))
       $dialog.DialogResult=[Windows.Forms.DialogResult]::Retry
       $dialog.Close()
     }
   })
   $bar.Controls.Add($pickCenterButton)
+  $settingsButton=New-Object Windows.Forms.Button
+  $settingsButton.Text='Ordering settings';$settingsButton.AutoSize=$true
+  $settingsButton.Add_Click({
+    $settingsDialog=New-Object Windows.Forms.Form
+    $settingsDialog.Text='Priority arrangement settings'
+    $settingsDialog.Size=New-Object Drawing.Size(550,620)
+    $settingsDialog.StartPosition='CenterParent'
+    $settingsDialog.FormBorderStyle='FixedDialog'
+    $settingsDialog.MaximizeBox=$false;$settingsDialog.MinimizeBox=$false
+    $layout=New-Object Windows.Forms.TableLayoutPanel
+    $layout.Dock='Fill';$layout.AutoScroll=$true;$layout.ColumnCount=2
+    [void]$layout.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent',55)))
+    [void]$layout.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent',45)))
+    $settingsDialog.Controls.Add($layout)
+    $editors=@{}
+    $definitions=@(
+      @{Key='PriorityDirection';Label='Ordering method';Choices=@('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')},
+      @{Key='CircularCenter';Label='Reference center';Choices=@('Outline','Origin','Custom')},
+      @{Key='PriorityCenterX';Label='Custom X (PCB units)';Min=-1000000000;Max=1000000000;Decimals=6},
+      @{Key='PriorityCenterY';Label='Custom Y (PCB units)';Min=-1000000000;Max=1000000000;Decimals=6},
+      @{Key='PriorityAngleConvention';Label='Angle convention';Choices=@('Clock','Cartesian')},
+      @{Key='StartAngle';Label='Start angle (degrees)';Min=-360;Max=360;Decimals=4},
+      @{Key='AngularStep';Label='Angular step (0 = none)';Min=0;Max=360;Decimals=4},
+      @{Key='RadialRotation';Label='Radial sweep';Choices=@('Clockwise','Counterclockwise')},
+      @{Key='RadialBands';Label='Legacy band count';Min=1;Max=100;Decimals=0},
+      @{Key='RadialRingTolerance';Label='Ring tolerance (0 = off)';Min=0;Max=1000000000;Decimals=6},
+      @{Key='RadialSpacing';Label='Fixed spacing (0 = off)';Min=0;Max=1000000000;Decimals=6},
+      @{Key='PriorityStart';Label='Starting priority';Min=0;Max=2147483647;Decimals=0},
+      @{Key='PriorityIncrement';Label='Priority increment';Min=1;Max=2147483647;Decimals=0}
+    )
+    foreach ($definition in $definitions) {
+      $key=$definition.Key
+      $label=New-Object Windows.Forms.Label
+      $label.Text=$definition.Label;$label.AutoSize=$true;$label.Margin=New-Object Windows.Forms.Padding(8,8,4,4)
+      $value=$data.Settings.$key
+      if ($definition.ContainsKey('Choices')) {
+        $editor=New-Object Windows.Forms.ComboBox
+        $editor.DropDownStyle='DropDownList'
+        [void]$editor.Items.AddRange([object[]]$definition.Choices)
+        $editor.SelectedItem=[string]$value
+      } else {
+        $editor=New-Object Windows.Forms.NumericUpDown
+        $editor.DecimalPlaces=$definition.Decimals;$editor.Minimum=$definition.Min;$editor.Maximum=$definition.Max
+        $editor.Value=[decimal]$value
+      }
+      $editor.Dock='Fill';$editors[$key]=$editor
+      [void]$layout.Controls.Add($label);[void]$layout.Controls.Add($editor)
+    }
+    $hint=New-Object Windows.Forms.Label
+    $hint.Text='Use either fixed spacing or detected-ring tolerance, not both. Angles use the selected convention. Recalculation replaces manual edits.'
+    $hint.AutoSize=$true;$hint.MaximumSize=New-Object Drawing.Size(470,0)
+    [void]$layout.Controls.Add($hint);$layout.SetColumnSpan($hint,2)
+    $ok=New-Object Windows.Forms.Button;$ok.Text='Recalculate';$ok.AutoSize=$true
+    $ok.DialogResult=[Windows.Forms.DialogResult]::OK
+    $cancel=New-Object Windows.Forms.Button;$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel
+    [void]$layout.Controls.Add($ok);[void]$layout.Controls.Add($cancel)
+    $settingsDialog.AcceptButton=$ok;$settingsDialog.CancelButton=$cancel
+    try {
+      if ($settingsDialog.ShowDialog($dialog) -eq [Windows.Forms.DialogResult]::OK) {
+        $settings=@{}
+        foreach ($key in $editors.Keys) {
+          $editor=$editors[$key]
+          $settings[$key]=if ($editor -is [Windows.Forms.ComboBox]) {[string]$editor.SelectedItem} else {[double]$editor.Value}
+        }
+        if ($settings.RadialSpacing -gt 0 -and $settings.RadialRingTolerance -gt 0) {
+          [void][Windows.Forms.MessageBox]::Show($dialog,'Choose fixed spacing OR detected-ring tolerance.','Conflicting radial settings')
+          return
+        }
+        if ([Windows.Forms.MessageBox]::Show($dialog,'Recalculate automatic priorities? Manual order changes will be discarded.','Confirm',[Windows.Forms.MessageBoxButtons]::YesNo) -ne [Windows.Forms.DialogResult]::Yes) {return}
+        [IO.File]::WriteAllText($recalculateFull,(ConvertTo-Json -InputObject $settings -Compress))
+        $dialog.DialogResult=[Windows.Forms.DialogResult]::Retry
+        $dialog.Close()
+      }
+    } catch {[void][Windows.Forms.MessageBox]::Show($dialog,$_.Exception.Message,'Ordering settings failed')} finally {$settingsDialog.Dispose()}
+  })
+  $bar.Controls.Add($settingsButton)
   if ($AllowExport) {
     $approve=New-Object Windows.Forms.Button
     $approve.Text='Approve and export';$approve.AutoSize=$true
     $approve.Add_Click({
       try {
         $plan=@{SchemaVersion=2;GeometryFingerprint=$data.GeometryFingerprint;PourIds=@($arrangement.Items | ForEach-Object {[string]$_.Tag})}
-        [IO.File]::WriteAllText($ApprovedPath,(ConvertTo-Json -InputObject $plan -Depth 4))
+        [IO.File]::WriteAllText($approvedFull,(ConvertTo-Json -InputObject $plan -Depth 4))
         $dialog.DialogResult=[Windows.Forms.DialogResult]::OK
         $dialog.Close()
       } catch {[void][Windows.Forms.MessageBox]::Show($dialog,$_.Exception.Message,'Approval failed')}
@@ -2297,14 +2379,19 @@ public sealed class DxfInspectorDialog : Form {
       do {
         $decision=Show-PriorityInspector -Path $priorityPreviewPath -Owner $form -ApprovedPath $approvedPath -RecalculatePath $recalculatePath -AllowExport:(-not $requestedAnalysis)
         if ($decision -eq [Windows.Forms.DialogResult]::Retry) {
-          $newCenter=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recalculatePath))
+          $newSettings=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recalculatePath))
+          $settingKeys=@('PriorityStart','PriorityIncrement','PriorityDirection','CircularCenter','PriorityCenterX','PriorityCenterY','StartAngle','PriorityAngleConvention','RadialRotation','RadialBands','RadialRingTolerance','RadialSpacing','AngularStep')
           $newArgs=@()
           for ($argIndex=0;$argIndex -lt $argsList.Count;$argIndex++) {
-            if ($argsList[$argIndex] -in @('-CircularCenter','-PriorityCenterX','-PriorityCenterY')) {$argIndex++;continue}
+            if ($argsList[$argIndex] -in @($settingKeys | ForEach-Object {"-$_"})) {$argIndex++;continue}
             $newArgs+=@($argsList[$argIndex])
           }
           $invariant=[Globalization.CultureInfo]::InvariantCulture
-          $newArgs+=@('-CircularCenter','Custom','-PriorityCenterX',([double]$newCenter.X).ToString('R',$invariant),'-PriorityCenterY',([double]$newCenter.Y).ToString('R',$invariant))
+          foreach ($key in $settingKeys) {
+            $value=$newSettings.$key
+            if ($null -eq $value) {throw "Missing priority setting: $key"}
+            $newArgs+=@("-$key",[Convert]::ToString($value,$invariant))
+          }
           $argsList=$newArgs
           Remove-Item -LiteralPath $priorityPreviewPath -Force
           Remove-Item -LiteralPath $recalculatePath -Force
