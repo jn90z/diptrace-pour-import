@@ -1,0 +1,42 @@
+name: Publish verified v1.5.0
+on:
+  push:
+    branches: [release/publish-v1.5.0]
+    paths: ['.github/workflows/publish-v1.5.0.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_SHA: 6e2d2ff0936743ce79e6e5fc7d640c92c8b67897
+    steps:
+      - name: Verify production run and publish pinned release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh run view 48890768651 --json conclusion --jq .conclusion)" = success
+          test "$(gh run view 48890768651 --json headSha --jq .headSha)" = "$RELEASE_SHA"
+          test "$(gh run view 48890768651 --json headBranch --jq .headBranch)" = main
+          gh run download 48890768651 --name DipTrace-PourImporter-v1.5.0 --dir release-assets
+          cd release-assets
+          sha256sum --check DipTrace-PourImporter-v1.5.0.zip.sha256
+          cat > notes.md <<'EOF'
+          ## What's new
+          - Native ASCII DXF import, layer suggestions and explicit unit selection for legacy drawings.
+          - Interactive geometry inspection, conservative contour repair and repaired DXF export.
+          - Integrated Pour Priority Inspector with radial, circular and linear ordering, custom centers, manual arrangement and verified export.
+          - Angular and radius selection for existing pours, with stale geometry rejection.
+          - Bounded concurrent DXF and GENA evidence processing.
+          - Streamlined Start workflow, automatic priority preview, dedicated navigation rows and explicit pad preference scores.
+
+          ## Installation
+          Extract the runtime ZIP and launch Start-PourImporter.ps1 using Windows PowerShell 5.1. See README.md for instructions.
+
+          ## Validation
+          Production build #317 passed automated regression, static analysis and ZIP integrity verification. Representative real-board exports were tested; always inspect flagged nets, repour and run DRC in DipTrace. Latest GUI and legacy DXF fixes have not all been manually retested.
+          EOF
+          gh release create v1.5.0 DipTrace-PourImporter-v1.5.0.zip DipTrace-PourImporter-v1.5.0.zip.sha256 --target "$RELEASE_SHA" --title "DipTrace Copper Pour Importer v1.5.0" --notes-file notes.md --latest
