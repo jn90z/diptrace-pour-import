@@ -70,7 +70,11 @@ param(
   [switch]$DisableSequentialPriority,
   [ValidateRange(0,2147483647)][int]$PriorityStart = 100,
   [ValidateSet('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')][string]$PriorityDirection = 'LeftToRight',
-  [ValidateSet('Outline','Origin')][string]$CircularCenter='Outline',
+  [ValidateSet('Outline','Origin','Custom')][string]$CircularCenter='Outline',
+  [double]$PriorityCenterX=0,
+  [double]$PriorityCenterY=0,
+  [ValidateRange(0,1e9)][double]$RadialSpacing=0,
+  [ValidateRange(0,360)][double]$AngularStep=0,
   [ValidateSet('Clockwise','Counterclockwise')][string]$RadialRotation='Clockwise',
   [ValidateRange(0,359.999999)][double]$StartAngle=0,
   [ValidateRange(1,100)][int]$RadialBands=5,
@@ -539,6 +543,10 @@ function Set-SequentialPourPriority {
     [string]$RadialRotation,
     [int]$RadialBands,
     [double]$RadialRingTolerance=0,
+    [double]$PriorityCenterX=0,
+    [double]$PriorityCenterY=0,
+    [double]$RadialSpacing=0,
+    [double]$AngularStep=0,
     $origin,
     $sourceOrigin,
     $outline,
@@ -569,6 +577,10 @@ function Set-SequentialPourPriority {
       $cx=[double]::Parse([string]$origin.X,$culture);
       $cy=[double]::Parse([string]$origin.Y,$culture)
     }
+    if ($CircularCenter -eq 'Custom') {
+      $cx=$PriorityCenterX; $cy=$PriorityCenterY
+      if ([double]::IsNaN($cx) -or [double]::IsInfinity($cx) -or [double]::IsNaN($cy) -or [double]::IsInfinity($cy)) {throw 'Priority center must be finite.'}
+    }
     Report "Circular priority center: X=$(Num $cx), Y=$(Num $cy); method=$CircularCenter; angular start=$StartAngle; radial rotation=$RadialRotation; bands=$RadialBands"
     # Angle is clockwise from positive Y (12 o'clock); offset then reverse for CCW.
     $polar=@(foreach ($candidate in $priorityCandidates) {
@@ -578,11 +590,17 @@ function Set-SequentialPourPriority {
       $angle=($angle-$StartAngle+360)%360
       if ($PriorityDirection -eq 'Counterclockwise' -or ($PriorityDirection -in @('OutsideIn','InsideOut') -and $RadialRotation -eq 'Counterclockwise')) {$angle=(360-$angle)%360}
       $candidate | Add-Member -NotePropertyName Angle -NotePropertyValue $angle -Force
+      $sector=if ($AngularStep -gt 0) {[Math]::Floor($angle/$AngularStep)} else {0}
+      $candidate | Add-Member -NotePropertyName Sector -NotePropertyValue $sector -Force
       $candidate | Add-Member -NotePropertyName Radius -NotePropertyValue ([Math]::Sqrt($dx*$dx+$dy*$dy)) -Force
       $candidate
     })
     if ($PriorityDirection -in @('Clockwise','Counterclockwise')) {
-      $ordered=@($polar | Sort-Object Angle,Radius,PourId)
+      $ordered=if ($AngularStep -gt 0) {@($polar | Sort-Object Sector,Radius,Angle,PourId)} else {@($polar | Sort-Object Angle,Radius,PourId)}
+    } elseif ($RadialSpacing -gt 0) {
+      foreach ($candidate in $polar) {$candidate | Add-Member -NotePropertyName Band -NotePropertyValue ([Math]::Floor($candidate.Radius/$RadialSpacing)) -Force}
+      Report "Fixed radial spacing=$(Num $RadialSpacing) destination units"
+      $ordered=@($polar | Sort-Object @{Expression='Band';Descending=($PriorityDirection -eq 'OutsideIn')},Angle,Radius,PourId)
     } elseif ($RadialRingTolerance -gt 0) {
       # Anchor each observed ring at its smallest radius. Do not chain adjacent
       # gaps: the complete radius spread of a ring must remain within tolerance.
@@ -2645,7 +2663,7 @@ if ($updating) {
   $priorityOptions=if ($SequentialPriority) {
     @{
       PriorityStart=$PriorityStart; PriorityDirection=$PriorityDirection; CircularCenter=$CircularCenter
-      StartAngle=$StartAngle; RadialRotation=$RadialRotation; RadialBands=$RadialBands; RadialRingTolerance=$RadialRingTolerance
+      StartAngle=$StartAngle; RadialRotation=$RadialRotation; RadialBands=$RadialBands; RadialRingTolerance=$RadialRingTolerance; PriorityCenterX=$PriorityCenterX; PriorityCenterY=$PriorityCenterY; RadialSpacing=$RadialSpacing; AngularStep=$AngularStep
     }
   }
   Update-BoardCopperPourSet -Board $target -OutputPath $outputFull -BaselineFingerprint $baselineFingerprint `
@@ -3852,7 +3870,7 @@ $phase.Restart()
 if ($SequentialPriority) {
   Set-SequentialPourPriority -priorityCandidates $priorityCandidates -PriorityStart $PriorityStart `
     -PriorityDirection $PriorityDirection -CircularCenter $CircularCenter -StartAngle $StartAngle `
-    -RadialRotation $RadialRotation -RadialBands $RadialBands -RadialRingTolerance $RadialRingTolerance -origin $to -sourceOrigin $so `
+    -RadialRotation $RadialRotation -RadialBands $RadialBands -RadialRingTolerance $RadialRingTolerance -PriorityCenterX $PriorityCenterX -PriorityCenterY $PriorityCenterY -RadialSpacing $RadialSpacing -AngularStep $AngularStep -origin $to -sourceOrigin $so `
     -outline $outlinePoints -bx $obx -by $oby -CoordinateAlignment $CoordinateAlignment `
     -existingPriorities $existingPriorities -culture $culture
 }
