@@ -859,7 +859,12 @@ public sealed class PriorityPreviewCanvas : Control {
   $canvas=New-Object PriorityPreviewCanvas -ArgumentList ([IO.File]::ReadAllText($Path))
   $canvas.Dock='Fill'
   $bar=New-Object Windows.Forms.FlowLayoutPanel
-  $bar.Dock='Top';$bar.Height=100;$bar.WrapContents=$true
+  $bar.Dock='Top';$bar.Height=70;$bar.WrapContents=$true
+  $actions=New-Object Windows.Forms.FlowLayoutPanel
+  $actions.Dock='Top';$actions.Height=34;$actions.WrapContents=$false
+  $topPanel=New-Object Windows.Forms.Panel
+  $topPanel.Dock='Top';$topPanel.Height=104
+  $topPanel.Controls.Add($actions);$topPanel.Controls.Add($bar)
   $status=New-Object Windows.Forms.Label
   $status.Dock='Bottom';$status.Height=42
   $status.Text="Units: $($data.Units) | Drag to pan; wheel to zoom; right-click pour to select | Component crosses are origins; dashed arcs and pad markers are approximate."
@@ -887,7 +892,7 @@ public sealed class PriorityPreviewCanvas : Control {
       if ($row.Selected) {$row.EnsureVisible()}
     }
   })
-  $dialog.Controls.Add($canvas);$dialog.Controls.Add($arrangement);$dialog.Controls.Add($bar);$dialog.Controls.Add($status)
+  $dialog.Controls.Add($canvas);$dialog.Controls.Add($arrangement);$dialog.Controls.Add($topPanel);$dialog.Controls.Add($status)
   foreach ($entry in @(@('Outline','ShowOutline'),@('Pours','ShowPours'),@('Components','ShowComponents'),@('Pads','ShowPads'),@('RefDes','ShowRefs'),@('Priorities','ShowPriorities'),@('Original','Original'),@('Guides','ShowGuides'))) {
     $check=New-Object Windows.Forms.CheckBox
     $check.Text=$entry[0];$check.Tag=$entry[1];$check.AutoSize=$true;$check.Checked=$entry[1] -ne 'Original'
@@ -1057,10 +1062,11 @@ public sealed class PriorityPreviewCanvas : Control {
         $dialog.Close()
       } catch {[void][Windows.Forms.MessageBox]::Show($dialog,$_.Exception.Message,'Approval failed')}
     })
-    $bar.Controls.Add($approve)
+    $actions.Controls.Add($approve)
   }
   $close=New-Object Windows.Forms.Button;$close.Text='Close';$close.AutoSize=$true
-  $close.Add_Click({$dialog.Close()});$bar.Controls.Add($close)
+  $close.Add_Click({$dialog.Close()});$actions.Controls.Add($close)
+  $dialog.CancelButton=$close
   $dialog.Add_Shown({$canvas.FitBoard();$canvas.Focus()})
   try {return $dialog.ShowDialog($Owner)} finally {$dialog.Dispose()}
 }
