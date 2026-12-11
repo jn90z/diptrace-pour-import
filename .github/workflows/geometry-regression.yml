@@ -1,7 +1,7 @@
 name: Geometry and XML regression
 on:
   push:
-    branches: [main, fix/default-export-settings, gui-features, feature/concurrent-geometry-engine, feature/geometry-inspector]
+    branches: [main, fix/default-export-settings, gui-features, feature/concurrent-geometry-engine, feature/geometry-inspector, feature/radial-priority-assignment]
   pull_request:
   workflow_dispatch:
 permissions:
