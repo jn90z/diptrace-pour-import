@@ -755,6 +755,9 @@ public sealed class PriorityPreviewCanvas : Control {
     private Point last;
     private bool dragging;
     public string SelectedId="";
+    public void SetProposedPriority(string id,string priority) {
+        foreach(object v in Items(data,"Pours")){var p=Map(v);if(Str(p,"Id")==id){p["ProposedPriority"]=priority;break;}}
+    }
     public event EventHandler SelectionChanged;
     public bool ShowOutline=true, ShowPours=true, ShowComponents=true, ShowPads=true, ShowRefs=true, ShowPriorities=true, Original=false;
     public string Layer="Both";
@@ -837,7 +840,7 @@ public sealed class PriorityPreviewCanvas : Control {
   $canvas=New-Object PriorityPreviewCanvas -ArgumentList ([IO.File]::ReadAllText($Path))
   $canvas.Dock='Fill'
   $bar=New-Object Windows.Forms.FlowLayoutPanel
-  $bar.Dock='Top';$bar.Height=65;$bar.WrapContents=$true
+  $bar.Dock='Top';$bar.Height=100;$bar.WrapContents=$true
   $status=New-Object Windows.Forms.Label
   $status.Dock='Bottom';$status.Height=42
   $status.Text="Units: $($data.Units) | Drag to pan; wheel to zoom; right-click pour to select | Component crosses are origins; dashed arcs and pad markers are approximate."
@@ -852,13 +855,16 @@ public sealed class PriorityPreviewCanvas : Control {
     [void]$row.SubItems.Add([string]$pour.ProposedPriority)
     [void]$arrangement.Items.Add($row)
   }
+  $initialOrder=@($arrangement.Items | ForEach-Object {[string]$_.Tag})
+  $priorityValues=@($arrangement.Items | ForEach-Object {$_.SubItems[3].Text})
   $arrangement.Add_SelectedIndexChanged({
     $canvas.SelectedId=if ($arrangement.SelectedItems.Count) {[string]$arrangement.SelectedItems[0].Tag} else {''}
     $canvas.Invalidate()
   })
   $canvas.Add_SelectionChanged({
+    $selectedId=$canvas.SelectedId
     foreach ($row in $arrangement.Items) {
-      $row.Selected=([string]$row.Tag -ceq $canvas.SelectedId)
+      $row.Selected=([string]$row.Tag -ceq $selectedId)
       if ($row.Selected) {$row.EnsureVisible()}
     }
   })
@@ -875,6 +881,52 @@ public sealed class PriorityPreviewCanvas : Control {
   $bar.Controls.Add($side)
   $fit=New-Object Windows.Forms.Button;$fit.Text='Fit board';$fit.AutoSize=$true
   $fit.Add_Click({$canvas.FitBoard()});$bar.Controls.Add($fit)
+  $refreshOrder={
+    for ($index=0;$index -lt $arrangement.Items.Count;$index++) {
+      $item=$arrangement.Items[$index]
+      $item.SubItems[3].Text=[string]$priorityValues[$index]
+      $canvas.SetProposedPriority([string]$item.Tag,[string]$priorityValues[$index])
+    }
+    $canvas.Invalidate()
+  }
+  foreach ($delta in @(-1,1)) {
+    $moveButton=New-Object Windows.Forms.Button
+    $moveButton.Text=if ($delta -lt 0) {'Move up'} else {'Move down'}
+    $moveButton.Tag=$delta;$moveButton.AutoSize=$true
+    $moveButton.Add_Click({
+      param($sender,$eventArgs)
+      if ($arrangement.SelectedItems.Count -ne 1) {return}
+      $item=$arrangement.SelectedItems[0];$index=$item.Index;$destination=$index+[int]$sender.Tag
+      if ($destination -lt 0 -or $destination -ge $arrangement.Items.Count) {return}
+      $arrangement.Items.RemoveAt($index)
+      [void]$arrangement.Items.Insert($destination,$item)
+      $item.Selected=$true;$item.EnsureVisible()
+      & $refreshOrder
+    })
+    $bar.Controls.Add($moveButton)
+  }
+  $resetOrder=New-Object Windows.Forms.Button
+  $resetOrder.Text='Reset order';$resetOrder.AutoSize=$true
+  $resetOrder.Add_Click({
+    $rows=@{};foreach ($item in $arrangement.Items) {$rows[[string]$item.Tag]=$item}
+    $arrangement.Items.Clear()
+    foreach ($id in $initialOrder) {[void]$arrangement.Items.Add($rows[$id])}
+    & $refreshOrder
+  });$bar.Controls.Add($resetOrder)
+  $saveOrder=New-Object Windows.Forms.Button
+  $saveOrder.Text='Save arrangement';$saveOrder.AutoSize=$true
+  $saveOrder.Add_Click({
+    $picker=New-Object Windows.Forms.SaveFileDialog
+    $picker.Filter='Priority arrangement (*.json)|*.json';$picker.DefaultExt='json';$picker.OverwritePrompt=$true
+    try {
+      if ($picker.ShowDialog($dialog) -eq [Windows.Forms.DialogResult]::OK) {
+        $plan=@{SchemaVersion=1;PourIds=@($arrangement.Items | ForEach-Object {[string]$_.Tag})}
+        $json=ConvertTo-Json -InputObject $plan -Depth 4
+        [IO.File]::WriteAllText($picker.FileName,$json)
+        $status.Text='Arrangement saved. No PCB was modified.'
+      }
+    } catch {[void][Windows.Forms.MessageBox]::Show($dialog,$_.Exception.Message,'Save arrangement failed')} finally {$picker.Dispose()}
+  });$bar.Controls.Add($saveOrder)
   $close=New-Object Windows.Forms.Button;$close.Text='Close';$close.AutoSize=$true
   $close.Add_Click({$dialog.Close()});$bar.Controls.Add($close)
   $dialog.Add_Shown({$canvas.FitBoard();$canvas.Focus()})
