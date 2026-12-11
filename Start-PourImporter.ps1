@@ -71,9 +71,9 @@ function Add-FileRow([string]$caption,[int]$y,[string]$key,[string]$filter) {
  $fields[$key]=$tb
  $fileRows[$key]=@($label,$tb,$btn)
 }
-Add-FileRow 'Complete PCB layout XML (.dipxml)' 50 'Target' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
-Add-FileRow 'Source pours, shapes or native DXF drawing' 113 'Source' 'Supported sources (*.dipxml;*.xml;*.dxf)|*.dipxml;*.xml;*.dxf|DXF drawings (*.dxf)|*.dxf|DipTrace XML (*.dipxml)|*.dipxml|All files (*.*)|*.*'
-Add-FileRow 'New PCB XML output (.dipxml)' 176 'Output' 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml'
+Add-FileRow -caption 'Complete PCB layout XML (.dipxml)' -y 50 -key 'Target' -filter 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
+Add-FileRow -caption 'Source pours, shapes or native DXF drawing' -y 113 -key 'Source' -filter 'Supported sources (*.dipxml;*.xml;*.dxf)|*.dipxml;*.xml;*.dxf|DXF drawings (*.dxf)|*.dxf|DipTrace XML (*.dipxml)|*.dipxml|All files (*.*)|*.*'
+Add-FileRow -caption 'New PCB XML output (.dipxml)' -y 176 -key 'Output' -filter 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml'
 $settingsLabel=New-Object Windows.Forms.Label;
 $settingsLabel.Text='Import settings';
 $headingFont=New-Object Drawing.Font('Segoe UI',10,[Drawing.FontStyle]::Bold);
