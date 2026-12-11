@@ -18,9 +18,9 @@ $base = Split-Path -Parent $MyInvocation.MyCommand.Path
 $merge = Join-Path $base 'Merge-DipTracePours.ps1'
 $form=New-Object Windows.Forms.Form
 $form.Text='DipTrace Copper Pour Importer'
-$form.Size=New-Object Drawing.Size(790,970)
+$form.Size=New-Object Drawing.Size(790,895)
 $form.StartPosition='CenterScreen'
-$form.MinimumSize=New-Object Drawing.Size(790,870)
+$form.MinimumSize=New-Object Drawing.Size(790,795)
 $formFont=New-Object Drawing.Font('Segoe UI',9)
 $form.Font=$formFont
 # --- Input controls ---
@@ -160,125 +160,22 @@ $seq.Checked=$true;
 $seq.Location=New-Object Drawing.Point(18,480);
 $seq.AutoSize=$true;
 $form.Controls.Add($seq)
-$startLabel=New-Object Windows.Forms.Label;
-$startLabel.Text='Start';
-$startLabel.Location=New-Object Drawing.Point(290,482);
-$startLabel.AutoSize=$true;
-$form.Controls.Add($startLabel)
-$startPriority=New-Object Windows.Forms.NumericUpDown;
-$startPriority.Location=New-Object Drawing.Point(335,478);
-$startPriority.Width=90;
-$startPriority.Maximum=2147483647;
-$startPriority.Value=100;
-$startPriority.Enabled=$false;
-$form.Controls.Add($startPriority)
-$direction=New-Object Windows.Forms.ComboBox;
-$direction.DropDownStyle='DropDownList';
-[void]$direction.Items.AddRange(@('Left to right','Right to left','Clockwise','Counterclockwise','Outside to center','Center to outside'));
-$direction.SelectedIndex=0;
-$direction.Location=New-Object Drawing.Point(455,478);
-$direction.Width=180;
-$direction.Enabled=$false;
-$form.Controls.Add($direction)
-$center=New-Object Windows.Forms.ComboBox;
-$center.DropDownStyle='DropDownList';
-[void]$center.Items.AddRange(@('Auto center from board outline','DipTrace origin is board center'));
-$center.SelectedIndex=0;
-$center.Location=New-Object Drawing.Point(18,515);
-$center.Width=260;
-$form.Controls.Add($center)
-$rotation=New-Object Windows.Forms.ComboBox;
-$rotation.DropDownStyle='DropDownList';
-[void]$rotation.Items.AddRange(@('Clockwise','Counterclockwise'));
-$rotation.SelectedIndex=0;
-$rotation.Location=New-Object Drawing.Point(290,515);
-$rotation.Width=145;
-$form.Controls.Add($rotation)
-$angle=New-Object Windows.Forms.NumericUpDown
-$angle.Minimum=-360
-$angle.Maximum=360
-$angle.DecimalPlaces=2
-$angle.Increment=1
-$angle.Location=New-Object Drawing.Point(450,515)
-$angle.Width=85
-$form.Controls.Add($angle)
-$angleLabel=New-Object Windows.Forms.Label
-$angleLabel.Text='Start deg.'
-$angleLabel.Location=New-Object Drawing.Point(540,518)
-$angleLabel.AutoSize=$true
-$form.Controls.Add($angleLabel)
-$angleConvention=New-Object Windows.Forms.ComboBox
-$angleConvention.DropDownStyle='DropDownList'
-[void]$angleConvention.Items.AddRange(@('Clock','Cartesian'))
-$angleConvention.SelectedIndex=0
-$angleConvention.Location=New-Object Drawing.Point(615,515)
-$angleConvention.Width=130
-$form.Controls.Add($angleConvention)
-$bandLabel=New-Object Windows.Forms.Label;
-$bandLabel.Text='Radial bands';
-$bandLabel.Location=New-Object Drawing.Point(18,553);
-$bandLabel.AutoSize=$true;
-$form.Controls.Add($bandLabel)
-$bands=New-Object Windows.Forms.NumericUpDown;
-$bands.Minimum=1;
-$bands.Maximum=100;
-$bands.Value=5;
-$bands.Location=New-Object Drawing.Point(125,550);
-$bands.Width=75;
-$form.Controls.Add($bands)
-$observedRings=New-Object Windows.Forms.CheckBox
-$observedRings.Text='Detect rings'
-$observedRings.Location=New-Object Drawing.Point(215,550)
-$observedRings.AutoSize=$true
-$form.Controls.Add($observedRings)
-$ringTolerance=New-Object Windows.Forms.NumericUpDown
-$ringTolerance.DecimalPlaces=4
-$ringTolerance.Minimum=0.0001
-$ringTolerance.Maximum=100000
-$ringTolerance.Value=0.01
-$ringTolerance.Increment=0.01
-$ringTolerance.Location=New-Object Drawing.Point(330,550)
-$ringTolerance.Width=95
-$form.Controls.Add($ringTolerance)
-$ringLabel=New-Object Windows.Forms.Label
-$ringLabel.Text='Radius tolerance (PCB units)'
-$ringLabel.Location=New-Object Drawing.Point(430,553)
-$ringLabel.AutoSize=$true
-$form.Controls.Add($ringLabel)
-<#
-.SYNOPSIS
-    Enable only controls relevant to the selected ordering mode; preserve the user's selections.
-#>
-# Priority controls are derived from the selected mode, not independent settings.
-# Linear modes do not use a center or angle; only radial modes use bands/rotation.
-function Update-PriorityControlState {
-  $startPriority.Enabled=$seq.Checked;
-  $direction.Enabled=$seq.Checked
-  $circular=$seq.Checked -and $direction.SelectedIndex -ge 2
-  $radial=$seq.Checked -and $direction.SelectedIndex -ge 4
-  $center.Enabled=$circular;
-  $angle.Enabled=$circular;
-  $angleConvention.Enabled=$circular
-  $rotation.Enabled=$radial;
-  $bands.Enabled=$radial -and -not $observedRings.Checked
-  $observedRings.Enabled=$radial
-  $ringTolerance.Enabled=$radial -and $observedRings.Checked
-}
-$seq.Add_CheckedChanged({Update-PriorityControlState})
-$direction.Add_SelectedIndexChanged({Update-PriorityControlState})
-$observedRings.Add_CheckedChanged({Update-PriorityControlState})
-Update-PriorityControlState
+$priorityHint=New-Object Windows.Forms.Label
+$priorityHint.Text='Configure order and review priorities in the inspector.'
+$priorityHint.Location=New-Object Drawing.Point(290,482)
+$priorityHint.AutoSize=$true
+$form.Controls.Add($priorityHint)
 # --- Coordinate alignment ---
 $alignLabel=New-Object Windows.Forms.Label
 $alignLabel.Text='Coordinate alignment'
-$alignLabel.Location=New-Object Drawing.Point(18,582)
+$alignLabel.Location=New-Object Drawing.Point(18,507)
 $alignLabel.AutoSize=$true
 $form.Controls.Add($alignLabel)
 $alignment=New-Object Windows.Forms.ComboBox
 $alignment.DropDownStyle='DropDownList'
 [void]$alignment.Items.AddRange(@('Preserve coordinates','Align XML origins','Manual offset'))
 $alignment.SelectedIndex=0
-$alignment.Location=New-Object Drawing.Point(155,579)
+$alignment.Location=New-Object Drawing.Point(155,504)
 $alignment.Size=New-Object Drawing.Size(190,25)
 $form.Controls.Add($alignment)
 $offsetFields=@{}
@@ -286,12 +183,12 @@ foreach ($axis in @('X','Y')) {
   $x=if ($axis -eq 'X') {355} else {495}
   $l=New-Object Windows.Forms.Label
   $l.Text=$axis
-  $l.Location=New-Object Drawing.Point($x,582)
+  $l.Location=New-Object Drawing.Point($x,507)
   $l.AutoSize=$true
   $form.Controls.Add($l)
   $tb=New-Object Windows.Forms.TextBox
   $tb.Text='0'
-  $tb.Location=New-Object Drawing.Point(($x+20),579)
+  $tb.Location=New-Object Drawing.Point(($x+20),504)
   $tb.Size=New-Object Drawing.Size(105,25)
   $tb.Enabled=$true
   $form.Controls.Add($tb)
@@ -301,31 +198,31 @@ foreach ($axis in @('X','Y')) {
 
 $offsetLabel=New-Object Windows.Forms.Label
 $offsetLabel.Text='Additional offsets in destination XML units'
-$offsetLabel.Location=New-Object Drawing.Point(355,603)
+$offsetLabel.Location=New-Object Drawing.Point(355,528)
 $offsetLabel.AutoSize=$true
 $form.Controls.Add($offsetLabel)
 $scaleLabel=New-Object Windows.Forms.Label
 $scaleLabel.Text='Additional geometry scale'
-$scaleLabel.Location=New-Object Drawing.Point(18,630)
+$scaleLabel.Location=New-Object Drawing.Point(18,555)
 $scaleLabel.AutoSize=$true
 $form.Controls.Add($scaleLabel)
 $geometryScale=New-Object Windows.Forms.ComboBox
 $geometryScale.DropDownStyle='DropDown'
 [void]$geometryScale.Items.AddRange(@('1','25.4','0.0393700787401575'))
 $geometryScale.Text='1'
-$geometryScale.Location=New-Object Drawing.Point(180,627)
+$geometryScale.Location=New-Object Drawing.Point(180,552)
 $geometryScale.Size=New-Object Drawing.Size(150,25)
 $form.Controls.Add($geometryScale)
 $unsafe=New-Object Windows.Forms.CheckBox
 $unsafe.Text='Allow unsafe alignment (review required)'
-$unsafe.Location=New-Object Drawing.Point(355,630)
+$unsafe.Location=New-Object Drawing.Point(355,555)
 $unsafe.AutoSize=$true
 $form.Controls.Add($unsafe)
 $importControls+=@($alignLabel,$alignment,$offsetLabel,$scaleLabel,$geometryScale,$unsafe)
 # --- Execution and diagnostic controls ---
 $run=New-Object Windows.Forms.Button;
 $run.Text='Merge copper pours';
-$run.Location=New-Object Drawing.Point(18,680);
+$run.Location=New-Object Drawing.Point(18,605);
 $run.Size=New-Object Drawing.Size(180,36);
 $run.BackColor=[Drawing.Color]::FromArgb(35,106,177);
 $run.ForeColor=[Drawing.Color]::White;
@@ -333,20 +230,20 @@ $form.Controls.Add($run)
 $preview=New-Object Windows.Forms.CheckBox;
 $preview.Text='Analyze only (no PCB output)';
 $preview.Checked=$false;
-$preview.Location=New-Object Drawing.Point(215,682);
+$preview.Location=New-Object Drawing.Point(215,607);
 $preview.AutoSize=$true;
 $form.Controls.Add($preview)
 $verboseBox=New-Object Windows.Forms.CheckBox;
 $verboseBox.Text='Verbose logging';
-$verboseBox.Location=New-Object Drawing.Point(480,682);
+$verboseBox.Location=New-Object Drawing.Point(480,607);
 $verboseBox.AutoSize=$true;
 $form.Controls.Add($verboseBox)
 $progress=New-Object Windows.Forms.ProgressBar;
-$progress.Location=New-Object Drawing.Point(18,722);
+$progress.Location=New-Object Drawing.Point(18,647);
 $progress.Size=New-Object Drawing.Size(220,18);
 $form.Controls.Add($progress)
 $runStatus=New-Object Windows.Forms.Label
-$runStatus.Location=New-Object Drawing.Point(250,722)
+$runStatus.Location=New-Object Drawing.Point(250,647)
 $runStatus.AutoSize=$true
 $form.Controls.Add($runStatus)
 $log=New-Object Windows.Forms.RichTextBox;
@@ -359,7 +256,7 @@ $log.BackColor=[Drawing.Color]::Black;
 $log.ForeColor=[Drawing.Color]::Gainsboro;
 $logFont=New-Object Drawing.Font('Consolas',9);
 $log.Font=$logFont;
-$log.Location=New-Object Drawing.Point(18,748);
+$log.Location=New-Object Drawing.Point(18,673);
 $log.Size=New-Object Drawing.Size(737,167);
 $log.Anchor='Top,Left,Right,Bottom';
 $form.Controls.Add($log)
@@ -381,16 +278,7 @@ $optionHelp.SetToolTip($dimensions['Clearance'],'Set the copper clearance in inc
 $optionHelp.SetToolTip($dimensions['LineWidth'],'Set the pour line width in inches for converted shapes and imported Top native pours.')
 $optionHelp.SetToolTip($dimensions['LineSpacing'],'Set the pour line spacing in inches for converted shapes and imported Top native pours.')
 $optionHelp.SetToolTip($dimensions['SpokeWidth'],'Set the thermal spoke width in inches for converted shapes and imported Top native pours.')
-$optionHelp.SetToolTip($seq,'Assign consecutive priorities to imported pours in Import mode or to existing pours in Update mode.')
-$optionHelp.SetToolTip($startPriority,'Choose the first assigned priority. The sequence increases by one for each pour.')
-$optionHelp.SetToolTip($direction,'Choose a left-to-right, right-to-left, circular or radial order based on pour centers.')
-$optionHelp.SetToolTip($center,'For circular and radial orders, use the center of the destination outline bounds or the destination DipTrace origin.')
-$optionHelp.SetToolTip($rotation,'Choose the sweep direction within each radial band.')
-$optionHelp.SetToolTip($angle,'Start angle in degrees, interpreted using the selected convention.')
-$optionHelp.SetToolTip($angleConvention,'Clock: 0 at positive Y, increasing CW. Cartesian: 0 at positive X, increasing CCW. XML rotations remain radians.')
-$optionHelp.SetToolTip($observedRings,'Group pours by actual radius instead of equal-width bands.')
-$optionHelp.SetToolTip($ringTolerance,'Maximum radius spread within each detected ring, in destination PCB XML units.')
-$optionHelp.SetToolTip($bands,'Choose how many equal-width bands to use for outside-to-center or center-to-outside ordering.')
+$optionHelp.SetToolTip($seq,'Open the Priority Inspector to configure and approve sequential priorities for imported or existing pours.')
 $optionHelp.SetToolTip($alignment,'Preserve coordinates by default. Align XML origins uses both stored origins. Manual offset uses the values you enter.')
 foreach ($axis in @('X','Y')) {
   $optionHelp.SetToolTip($offsetFields[$axis],"Add an $axis offset in destination XML units. This applies in every alignment mode.")
@@ -2414,16 +2302,10 @@ public sealed class DxfInspectorDialog : Form {
       if (-not $dup.Checked) {$argsList+=@('-DuplicateMode','Allow')}
       if ($convert.Checked) {$argsList+='-AllowUnitConversion'}
     }
-    # Translate display selection indexes to the engine's stable enum values.
+    # The inspector owns all ordering settings; seed the initial preview with the legacy defaults.
     if ($seq.Checked) {
-      $dir=@('LeftToRight','RightToLeft','Clockwise','Counterclockwise','OutsideIn','InsideOut')[$direction.SelectedIndex]
-      $argsList+=@('-SequentialPriority','-PriorityStart',$startPriority.Value.ToString([Globalization.CultureInfo]::InvariantCulture),'-PriorityDirection',$dir)
+      $argsList+=@('-SequentialPriority','-PriorityStart','100','-PriorityDirection','LeftToRight','-CircularCenter','Outline','-StartAngle','0','-PriorityAngleConvention','Clock','-RadialRotation','Clockwise','-RadialBands','5')
     } else {$argsList+='-DisableSequentialPriority'}
-    if ($seq.Checked -and $direction.SelectedIndex -ge 2) {
-      $centerMode=@('Outline','Origin')[$center.SelectedIndex]
-      $argsList+=@('-CircularCenter',$centerMode,'-StartAngle',$angle.Value.ToString([Globalization.CultureInfo]::InvariantCulture),'-PriorityAngleConvention',$angleConvention.SelectedItem.ToString(),'-RadialRotation',$rotation.SelectedItem.ToString(),'-RadialBands',$bands.Value.ToString())
-      if ($direction.SelectedIndex -ge 4 -and $observedRings.Checked) {$argsList+=@('-RadialRingTolerance',$ringTolerance.Value.ToString([Globalization.CultureInfo]::InvariantCulture))}
-    }
     if ($auto.Checked) {
       $argsList+='-AutoAssignNet'
       # Analysis must not reserve the export's review CSV filename.
