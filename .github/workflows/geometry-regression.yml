@@ -84,29 +84,39 @@ jobs:
           Write-Host "Static analysis findings: $($findings.Count)"
           if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
       - name: Assemble release candidate ZIP
-        if: github.ref != 'refs/heads/feature/concurrent-geometry-engine' && github.ref != 'refs/heads/feature/geometry-inspector'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/geometry-inspector'
         id: package
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $versionEntry = Select-String -Path CHANGELOG.md -Pattern '^## (v\d+\.\d+\.\d+)(?:\s|$)' | Select-Object -First 1
-          if (-not $versionEntry) { throw 'Missing release version in CHANGELOG.md.' }
-          $version = $versionEntry.Matches[0].Groups[1].Value
-          $readmeVersion = [regex]::Escape($version.Substring(1))
-          if (-not (Select-String -Path README.md -Pattern "^\*\*Version $readmeVersion \|" -Quiet)) {
-            throw "README.md version must match $version in CHANGELOG.md."
+          if ($env:GITHUB_REF -eq 'refs/heads/feature/geometry-inspector') {
+            # Test artifact only: do not change the stable release version.
+            $artifact = "DipTrace-PourImporter-v1.5.0-rc.1-" + $env:GITHUB_SHA.Substring(0,12)
+          } else {
+            $versionEntry = Select-String -Path CHANGELOG.md -Pattern '^## (v\d+\.\d+\.\d+)(?:\s|$)' | Select-Object -First 1
+            if (-not $versionEntry) { throw 'Missing release version in CHANGELOG.md.' }
+            $version = $versionEntry.Matches[0].Groups[1].Value
+            $readmeVersion = [regex]::Escape($version.Substring(1))
+            if (-not (Select-String -Path README.md -Pattern "^\*\*Version $readmeVersion \|" -Quiet)) {
+              throw "README.md version must match $version in CHANGELOG.md."
+            }
+            $artifact = "DipTrace-PourImporter-$version"
           }
-          $artifact = "DipTrace-PourImporter-$version"
           $zipName = "$artifact.zip"
-          $files = @('Merge-DipTracePours.ps1','Start-PourImporter.ps1','README.md','CHANGELOG.md','LICENSE','NOTICE.md','NET-ASSIGNMENT.md')
+          $files = @('Merge-DipTracePours.ps1','Start-PourImporter.ps1','README.md','CHANGELOG.md','LICENSE','NOTICE.md','NET-ASSIGNMENT.md','docs/DXF-IMPORT-DESIGN.md','docs/GEOMETRY-INSPECTOR.md')
           $stage = Join-Path $env:RUNNER_TEMP 'PourImporter'
           New-Item -ItemType Directory -Path $stage | Out-Null
-          foreach ($file in $files) { Copy-Item -LiteralPath $file -Destination $stage }
+          foreach ($file in $files) {
+            $destination = Join-Path $stage $file
+            $parent = Split-Path $destination -Parent
+            if (!(Test-Path -LiteralPath $parent)) {New-Item -ItemType Directory -Path $parent | Out-Null}
+            Copy-Item -LiteralPath $file -Destination $destination
+          }
           $zip = Join-Path $env:RUNNER_TEMP $zipName
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
           $verify = Join-Path $env:RUNNER_TEMP 'PourImporter-verify'
           Expand-Archive -LiteralPath $zip -DestinationPath $verify
-          $actual = @(Get-ChildItem -LiteralPath $verify -Force)
+          $actual = @(Get-ChildItem -LiteralPath $verify -Recurse -File -Force)
           if ($actual.Count -ne $files.Count) { throw 'Unexpected package contents' }
           foreach ($file in $files) {
             if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath (Join-Path $verify $file)).Hash) { throw "Package mismatch: $file" }
@@ -115,7 +125,7 @@ jobs:
           "$hash  $zipName" | Set-Content -Encoding Ascii "$zip.sha256"
           @("artifact=$artifact", "archive=$zip", "checksum=$zip.sha256") | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Upload verified candidate package
-        if: github.ref != 'refs/heads/feature/concurrent-geometry-engine' && github.ref != 'refs/heads/feature/geometry-inspector'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/geometry-inspector'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.artifact }}
