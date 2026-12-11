@@ -2849,7 +2849,8 @@ public static class DxfPolylineReader {
     /// <summary>Extracts vertices in source order. Bulge belongs to the outgoing edge.
     /// Rejects non-default extrusion, elevation, widths and inconsistent vertex counts.
     /// Does not close, repair or tessellate the original contour.</summary>
-    public static Contour[] Read(string path,string selectedLayer) {
+    public static Contour[] Read(string path,string selectedLayer) { return Read(path,selectedLayer,new List<string>()); }
+    public static Contour[] Read(string path,string selectedLayer,List<string> ignored) {
         if (String.IsNullOrWhiteSpace(selectedLayer)) throw new ArgumentException("Select a DXF layer.");
         var output=new List<Contour>();
         var fields=new List<KeyValuePair<int,string>>();
@@ -2865,6 +2866,7 @@ public static class DxfPolylineReader {
                 if(f.Key==410 && !f.Value.Equals("Model",StringComparison.OrdinalIgnoreCase)) paper=true;
             }
             if(paper || !layer.Equals(selectedLayer,StringComparison.OrdinalIgnoreCase)) return;
+            if(entity=="DIMENSION"||entity=="TEXT"||entity=="MTEXT"||entity=="LEADER"||entity=="MLEADER"||entity=="TOLERANCE") { ignored.Add(entity+" ("+handle+")"); return; }
             if(entity!="LWPOLYLINE") throw new NotSupportedException("Unsupported selected-layer entity: "+entity+" ("+handle+")");
             var vertices=new List<Vertex>();
             double x=0,y=0,b=0; bool hasX=false,hasY=false;
