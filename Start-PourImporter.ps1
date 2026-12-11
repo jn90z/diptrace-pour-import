@@ -746,7 +746,7 @@ $form.Add_FormClosing({
     segments are explicitly marked as approximations.
 #>
 function Show-PriorityInspector {
-  param([string]$Path,[Windows.Forms.Form]$Owner,[string]$ApprovedPath,[switch]$AllowExport)
+  param([string]$Path,[Windows.Forms.Form]$Owner,[string]$ApprovedPath,[string]$RecalculatePath,[switch]$AllowExport)
   $data=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path))
   if ($data.SchemaVersion -ne 1) {throw 'Unsupported priority preview schema.'}
   if (-not ('PriorityPreviewCanvas' -as [type])) {
@@ -968,12 +968,16 @@ public sealed class PriorityPreviewCanvas : Control {
     } catch {[void][Windows.Forms.MessageBox]::Show($dialog,$_.Exception.Message,'Save arrangement failed')} finally {$picker.Dispose()}
   });$bar.Controls.Add($saveOrder)
   $pickCenterButton=New-Object Windows.Forms.Button
-  $pickCenterButton.Text='Read center X/Y';$pickCenterButton.AutoSize=$true
-  $pickCenterButton.Add_Click({$canvas.PickCenter=$true;$canvas.Cursor=[Windows.Forms.Cursors]::Cross;$status.Text='Click a point to read its PCB coordinates. No ordering changes yet.'})
+  $pickCenterButton.Text='Pick radial center';$pickCenterButton.AutoSize=$true
+  $pickCenterButton.Add_Click({$canvas.PickCenter=$true;$canvas.Cursor=[Windows.Forms.Cursors]::Cross;$status.Text='Click a new reference center to recalculate the automatic arrangement.'})
   $canvas.Add_CenterPicked({
     $xy=('{0:G10}, {1:G10}' -f $canvas.PickedCenterX,$canvas.PickedCenterY)
     $status.Text="Selected center X/Y: $xy (PCB units)"
-    [void][Windows.Forms.MessageBox]::Show($dialog,"Selected center X/Y: $xy`nThis reads coordinates only; automatic recalculation is not yet connected.",'Custom center coordinates')
+    if ([Windows.Forms.MessageBox]::Show($dialog,"Recalculate with center $xy? Manual changes to the order will be discarded.",'Recalculate priority order',[Windows.Forms.MessageBoxButtons]::YesNo) -eq [Windows.Forms.DialogResult]::Yes) {
+      [IO.File]::WriteAllText($RecalculatePath,(ConvertTo-Json -InputObject @{X=$canvas.PickedCenterX;Y=$canvas.PickedCenterY} -Compress))
+      $dialog.DialogResult=[Windows.Forms.DialogResult]::Retry
+      $dialog.Close()
+    }
   })
   $bar.Controls.Add($pickCenterButton)
   if ($AllowExport) {
@@ -992,7 +996,7 @@ public sealed class PriorityPreviewCanvas : Control {
   $close=New-Object Windows.Forms.Button;$close.Text='Close';$close.AutoSize=$true
   $close.Add_Click({$dialog.Close()});$bar.Controls.Add($close)
   $dialog.Add_Shown({$canvas.FitBoard();$canvas.Focus()})
-  try {return ($dialog.ShowDialog($Owner) -eq [Windows.Forms.DialogResult]::OK)} finally {$dialog.Dispose()}
+  try {return $dialog.ShowDialog($Owner)} finally {$dialog.Dispose()}
 }
 
 $run.Add_Click({
@@ -1008,6 +1012,7 @@ $run.Add_Click({
   $inspectorPath=$null
   $priorityPreviewPath=$null
   $approvedPath=$null
+  $recalculatePath=$null
   try {
     foreach ($control in $form.Controls) {
       if ($control -eq $log -or $control -eq $progress -or $control -eq $runStatus -or $control -eq $run) {continue}
@@ -2288,8 +2293,31 @@ public sealed class DxfInspectorDialog : Form {
     $progress.Value=100
     if ($priorityPreviewPath) {
       $approvedPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-approved-'+[guid]::NewGuid().ToString('N')+'.json')
-      $approved=Show-PriorityInspector -Path $priorityPreviewPath -Owner $form -ApprovedPath $approvedPath -AllowExport:(-not $requestedAnalysis)
-      if ($approved -and -not $requestedAnalysis) {
+      $recalculatePath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-center-'+[guid]::NewGuid().ToString('N')+'.json')
+      do {
+        $decision=Show-PriorityInspector -Path $priorityPreviewPath -Owner $form -ApprovedPath $approvedPath -RecalculatePath $recalculatePath -AllowExport:(-not $requestedAnalysis)
+        if ($decision -eq [Windows.Forms.DialogResult]::Retry) {
+          $newCenter=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recalculatePath))
+          $newArgs=@()
+          for ($argIndex=0;$argIndex -lt $argsList.Count;$argIndex++) {
+            if ($argsList[$argIndex] -in @('-CircularCenter','-PriorityCenterX','-PriorityCenterY')) {$argIndex++;continue}
+            $newArgs+=@($argsList[$argIndex])
+          }
+          $invariant=[Globalization.CultureInfo]::InvariantCulture
+          $newArgs+=@('-CircularCenter','Custom','-PriorityCenterX',([double]$newCenter.X).ToString('R',$invariant),'-PriorityCenterY',([double]$newCenter.Y).ToString('R',$invariant))
+          $argsList=$newArgs
+          Remove-Item -LiteralPath $priorityPreviewPath -Force
+          Remove-Item -LiteralPath $recalculatePath -Force
+          $runStatus.Text='Recalculating priority arrangement...'
+          Add-LogLine $runStatus.Text
+          Update-LogView
+          & powershell.exe @argsList 2>&1 | ForEach-Object {Add-LogLine $_.ToString()}
+          $recalculateExit=$LASTEXITCODE
+          Update-LogView
+          if ($recalculateExit -ne 0) {throw 'Priority recalculation failed. Review the log.'}
+        }
+      } while ($decision -eq [Windows.Forms.DialogResult]::Retry)
+      if ($decision -eq [Windows.Forms.DialogResult]::OK -and -not $requestedAnalysis) {
         # Reuse the exact same inputs and staged repaired DXF. Only the approved
         # priority order changes. The engine checks the candidate fingerprint.
         $exportArgs=@()
@@ -2327,7 +2355,7 @@ public sealed class DxfInspectorDialog : Form {
   }
   # Restore mode-dependent states on success, validation failure or child failure.
   finally {
-    foreach ($tempPath in @($optionsPath,$preferencesPath,$inspectorPath,$priorityPreviewPath,$approvedPath)) {
+    foreach ($tempPath in @($optionsPath,$preferencesPath,$inspectorPath,$priorityPreviewPath,$approvedPath,$recalculatePath)) {
       if ($tempPath) {Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue}
     }
     foreach ($control in $controlStates.Keys) {
