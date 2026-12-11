@@ -84,6 +84,40 @@ try {
     if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $prioritySource).Hash -ne $priorityHash) {throw 'Priority fixture changed input'}
     Write-Host "PASS: priority regression $direction"
   }
+  # Unevenly spaced observed rings; 45-degree start and clockwise ordering.
+  # Centers: outer N,E,S,W and inner N,E,S,W; source order is deliberately mixed.
+  $ringSource=Join-Path $dir 'ring-source.dipxml'
+  $ringCenters=@(@(5,6),@(8,5),@(5,2),@(4,5),@(5,8),@(6,5),@(2,5),@(5,4))
+  $ringShapes=@(foreach($xy in $ringCenters){
+    '<Shape Type="Polygon" Layer="Signal/Plane"><Points><Point X="{0}" Y="{1}"/><Point X="{2}" Y="{1}"/><Point X="{2}" Y="{3}"/><Point X="{0}" Y="{3}"/></Points></Shape>' -f ($xy[0]-0.125),($xy[1]-0.125),($xy[0]+0.125),($xy[1]+0.125)
+  })
+  [IO.File]::WriteAllText($ringSource,('<Source Type="DipTrace-PCB" Units="inch"><Board><Shapes>'+($ringShapes -join '')+'</Shapes></Board></Source>'))
+  $ringHash=(Get-FileHash $ringSource).Hash
+  foreach($case in @(
+    @{Mode='OutsideIn';Rotation='Clockwise';Expected=@(2,3,7,5,6,8,4,1)},
+    @{Mode='InsideOut';Rotation='Counterclockwise';Expected=@(1,4,8,6,5,7,3,2)}
+  )){
+    $ringOutput=Join-Path $dir ('observed-'+$case.Mode+'.dipxml')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $ringSource -OutputPath $ringOutput -SourceMode Shapes -PriorityDirection $case.Mode -RadialRotation $case.Rotation -StartAngle 45 -RadialRingTolerance 0.05 -DisableAutoAssignNet
+    if($LASTEXITCODE -ne 0){throw "Observed ring import failed: $($case.Mode)"}
+    [xml]$ringResult=Get-Content -LiteralPath $ringOutput -Raw
+    $newRings=@($ringResult.SelectNodes('/Source/Board/CopperPours/CopperPour') | Where-Object {$_.GetAttribute('Id') -ne '0'})
+    $actual=@($newRings | Sort-Object {[int]$_.GetAttribute('Priority')} | ForEach-Object {[int]$_.GetAttribute('Id')})
+    if(($actual -join ',') -cne ($case.Expected -join ',')){throw "Observed ring order incorrect: $($actual -join ',')"}
+    foreach($node in $newRings){
+      $xy=$ringCenters[[int]$node.GetAttribute('Id')-1]
+      $points=$node.SelectNodes('Points/Point')
+      if($points.Count -ne 4){throw 'Ring ordering changed point count'}
+      for($v=0;$v -lt 4;$v++){
+        $ex=$xy[0]+@(-0.125,0.125,0.125,-0.125)[$v]
+        $ey=$xy[1]+@(-0.125,-0.125,0.125,0.125)[$v]
+        if([Math]::Abs([double]$points[$v].GetAttribute('X')-$ex) -gt 1e-8 -or [Math]::Abs([double]$points[$v].GetAttribute('Y')-$ey) -gt 1e-8){throw 'Ring ordering changed geometry'}
+      }
+    }
+    if((Get-FileHash $ringSource).Hash -ne $ringHash -or (Get-FileHash $target).Hash -ne $targetHash){throw 'Ring ordering modified input'}
+  }
+  Write-Host 'PASS: observed ring ordering, arbitrary start and geometry preservation'
+
   # Coordinate regression: scale about a nonzero source origin, then align and offset.
   $ct=Join-Path $dir 'coordinate-target.dipxml'
   $cs=Join-Path $dir 'coordinate-source.dipxml'
