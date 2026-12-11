@@ -497,6 +497,24 @@ function Get-CoordinateTransform {
 
 <#
 .SYNOPSIS
+    Fingerprint the exact candidate IDs, layers and ordered geometry for arrangement replay.
+#>
+function Get-PriorityGeometryFingerprint {
+  param($Candidates)
+  $builder=New-Object Text.StringBuilder
+  foreach ($candidate in @($Candidates | Sort-Object PourId)) {
+    [void]$builder.AppendLine(([string]$candidate.PourId))
+    [void]$builder.AppendLine($candidate.Node.GetAttribute('Lay'))
+    $points=$candidate.Node.SelectSingleNode('./Points')
+    if ($null -eq $points) {throw 'Priority candidate has no points.'}
+    [void]$builder.AppendLine((Canonical $points))
+  }
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try {return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($builder.ToString())))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()}
+}
+
+<#
+.SYNOPSIS
     Assign deterministic sequential priorities to the supplied copper pours.
 .DESCRIPTION
     Sort by bounding-box center or polar coordinates. Radial modes group by
@@ -644,7 +662,8 @@ function Set-SequentialPourPriority {
   if ($PriorityArrangementPath) {
     # Explicit order must cover every candidate exactly once; never accept a partial or stale list.
     $arrangement=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText([IO.Path]::GetFullPath($PriorityArrangementPath)))
-    if ($arrangement.SchemaVersion -ne 1) {throw 'Unsupported priority arrangement schema.'}
+    if ($arrangement.SchemaVersion -ne 2) {throw 'Unsupported priority arrangement schema; generate a fresh preview.'}
+    if ($arrangement.GeometryFingerprint -cne (Get-PriorityGeometryFingerprint -Candidates $priorityCandidates)) {throw 'Priority arrangement geometry changed since preview.'}
     $byId=@{}
     foreach ($candidate in $priorityCandidates) {
       $key=[string]$candidate.PourId
@@ -708,7 +727,7 @@ function Write-PriorityPreview([System.Xml.XmlDocument]$Board,[object[]]$Candida
   })
   $polarCandidate=@($Candidates | Where-Object {$_.PSObject.Properties['ReferenceX']} | Select-Object -First 1)
   $guides=if ($polarCandidate.Count) {@{CenterX=$polarCandidate[0].ReferenceX;CenterY=$polarCandidate[0].ReferenceY;StartAngle=$polarCandidate[0].ClockStart;AngularStep=$AngularStep;Direction=$PriorityDirection;Rotation=$RadialRotation}} else {$null}
-  $snapshot=[ordered]@{SchemaVersion=1;Guides=$guides;Units=Get-DocumentUnit $Board;TopLayer=$layers.Top;BottomLayer=$layers.Bottom;Outline=$outline;Components=$components;Pads=$pads;Pours=$pours;PadCoverage='GENA-eligible pads only; unsupported surfaces are approximate markers'}
+  $snapshot=[ordered]@{SchemaVersion=1;GeometryFingerprint=(Get-PriorityGeometryFingerprint -Candidates $Candidates);Guides=$guides;Units=Get-DocumentUnit $Board;TopLayer=$layers.Top;BottomLayer=$layers.Bottom;Outline=$outline;Components=$components;Pads=$pads;Pours=$pours;PadCoverage='GENA-eligible pads only; unsupported surfaces are approximate markers'}
   $full=[IO.Path]::GetFullPath($Path)
   $json=ConvertTo-Json -InputObject $snapshot -Depth 12 -Compress
   $stream=[IO.File]::Open($full,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
