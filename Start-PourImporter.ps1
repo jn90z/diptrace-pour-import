@@ -509,7 +509,7 @@ function New-PadPreferenceDialog([Drawing.Font]$Font,[object[]]$Options) {
 .SYNOPSIS
     Read the selected pad options, including selections hidden by the filter.
 #>
-function Get-PadPreferenceSelections($Dialog) {
+function Get-PadPreferenceSelection($Dialog) {
   [void]$Dialog.Grid.EndEdit()
   foreach ($row in $Dialog.Grid.Rows) {
     switch ($row.Cells[$Dialog.PreferenceColumn.Index].Value) {
@@ -524,7 +524,7 @@ function Get-PadPreferenceSelections($Dialog) {
 .DESCRIPTION
     Discover model-space layers without modifying the source. Return null on cancellation; worker allocation remains automatic.
 #>
-function Get-DxfImportOptions([string]$Path) {
+function Get-DxfImportOption([string]$Path) {
   if (-not ('DxfLayerReader' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
@@ -728,7 +728,7 @@ $run.Add_Click({
       if ($auto.Checked -and $replaceNets.Checked) {$argsList+='-ReplaceExistingNets'}
     } else {
       if ([IO.Path]::GetExtension($fields['Source'].Text) -ieq '.dxf') {
-        $dxfOptions=Get-DxfImportOptions $fields['Source'].Text
+        $dxfOptions=Get-DxfImportOption $fields['Source'].Text
         if ($null -eq $dxfOptions) {return}
         if (-not ('DxfInspectorSession' -as [type])) {
           Add-Type -ReferencedAssemblies @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll') -TypeDefinition @'
@@ -1950,7 +1950,7 @@ public sealed class DxfInspectorDialog : Form {
             Update-LogView
             return
           }
-          $selections=@(Get-PadPreferenceSelections $preferencesDialog)
+          $selections=@(Get-PadPreferenceSelection $preferencesDialog)
         } finally {$preferencesDialog.Form.Dispose()}
         if ($selections.Count) {
           $preferencesPath=[IO.Path]::GetTempFileName()
