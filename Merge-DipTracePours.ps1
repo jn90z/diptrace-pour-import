@@ -87,6 +87,7 @@ param(
   [Parameter(ParameterSetName='Import')][switch]$AllowUnsafeAlignment,
   [Parameter(ParameterSetName='Import')][switch]$AllowUnitConversion,
   [switch]$AnalyzeOnly,
+  [string]$PriorityPreviewPath,
   [switch]$WriteReviewCsv,
   [Parameter(ParameterSetName='Import')][ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
   [switch]$AutoAssignNet,
@@ -101,6 +102,7 @@ if (-not $PSBoundParameters.ContainsKey('AutoAssignNet')) {$AutoAssignNet = [swi
 if (-not $PSBoundParameters.ContainsKey('SequentialPriority')) {$SequentialPriority = [switch]$true}
 if ($DisableAutoAssignNet) {$AutoAssignNet = $false}
 if ($DisableSequentialPriority) {$SequentialPriority = $false}
+if ($PriorityPreviewPath -and (-not $AnalyzeOnly -or -not $SequentialPriority)) {throw 'PriorityPreviewPath requires AnalyzeOnly and sequential priorities.'}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $culture = [System.Globalization.CultureInfo]::InvariantCulture
@@ -634,6 +636,51 @@ function Set-SequentialPourPriority {
     if ($existingPriorities.ContainsKey([string]$sequence)) {Report "WARNING priority $sequence also used by an existing pour; verify fill order in DipTrace."}
     $sequence+=$PriorityIncrement
   }
+}
+
+<#
+.SYNOPSIS
+    Write the exact in-memory priority plan and read-only board geometry for an inspector.
+.DESCRIPTION
+    Called only during analysis. The JSON contains no library XML or raw source
+    paths. Pad markers reuse the existing GENA coordinate transforms; unsupported
+    or electrically ineligible pads are not represented in this first snapshot.
+    Component markers are placement origins, not physical body outlines.
+#>
+function Write-PriorityPreview([System.Xml.XmlDocument]$Board,[object[]]$Candidates,[string]$Path) {
+  $layers=Get-CopperLayerTable $Board
+  $candidateMap=@{}
+  foreach ($candidate in $Candidates) {$candidateMap[[string]$candidate.PourId]=$candidate}
+  $outline=@(foreach ($point in $Board.SelectNodes('/Source/Board/BoardOutline/Points/Point')) {
+    @{X=[double]::Parse($point.GetAttribute('X'),$culture);Y=[double]::Parse($point.GetAttribute('Y'),$culture);Arc=($point.GetAttribute('Arc') -eq 'Y')}
+  })
+  $components=@(foreach ($component in $Board.SelectNodes('/Source/Board/Components/Component')) {
+    $ref=$component.SelectSingleNode('./RefDes')
+    $angle=if ($component.HasAttribute('Angle')) {[double]::Parse($component.GetAttribute('Angle'),$culture)} else {0}
+    @{Id=$component.GetAttribute('Id');RefDes=$(if ($ref) {$ref.InnerText} else {''});Side=$component.GetAttribute('Side');X=[double]::Parse($component.GetAttribute('X'),$culture);Y=[double]::Parse($component.GetAttribute('Y'),$culture);Angle=$angle}
+  })
+  $padEvidence=Get-PadEvidence $Board $layers
+  $pads=@(foreach ($key in @($padEvidence.Keys | Sort-Object)) {
+    $pad=$padEvidence[$key];$surface=$pad.Surface
+    $shape=if ($surface) {$surface.Shape} else {'Unknown'}
+    @{Key=$key;RefDes=$pad.RefDes;PadId=$pad.PadId;Net=$pad.Name;Layers=@($pad.Layers);X=$pad.X;Y=$pad.Y;CopperX=$(if ($surface) {$pad.X+$surface.DeltaX} else {$pad.X});CopperY=$(if ($surface) {$pad.Y+$surface.DeltaY} else {$pad.Y});Shape=$shape;Width=$(if ($surface) {$surface.W} else {0});Height=$(if ($surface) {$surface.H} else {0});Angle=$(if ($surface) {$surface.Angle} else {0});Approximate=($shape -notin @('Rectangle','Ellipse','Obround') -or ($surface -and $surface.CoverageTemplate.HasTerminals))}
+  })
+  $pours=@(foreach ($pour in $Board.SelectNodes('/Source/Board/CopperPours/CopperPour')) {
+    $id=$pour.GetAttribute('Id');$candidate=$candidateMap[$id]
+    $points=@(foreach ($point in $pour.SelectNodes('./Points/Point')) {
+      @{X=[double]::Parse($point.GetAttribute('X'),$culture);Y=[double]::Parse($point.GetAttribute('Y'),$culture);Arc=($point.GetAttribute('Arc') -eq 'Y')}
+    })
+    @{Id=$id;Layer=$pour.GetAttribute('Lay');NetId=$pour.GetAttribute('NetId');Candidate=($null -ne $candidate);OriginalPriority=$(if ($candidate) {$candidate.OldPriority} else {$pour.GetAttribute('Priority')});ProposedPriority=$pour.GetAttribute('Priority');Points=$points;CenterX=$(if ($candidate) {$candidate.X} else {$null});CenterY=$(if ($candidate) {$candidate.Y} else {$null});Ring=$(if ($candidate -and $candidate.PSObject.Properties['Band']) {$candidate.Band} else {$null});SweepAngle=$(if ($candidate -and $candidate.PSObject.Properties['Angle']) {$candidate.Angle} else {$null})}
+  })
+  $snapshot=[ordered]@{SchemaVersion=1;Units=Get-DocumentUnit $Board;TopLayer=$layers.Top;BottomLayer=$layers.Bottom;Outline=$outline;Components=$components;Pads=$pads;Pours=$pours;PadCoverage='GENA-eligible pads only; unsupported surfaces are approximate markers'}
+  $full=[IO.Path]::GetFullPath($Path)
+  $json=ConvertTo-Json -InputObject $snapshot -Depth 12 -Compress
+  $stream=[IO.File]::Open($full,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+  try {
+    $writer=New-Object IO.StreamWriter($stream,(New-Object Text.UTF8Encoding($false)))
+    try {$writer.Write($json)} finally {$writer.Dispose()}
+  } finally {$stream.Dispose()}
+  Report "Priority preview JSON: pours=$($pours.Count); components=$($components.Count); pads=$($pads.Count)"
 }
 
 <#
@@ -2633,7 +2680,10 @@ function Update-BoardCopperPourSet {
   if ($discardPackedFill) {Report 'The PCB-wide compressed fill cache was cleared. Repour all copper layers in DipTrace.'}
   elseif ($fillsInvalidated -gt 0) {Report 'Repour affected copper layers in DipTrace before running DRC.'}
   if ($ReviewCsv) {Write-PourReviewCsv $OutputPath $reviewRows}
-  if ($Analyze) {Report 'ANALYSIS COMPLETE: no PCB exported';return}
+  if ($Analyze) {
+    if ($PriorityPreviewPath) {Write-PriorityPreview -Board $Board -Candidates $candidates -Path $PriorityPreviewPath}
+    Report 'ANALYSIS COMPLETE: no PCB exported';return
+  }
 
   $expectedPours=Canonical $container
   $expectedCache=if ($packedFill -and -not $discardPackedFill) {Canonical $packedFill}
@@ -3886,7 +3936,13 @@ foreach ($entry in $reviewList) {Report "  $entry"}
 if ($WriteReviewCsv) {Write-PourReviewCsv $outputFull $reviewRows}
 Report ('PERF summary ms={0:F1}; reporting cumulative ms={1:F1}' -f $phase.Elapsed.TotalMilliseconds,$reportMilliseconds)
 $phase.Restart()
-if ($AnalyzeOnly) { Report "ANALYSIS COMPLETE: no PCB exported; elapsed=$($timer.Elapsed.TotalSeconds) seconds"; return }
+if ($AnalyzeOnly) {
+  if ($PriorityPreviewPath) {
+    if ($invalid -gt 0) {throw "Cannot preview: $invalid invalid source items."}
+    Write-PriorityPreview -Board $target -Candidates @($priorityCandidates.ToArray()) -Path $PriorityPreviewPath
+  }
+  Report "ANALYSIS COMPLETE: no PCB exported; elapsed=$($timer.Elapsed.TotalSeconds) seconds"; return
+}
 if ($invalid -gt 0) { throw "Merge aborted: $invalid source items failed. No output created; review log." }
 if ($added -eq 0) { throw "Nothing to merge (duplicates=$skipped; unsupported=$invalid). No output created." }
 # Source geometry is no longer needed after conversion and priority reporting.
