@@ -184,7 +184,7 @@ function Get-PadOptionCatalog([System.Xml.XmlDocument]$Document) {
     Reject unknown or repeated option keys before processing any pour. The keys
     include the part and displayed pad identity so row ordering cannot misapply a selection.
 #>
-function Read-PadPreferenceWeights([string]$Path,[System.Xml.XmlDocument]$Document) {
+function Read-PadPreferenceWeightMap([string]$Path,[System.Xml.XmlDocument]$Document) {
   $json=[IO.File]::ReadAllText([IO.Path]::GetFullPath($Path)).Trim()
   if (-not $json.StartsWith('[') -or -not $json.EndsWith(']')) {throw 'Pad preferences must be a JSON array.'}
   $selected=ConvertFrom-Json -InputObject $json -ErrorAction Stop
@@ -378,7 +378,7 @@ function Get-BoardNetMembership([System.Xml.XmlDocument]$Document) {
     Hashtable keyed by source net ID, with the destination net ID and name.
     Nets with no placed pad membership are left for geometric inference.
 #>
-function Get-VerifiedSourceNets([System.Xml.XmlDocument]$Source,[System.Xml.XmlDocument]$Target) {
+function Get-VerifiedSourceNetMap([System.Xml.XmlDocument]$Source,[System.Xml.XmlDocument]$Target) {
   $sourceNets=Get-BoardNetMembership $Source
   $verified=@{}
   if ($sourceNets.Count -eq 0) {return $verified}
@@ -1775,7 +1775,7 @@ function Get-NearbyEvidence($index,$xs,$ys) {
 .PARAMETER IncludeRoutes
     Index routes for geometric net inference. Alignment only needs pad indexes.
 #>
-function New-LayerEvidenceIndexes($Pads,$Routes,$Layers,[switch]$IncludeRoutes) {
+function New-LayerEvidenceIndex($Pads,$Routes,$Layers,[switch]$IncludeRoutes) {
   $indexes=@{}
   foreach ($layerId in $Layers) {
     $layerPads=@($Pads.Values | Where-Object {$layerId -in $_.Layers})
@@ -2448,7 +2448,7 @@ function New-PourPriorityCandidate([System.Xml.XmlElement]$Pour,[int]$PourId) {
     Replacing a valid stored net requires explicit selection. Invalidate affected
     fill caches so DipTrace can repour in the new order.
 #>
-function Update-BoardCopperPours {
+function Update-BoardCopperPourSet {
   param(
     [System.Xml.XmlDocument]$Board,
     [string]$OutputPath,
@@ -2522,7 +2522,7 @@ function Update-BoardCopperPours {
       Report 'Net assignment algorithm: Geometric Evidence Net Assignment v2.0 (outer copper layers)'
       $pads=Get-PadEvidence $Board $copperLayers
       $layers=@($activeLayers | ForEach-Object {$_})
-      $script:layerEvidence=New-LayerEvidenceIndexes $pads @(Get-RouteEvidence $Board $pads $layers) $layers -IncludeRoutes
+      $script:layerEvidence=New-LayerEvidenceIndex $pads @(Get-RouteEvidence $Board $pads $layers) $layers -IncludeRoutes
     }
     # Bound retained job memory; prepare and evaluate a window before scoring.
     $prepared=@{}
@@ -2619,7 +2619,7 @@ $target=Read-DipXml $targetFull
 $targetLoadMs=$initStage.Elapsed.TotalMilliseconds
 $padWeights=@{}
 if ($AutoAssignNet -and $PadPreferencesPath) {
-  $padWeights=Read-PadPreferenceWeights $PadPreferencesPath $target
+  $padWeights=Read-PadPreferenceWeightMap $PadPreferencesPath $target
   Report "Pad preferences applied to $($padWeights.Count) placed pads for geometric net assignment."
 }
 $initStage.Restart()
@@ -2631,7 +2631,7 @@ if ($updating) {
       StartAngle=$StartAngle; RadialRotation=$RadialRotation; RadialBands=$RadialBands
     }
   }
-  Update-BoardCopperPours -Board $target -OutputPath $outputFull -BaselineFingerprint $baselineFingerprint `
+  Update-BoardCopperPourSet -Board $target -OutputPath $outputFull -BaselineFingerprint $baselineFingerprint `
     -PriorityOptions $priorityOptions -AssignNets:$AutoAssignNet -ReplaceNets:$ReplaceExistingNets -Analyze:$AnalyzeOnly -ReviewCsv:$WriteReviewCsv
   return
 }
@@ -3550,7 +3550,7 @@ foreach ($p in @($targetPours.SelectNodes('./CopperPour'))) { [void]$existing.Ad
 $sourcePours=@($source.SelectNodes('/Source/Board/CopperPours/CopperPour'))
 $sourceShapes=@($source.SelectNodes('/Source/Board/Shapes/Shape'))
 if ($SourceMode -eq 'Auto') { if ($sourcePours.Count -gt 0) { $SourceMode='Pours' } else { $SourceMode='Shapes' } }
-$verifiedSourceNets=if ($AutoAssignNet -and $SourceMode -eq 'Pours') {Get-VerifiedSourceNets $source $target} else {@{}}
+$verifiedSourceNets=if ($AutoAssignNet -and $SourceMode -eq 'Pours') {Get-VerifiedSourceNetMap $source $target} else {@{}}
 $items=@(if ($SourceMode -eq 'Pours') { $sourcePours } else {
   $sourceShapes | Where-Object {$_.GetAttribute('Layer') -in @('Signal/Plane','3')}
 })
@@ -3584,7 +3584,7 @@ if ($needsRouteEvidence) {
   Report "Route evidence records: $($routes.Count)"
 }
 $initStage.Restart()
-$script:layerEvidence=New-LayerEvidenceIndexes $evidence $routes $targetLayers.Outer -IncludeRoutes:$needsRouteEvidence
+$script:layerEvidence=New-LayerEvidenceIndex $evidence $routes $targetLayers.Outer -IncludeRoutes:$needsRouteEvidence
 $indexBuildMs=$initStage.Elapsed.TotalMilliseconds
 Report "Spatial bounds index active: $script:compiledGeometry"
 $initStage.Restart()
