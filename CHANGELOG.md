@@ -1,24 +1,25 @@
 # Changelog
 
-## Unreleased - v1.5.0 development
+## v1.5.0
 
 ### Added
-- Native ASCII DXF import with model-space layer selection, explicit units and independent destination copper side.
-- Interactive Geometry Inspector with original/repaired overlay, zoom, pan, contour selection, diagnostics, selected repair, bulk repair and reset.
-- Bounded concurrent DXF contour processing and cooperative cancellation for repair operations.
-- Staged repaired DXF export with round-trip coordinate verification and no overwrite.
-- Explicit opt-in for intersecting outline warnings; invalid rings and detected nesting remain blocking.
+- Native ASCII DXF import with automatic layer suggestions, explicit unit selection for unitless drawings and independent destination copper side.
+- Interactive DXF Geometry Inspector with overlay, zoom, pan, contour diagnostics, selected/bulk repair, reset and repaired DXF export.
+- Integrated Pour Priority Inspector with board, pours, eligible pads, component origins, layer filtering, manual ordering and approved export.
+- Custom radial center, Clock and Cartesian angle conventions, arbitrary start angles, directed sweeps, angular sectors, observed rings, fixed radial spacing and configurable priority increments.
+- Existing-pour angular/radius filters and geometry-fingerprint-protected arrangement replay.
+- Bounded concurrent DXF and GENA evidence analysis with ordered XML mutation.
 
 ### Improved
-- Adaptive bulge tessellation, bounded endpoint normalization and redundant terminal boundary repair.
-- Layer-wide conflict reporting and modal cancellation handling.
-- Synthetic regression coverage for repair, export, intersection consent and worker determinism.
+- Legacy DXF compatibility: recognize copper-layer aliases, require explicit units when unspecified, and ignore known drawing annotations without accepting unsupported copper geometry.
+- Simplified main Start workflow; sequential priorities automatically open the Priority Inspector.
+- Dedicated navigation rows, default GUI allowance for intersecting outlines, and visible +10/+20 point preference labels.
+- Conservative contour repair, adaptive bulge tessellation and verified export, with unchanged invalid-ring and nesting safeguards.
+- Regression coverage for priority ordering, filtering, stale arrangements, canvas compilation/rendering and packaging.
 
-- Bounded concurrent GENA evidence evaluation and ordered pour scheduling for import and update operations.
-
-### Pending release gates
-- Final regression, release candidate packaging and DipTrace repour/DRC verification. Additional concurrency optimization is outside the v1.5.0 release scope.
-- Initial inspector hands-on testing completed; expanded synthetic regression passed. Production fixtures and raw logs are not distributed.
+### Validation
+- Representative real-board exports tested; final release requires successful CI at the promoted revision.
+- Inspect flagged nets, repour and run DipTrace DRC before manufacturing. Proprietary test files are not distributed.
 
 ## v1.4.0
 
