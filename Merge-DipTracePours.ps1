@@ -76,6 +76,9 @@ param(
   [double]$PriorityCenterY=0,
   [ValidateRange(0,1e9)][double]$RadialSpacing=0,
   [ValidateRange(0,360)][double]$AngularStep=0,
+  [ValidateRange(0,360)][double]$PrioritySweep=360,
+  [ValidateRange(-1,1e9)][double]$ReferenceRadius=-1,
+  [ValidateRange(0,1e9)][double]$ReferenceRadiusTolerance=0.01,
   [ValidateSet('Clockwise','Counterclockwise')][string]$RadialRotation='Clockwise',
   [ValidateRange(-360,360)][double]$StartAngle=0,
   [ValidateSet('Clock','Cartesian')][string]$PriorityAngleConvention='Clock',
@@ -98,6 +101,10 @@ param(
   [Parameter(ParameterSetName='Update')][switch]$ReplaceExistingNets
 )
 $updating=$PSCmdlet.ParameterSetName -eq 'Update'
+if ($PrioritySweep -lt 360 -or $ReferenceRadius -ge 0) {
+  if (-not $updating) {throw 'Priority range filtering is supported only for existing-pour updates.'}
+  if ($PriorityDirection -in @('LeftToRight','RightToLeft')) {throw 'Priority range filtering requires a polar ordering mode.'}
+}
 if ($updating -and -not $UpdateExistingPours) {throw 'Enable UpdateExistingPours to update this PCB.'}
 # Preserve default-on behavior, including explicit -AutoAssignNet:$false.
 if (-not $PSBoundParameters.ContainsKey('AutoAssignNet')) {$AutoAssignNet = [switch]$true}
@@ -574,6 +581,9 @@ function Set-SequentialPourPriority {
     [double]$PriorityCenterY=0,
     [double]$RadialSpacing=0,
     [double]$AngularStep=0,
+    [double]$PrioritySweep=360,
+    [double]$ReferenceRadius=-1,
+    [double]$ReferenceRadiusTolerance=0.01,
     $origin,
     $sourceOrigin,
     $outline,
@@ -659,13 +669,29 @@ function Set-SequentialPourPriority {
     }
   }
 
+  # Filter only after calculating the original ring/sweep geometry. Excluded
+  # pours retain their original priority; their priorities remain reserved.
+  $selected=@($ordered | Where-Object {
+    ($PrioritySweep -ge 360 -or $_.Angle -le $PrioritySweep+1e-9) -and
+    ($ReferenceRadius -lt 0 -or [Math]::Abs($_.Radius-$ReferenceRadius) -le $ReferenceRadiusTolerance+1e-9)
+  })
+  $selectedIds=@{}
+  foreach ($candidate in $selected) {$selectedIds[[string]$candidate.PourId]=$true}
+  foreach ($candidate in $priorityCandidates) {
+    $included=$selectedIds.ContainsKey([string]$candidate.PourId)
+    $candidate | Add-Member -NotePropertyName PrioritySelected -NotePropertyValue $included -Force
+    if (-not $included) {$existingPriorities[$candidate.Node.GetAttribute('Priority')]=$true}
+  }
+  $ordered=$selected
+  if ($priorityCandidates.Count -gt 0 -and $ordered.Count -eq 0) {throw 'No pours match the selected priority range.'}
+  Report "Priority range selected=$($ordered.Count); excluded=$($priorityCandidates.Count-$ordered.Count)"
   if ($PriorityArrangementPath) {
     # Explicit order must cover every candidate exactly once; never accept a partial or stale list.
     $arrangement=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText([IO.Path]::GetFullPath($PriorityArrangementPath)))
     if ($arrangement.SchemaVersion -ne 2) {throw 'Unsupported priority arrangement schema; generate a fresh preview.'}
     if ($arrangement.GeometryFingerprint -cne (Get-PriorityGeometryFingerprint -Candidates $priorityCandidates)) {throw 'Priority arrangement geometry changed since preview.'}
     $byId=@{}
-    foreach ($candidate in $priorityCandidates) {
+    foreach ($candidate in $ordered) {
       $key=[string]$candidate.PourId
       if ($byId.ContainsKey($key)) {throw 'Duplicate candidate pour ID.'}
       $byId[$key]=$candidate
@@ -723,11 +749,11 @@ function Write-PriorityPreview([System.Xml.XmlDocument]$Board,[object[]]$Candida
     $points=@(foreach ($point in $pour.SelectNodes('./Points/Point')) {
       @{X=[double]::Parse($point.GetAttribute('X'),$culture);Y=[double]::Parse($point.GetAttribute('Y'),$culture);Arc=($point.GetAttribute('Arc') -eq 'Y')}
     })
-    @{Id=$id;Layer=$pour.GetAttribute('Lay');NetId=$pour.GetAttribute('NetId');Candidate=($null -ne $candidate);OriginalPriority=$(if ($candidate) {$candidate.OldPriority} else {$pour.GetAttribute('Priority')});ProposedPriority=$pour.GetAttribute('Priority');Points=$points;CenterX=$(if ($candidate) {$candidate.X} else {$null});CenterY=$(if ($candidate) {$candidate.Y} else {$null});Ring=$(if ($candidate -and $candidate.PSObject.Properties['Band']) {$candidate.Band} else {$null});SweepAngle=$(if ($candidate -and $candidate.PSObject.Properties['Angle']) {$candidate.Angle} else {$null});Radius=$(if ($candidate -and $candidate.PSObject.Properties['Radius']) {$candidate.Radius} else {$null})}
+    @{Id=$id;Layer=$pour.GetAttribute('Lay');NetId=$pour.GetAttribute('NetId');Candidate=($null -ne $candidate -and $candidate.PrioritySelected);OriginalPriority=$(if ($candidate) {$candidate.OldPriority} else {$pour.GetAttribute('Priority')});ProposedPriority=$pour.GetAttribute('Priority');Points=$points;CenterX=$(if ($candidate) {$candidate.X} else {$null});CenterY=$(if ($candidate) {$candidate.Y} else {$null});Ring=$(if ($candidate -and $candidate.PSObject.Properties['Band']) {$candidate.Band} else {$null});SweepAngle=$(if ($candidate -and $candidate.PSObject.Properties['Angle']) {$candidate.Angle} else {$null});Radius=$(if ($candidate -and $candidate.PSObject.Properties['Radius']) {$candidate.Radius} else {$null})}
   })
   $polarCandidate=@($Candidates | Where-Object {$_.PSObject.Properties['ReferenceX']} | Select-Object -First 1)
-  $guides=if ($polarCandidate.Count) {@{CenterX=$polarCandidate[0].ReferenceX;CenterY=$polarCandidate[0].ReferenceY;StartAngle=$polarCandidate[0].ClockStart;AngularStep=$AngularStep;Direction=$PriorityDirection;Rotation=$RadialRotation}} else {$null}
-  $settings=[ordered]@{PriorityStart=$PriorityStart;PriorityIncrement=$PriorityIncrement;PriorityDirection=$PriorityDirection;CircularCenter=$CircularCenter;PriorityCenterX=$PriorityCenterX;PriorityCenterY=$PriorityCenterY;StartAngle=$StartAngle;PriorityAngleConvention=$PriorityAngleConvention;RadialRotation=$RadialRotation;RadialBands=$RadialBands;RadialRingTolerance=$RadialRingTolerance;RadialSpacing=$RadialSpacing;AngularStep=$AngularStep}
+  $guides=if ($polarCandidate.Count) {@{CenterX=$polarCandidate[0].ReferenceX;CenterY=$polarCandidate[0].ReferenceY;StartAngle=$polarCandidate[0].ClockStart;AngularStep=$AngularStep;Sweep=$PrioritySweep;ReferenceRadius=$ReferenceRadius;ReferenceRadiusTolerance=$ReferenceRadiusTolerance;Direction=$PriorityDirection;Rotation=$RadialRotation}} else {$null}
+  $settings=[ordered]@{PriorityStart=$PriorityStart;PriorityIncrement=$PriorityIncrement;PriorityDirection=$PriorityDirection;CircularCenter=$CircularCenter;PriorityCenterX=$PriorityCenterX;PriorityCenterY=$PriorityCenterY;StartAngle=$StartAngle;PriorityAngleConvention=$PriorityAngleConvention;RadialRotation=$RadialRotation;RadialBands=$RadialBands;RadialRingTolerance=$RadialRingTolerance;RadialSpacing=$RadialSpacing;AngularStep=$AngularStep;PrioritySweep=$PrioritySweep;ReferenceRadius=$ReferenceRadius;ReferenceRadiusTolerance=$ReferenceRadiusTolerance}
   $snapshot=[ordered]@{SchemaVersion=1;Settings=$settings;GeometryFingerprint=(Get-PriorityGeometryFingerprint -Candidates $Candidates);Guides=$guides;Units=Get-DocumentUnit $Board;TopLayer=$layers.Top;BottomLayer=$layers.Bottom;Outline=$outline;Components=$components;Pads=$pads;Pours=$pours;PadCoverage='GENA-eligible pads only; unsupported surfaces are approximate markers'}
   $full=[IO.Path]::GetFullPath($Path)
   $json=ConvertTo-Json -InputObject $snapshot -Depth 12 -Compress
@@ -2771,7 +2797,7 @@ if ($updating) {
   $priorityOptions=if ($SequentialPriority) {
     @{
       PriorityStart=$PriorityStart; PriorityIncrement=$PriorityIncrement; PriorityArrangementPath=$PriorityArrangementPath; PriorityDirection=$PriorityDirection; CircularCenter=$CircularCenter
-      StartAngle=$StartAngle; PriorityAngleConvention=$PriorityAngleConvention; RadialRotation=$RadialRotation; RadialBands=$RadialBands; RadialRingTolerance=$RadialRingTolerance; PriorityCenterX=$PriorityCenterX; PriorityCenterY=$PriorityCenterY; RadialSpacing=$RadialSpacing; AngularStep=$AngularStep
+      StartAngle=$StartAngle; PriorityAngleConvention=$PriorityAngleConvention; RadialRotation=$RadialRotation; RadialBands=$RadialBands; RadialRingTolerance=$RadialRingTolerance; PriorityCenterX=$PriorityCenterX; PriorityCenterY=$PriorityCenterY; RadialSpacing=$RadialSpacing; AngularStep=$AngularStep; PrioritySweep=$PrioritySweep; ReferenceRadius=$ReferenceRadius; ReferenceRadiusTolerance=$ReferenceRadiusTolerance
     }
   }
   Update-BoardCopperPourSet -Board $target -OutputPath $outputFull -BaselineFingerprint $baselineFingerprint `
@@ -3978,7 +4004,7 @@ $phase.Restart()
 if ($SequentialPriority) {
   Set-SequentialPourPriority -priorityCandidates $priorityCandidates -PriorityStart $PriorityStart -PriorityIncrement $PriorityIncrement -PriorityArrangementPath $PriorityArrangementPath `
     -PriorityDirection $PriorityDirection -CircularCenter $CircularCenter -StartAngle $StartAngle -PriorityAngleConvention $PriorityAngleConvention `
-    -RadialRotation $RadialRotation -RadialBands $RadialBands -RadialRingTolerance $RadialRingTolerance -PriorityCenterX $PriorityCenterX -PriorityCenterY $PriorityCenterY -RadialSpacing $RadialSpacing -AngularStep $AngularStep -origin $to -sourceOrigin $so `
+    -RadialRotation $RadialRotation -RadialBands $RadialBands -RadialRingTolerance $RadialRingTolerance -PriorityCenterX $PriorityCenterX -PriorityCenterY $PriorityCenterY -RadialSpacing $RadialSpacing -AngularStep $AngularStep -PrioritySweep $PrioritySweep -ReferenceRadius $ReferenceRadius -ReferenceRadiusTolerance $ReferenceRadiusTolerance -origin $to -sourceOrigin $so `
     -outline $outlinePoints -bx $obx -by $oby -CoordinateAlignment $CoordinateAlignment `
     -existingPriorities $existingPriorities -culture $culture
 }
