@@ -165,12 +165,15 @@ jobs:
           if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
           if ($unreviewedWarnings.Count) { throw 'Static analysis reported unreviewed warnings.' }
       - name: Assemble release candidate ZIP
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/geometry-inspector'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/geometry-inspector' || github.ref == 'refs/heads/feature/radial-priority-assignment'
         id: package
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:GITHUB_REF -eq 'refs/heads/feature/geometry-inspector') {
+          if ($env:GITHUB_REF -eq 'refs/heads/feature/radial-priority-assignment') {
+            # Experimental test artifact only; neither tag nor publish a release.
+            $artifact = "DipTrace-PourImporter-radial-preview-" + $env:GITHUB_SHA.Substring(0,12)
+          } elseif ($env:GITHUB_REF -eq 'refs/heads/feature/geometry-inspector') {
             # Test artifact only: do not change the stable release version.
             $artifact = "DipTrace-PourImporter-v1.5.0-rc.1-" + $env:GITHUB_SHA.Substring(0,12)
           } else {
@@ -206,7 +209,7 @@ jobs:
           "$hash  $zipName" | Set-Content -Encoding Ascii "$zip.sha256"
           @("artifact=$artifact", "archive=$zip", "checksum=$zip.sha256") | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Upload verified candidate package
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/geometry-inspector'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/geometry-inspector' || github.ref == 'refs/heads/feature/radial-priority-assignment'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.artifact }}
