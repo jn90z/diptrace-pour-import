@@ -341,11 +341,6 @@ $verboseBox.Text='Verbose logging';
 $verboseBox.Location=New-Object Drawing.Point(480,682);
 $verboseBox.AutoSize=$true;
 $form.Controls.Add($verboseBox)
-$priorityView=New-Object Windows.Forms.CheckBox
-$priorityView.Text='Priority viewer'
-$priorityView.Location=New-Object Drawing.Point(620,682)
-$priorityView.AutoSize=$true
-$form.Controls.Add($priorityView)
 $progress=New-Object Windows.Forms.ProgressBar;
 $progress.Location=New-Object Drawing.Point(18,722);
 $progress.Size=New-Object Drawing.Size(220,18);
@@ -511,8 +506,8 @@ function New-PadPreferenceDialog([Drawing.Font]$Font,[object[]]$Options) {
     $preference.HeaderText='Preference'
     $preference.ToolTipText='None uses the standard score. Favor adds up to 10 points and Strong adds up to 20 when the geometry supports the net.'
     $preference.FillWeight=78
-    $preference.MinimumWidth=104
-    $preference.Items.AddRange(@('None','Favor','Strong'))
+    $preference.MinimumWidth=142
+    $preference.Items.AddRange(@('None','Favor (+10pts)','Strong (+20pts)'))
     [void]$grid.Columns.Add($preference)
     foreach ($option in $Options) {
       $index=$grid.Rows.Add(@($option.Part,$option.Value,$option.Footprint,$option.Pad,$option.Label,$option.Example,'None'))
@@ -557,8 +552,8 @@ function Get-PadPreferenceSelection($Dialog) {
   [void]$Dialog.Grid.EndEdit()
   foreach ($row in $Dialog.Grid.Rows) {
     switch ($row.Cells[$Dialog.PreferenceColumn.Index].Value) {
-      'Favor' {[pscustomobject]@{Key=$row.Tag.Key;Weight=10}}
-      'Strong' {[pscustomobject]@{Key=$row.Tag.Key;Weight=20}}
+      'Favor (+10pts)' {[pscustomobject]@{Key=$row.Tag.Key;Weight=10}}
+      'Strong (+20pts)' {[pscustomobject]@{Key=$row.Tag.Key;Weight=20}}
     }
   }
 }
@@ -1205,9 +1200,8 @@ $run.Add_Click({
     # Capture mode before invoking the child; completion messaging must use
     # the same mode that was passed to the engine.
     $requestedAnalysis=$preview.Checked
-    $analyzeOnly=$requestedAnalysis -or $priorityView.Checked
-    if ($priorityView.Checked -and -not $seq.Checked) {throw 'Enable sequential priorities to open the priority viewer.'}
-    if ($priorityView.Checked) {
+    $analyzeOnly=$requestedAnalysis -or $seq.Checked
+    if ($seq.Checked) {
       $priorityPreviewPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-priority-'+[guid]::NewGuid().ToString('N')+'.json')
     }
     $update=$script:editingExisting
@@ -2294,6 +2288,7 @@ public sealed class DxfInspectorDialog : Form {
         closeInspector.Text="Close"; closeInspector.AutoSize=true;
         closeInspector.Click+=(s,e)=>{DialogResult=DialogResult.Cancel;Close();};
         allowOverlap.Text="Allow intersecting outlines"; allowOverlap.AutoSize=true;
+        allowOverlap.Checked=true; session.AllowBoundaryIntersections=true;
         allowOverlap.CheckedChanged+=(s,e)=>{session.AllowBoundaryIntersections=allowOverlap.Checked;RefreshState();};
         toolbar.WrapContents=true; toolbar.Height=72;
         toolbar.Controls.AddRange(new Control[]{selected,all,reset,mode,fit,export,proceed,cancel,closeInspector,allowOverlap});
@@ -2395,7 +2390,7 @@ public sealed class DxfInspectorDialog : Form {
         $inspectorPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-inspector-'+[guid]::NewGuid().ToString('N')+'.dxf')
         $session.Export($inspectorPath)
         $argsList+=@('-SourcePath',$inspectorPath,'-SourceMode','Shapes','-DxfLayer',$dxfOptions.Layer,'-DxfSide',$dxfOptions.Side,'-DxfUnits','0','-DisableDxfRepair')
-        if ($session.AllowBoundaryIntersections) {$argsList+='-AllowDxfBoundaryIntersections'; Add-LogLine 'WARNING: intersecting DXF outlines explicitly allowed; repour and run DRC.'}
+        if ($session.AllowBoundaryIntersections) {$argsList+='-AllowDxfBoundaryIntersections'; Add-LogLine 'WARNING: intersecting DXF outlines allowed by inspector setting; repour and run DRC.'}
         Add-LogLine 'Inspector geometry validated; merging staged repaired contours.'
       } else {
       $argsList+=@('-SourcePath',$fields['Source'].Text,'-SourceMode',$mode.SelectedItem.ToString())
