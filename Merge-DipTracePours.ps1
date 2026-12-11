@@ -88,6 +88,7 @@ param(
   [Parameter(ParameterSetName='Import')][switch]$AllowUnitConversion,
   [switch]$AnalyzeOnly,
   [string]$PriorityPreviewPath,
+  [string]$PriorityArrangementPath,
   [switch]$WriteReviewCsv,
   [Parameter(ParameterSetName='Import')][ValidateSet('inch','mm','mil','target')][string]$SettingsUnits='inch',
   [switch]$AutoAssignNet,
@@ -102,6 +103,7 @@ if (-not $PSBoundParameters.ContainsKey('AutoAssignNet')) {$AutoAssignNet = [swi
 if (-not $PSBoundParameters.ContainsKey('SequentialPriority')) {$SequentialPriority = [switch]$true}
 if ($DisableAutoAssignNet) {$AutoAssignNet = $false}
 if ($DisableSequentialPriority) {$SequentialPriority = $false}
+if ($PriorityArrangementPath -and -not $SequentialPriority) {throw 'PriorityArrangementPath requires sequential priorities.'}
 if ($PriorityPreviewPath -and (-not $AnalyzeOnly -or -not $SequentialPriority)) {throw 'PriorityPreviewPath requires AnalyzeOnly and sequential priorities.'}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -541,6 +543,7 @@ function Set-SequentialPourPriority {
     $priorityCandidates,
     [int]$PriorityStart,
     [int]$PriorityIncrement=1,
+    [string]$PriorityArrangementPath,
     [string]$PriorityDirection,
     [string]$CircularCenter,
     [double]$StartAngle,
@@ -627,6 +630,26 @@ function Set-SequentialPourPriority {
     }
   }
 
+  if ($PriorityArrangementPath) {
+    # Explicit order must cover every candidate exactly once; never accept a partial or stale list.
+    $arrangement=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText([IO.Path]::GetFullPath($PriorityArrangementPath)))
+    if ($arrangement.SchemaVersion -ne 1) {throw 'Unsupported priority arrangement schema.'}
+    $byId=@{}
+    foreach ($candidate in $priorityCandidates) {
+      $key=[string]$candidate.PourId
+      if ($byId.ContainsKey($key)) {throw 'Duplicate candidate pour ID.'}
+      $byId[$key]=$candidate
+    }
+    if (@($arrangement.PourIds).Count -ne $byId.Count) {throw 'Priority arrangement candidate count mismatch.'}
+    $ordered=@(foreach ($id in $arrangement.PourIds) {
+      $key=[string]$id
+      if (-not $byId.ContainsKey($key)) {throw "Invalid or repeated arrangement pour ID: $key"}
+      $candidate=$byId[$key]
+      $byId.Remove($key)
+      $candidate
+    })
+    Report 'Manual priority arrangement validated.'
+  }
   Report "Sequential priorities: start=$PriorityStart; increment=$PriorityIncrement; direction=$PriorityDirection; pours=$($ordered.Count)"
   $sequence=[long]$PriorityStart
   foreach ($candidate in $ordered) {
@@ -2714,7 +2737,7 @@ $baselineFingerprint=Get-NonPourFingerprint $target -ExcludePackedPourFill:$upda
 if ($updating) {
   $priorityOptions=if ($SequentialPriority) {
     @{
-      PriorityStart=$PriorityStart; PriorityIncrement=$PriorityIncrement; PriorityDirection=$PriorityDirection; CircularCenter=$CircularCenter
+      PriorityStart=$PriorityStart; PriorityIncrement=$PriorityIncrement; PriorityArrangementPath=$PriorityArrangementPath; PriorityDirection=$PriorityDirection; CircularCenter=$CircularCenter
       StartAngle=$StartAngle; RadialRotation=$RadialRotation; RadialBands=$RadialBands; RadialRingTolerance=$RadialRingTolerance; PriorityCenterX=$PriorityCenterX; PriorityCenterY=$PriorityCenterY; RadialSpacing=$RadialSpacing; AngularStep=$AngularStep
     }
   }
@@ -3920,7 +3943,7 @@ $tickMs=1000.0/[Diagnostics.Stopwatch]::Frequency
 Report ('Route evaluation profile: pours={0}; candidates={1}; contained={2}; indexMs={3:F1}; clippingAndAggregationMs={4:F1}; connectivityMs={5:F1}' -f $rp.Pours,$rp.Candidates,$rp.Contained,($rp.IndexTicks*$tickMs),($rp.MetricTicks*$tickMs),($rp.ConnectivityTicks*$tickMs))
 $phase.Restart()
 if ($SequentialPriority) {
-  Set-SequentialPourPriority -priorityCandidates $priorityCandidates -PriorityStart $PriorityStart -PriorityIncrement $PriorityIncrement `
+  Set-SequentialPourPriority -priorityCandidates $priorityCandidates -PriorityStart $PriorityStart -PriorityIncrement $PriorityIncrement -PriorityArrangementPath $PriorityArrangementPath `
     -PriorityDirection $PriorityDirection -CircularCenter $CircularCenter -StartAngle $StartAngle `
     -RadialRotation $RadialRotation -RadialBands $RadialBands -RadialRingTolerance $RadialRingTolerance -PriorityCenterX $PriorityCenterX -PriorityCenterY $PriorityCenterY -RadialSpacing $RadialSpacing -AngularStep $AngularStep -origin $to -sourceOrigin $so `
     -outline $outlinePoints -bx $obx -by $oby -CoordinateAlignment $CoordinateAlignment `
