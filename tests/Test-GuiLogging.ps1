@@ -8,7 +8,7 @@ $path=Join-Path (Split-Path $PSScriptRoot -Parent) 'Start-PourImporter.ps1'
 $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
 if ($errors.Count) {throw ($errors | Out-String)}
-foreach ($name in @('Add-LogLine','Flush-LogLines','Update-LogView')) {
+foreach ($name in @('Add-LogLine','Write-LogBatch','Update-LogView')) {
     $fn=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true))
     if ($fn.Count -ne 1) {throw "Missing or duplicate logging function: $name"}
     . ([scriptblock]::Create($fn[0].Extent.Text))
@@ -20,7 +20,7 @@ try {
     $lines=@('plain first','plain second','WARNING test','ERROR test','SUCCESS test','PROGRESS 1/2','plain last')
     foreach ($line in $lines) {Add-LogLine $line}
     if ($log.TextLength -ne 0 -or $script:pendingLogLines.Count -ne $lines.Count) {throw 'Messages not queued'}
-    Flush-LogLines
+    Write-LogBatch
     if ($script:pendingLogLines.Count) {throw 'Queue not emptied'}
     $expected=($lines -join "`n")+"`n"
     if (($log.Text -replace "`r",'') -cne $expected) {throw 'Message ordering or contents changed'}
@@ -30,12 +30,12 @@ try {
         $log.Select($offset,1)
         if ($log.SelectionColor.ToArgb() -ne $colors[$i].ToArgb()) {throw "Incorrect color at line $i"}
     }
-    Flush-LogLines
+    Write-LogBatch
     if (($log.Text -replace "`r",'') -cne $expected) {throw 'Empty flush changed output'}
     $log.Clear()
     for ($batch=0;$batch -lt 5;$batch++) {
         for ($i=0;$i -lt 256;$i++) {Add-LogLine (("row {0}/{1} " -f $batch,$i)+('x'*1000))}
-        Flush-LogLines
+        Write-LogBatch
     }
     Add-LogLine 'SUCCESS final sentinel'
     Update-LogView
