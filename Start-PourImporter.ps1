@@ -323,7 +323,7 @@ function Add-LogLine([string]$line) {
 .SYNOPSIS
     Append buffered diagnostics in consecutive color runs, retaining order and bounding displayed text. The child engine retains the full disk log.
 #>
-function Flush-LogLines {
+function Write-LogBatch {
   if ($script:pendingLogLines.Count -eq 0) {return}
   $buffer=New-Object Text.StringBuilder
   $currentColor=$script:pendingLogLines[0].Color
@@ -364,7 +364,7 @@ function Flush-LogLines {
     Scroll to the latest diagnostic and pump Windows Forms events. Callers throttle refreshes; the active-merge guard prevents reentry.
 #>
 function Update-LogView {
-  Flush-LogLines
+  Write-LogBatch
   $log.SelectionStart=$log.TextLength
   $log.ScrollToCaret()
   [Windows.Forms.Application]::DoEvents()
@@ -2475,7 +2475,7 @@ public sealed class DxfInspectorDialog : Form {
   }
   # Restore mode-dependent states on success, validation failure or child failure.
   finally {
-    try {Flush-LogLines} finally {
+    try {Write-LogBatch} finally {
     foreach ($tempPath in @($optionsPath,$preferencesPath,$inspectorPath,$priorityPreviewPath,$approvedPath,$recalculatePath)) {
       if ($tempPath) {Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue}
     }
