@@ -3,8 +3,7 @@
 Exercises selected-layer extraction, closing bulges and duplicate endpoint cleanup.
 #>
 $ErrorActionPreference = 'Stop'
-$source = @('DxfPolylineReader.cs','DxfArcGeometry.cs','DxfContourBuilder.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
-Add-Type -Path $source
+Add-Type -Path (Join-Path (Split-Path $PSScriptRoot -Parent) 'src/Dxf/DxfGeometry.cs')
 $path = [IO.Path]::GetTempFileName()
 try {
     $pairs = @('0','SECTION','2','ENTITIES',
