@@ -3,7 +3,7 @@
 Checks adaptive DXF bulge approximation against analytical circular geometry.
 #>
 $ErrorActionPreference = 'Stop'
-Add-Type -Path (Join-Path $PSScriptRoot 'DxfArcGeometry.cs')
+Add-Type -Path (Join-Path (Split-Path $PSScriptRoot -Parent) 'src/Dxf/DxfGeometry.cs')
 $a = New-Object 'DxfArcGeometry+Point' -ArgumentList 0.0,0.0
 $b = New-Object 'DxfArcGeometry+Point' -ArgumentList 2.0,0.0
 $tolerance = 0.00005
