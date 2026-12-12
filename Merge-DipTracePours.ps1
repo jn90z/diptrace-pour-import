@@ -2425,11 +2425,16 @@ function Add-PourReviewRow($Rows,$Choice,[int]$PourId,[int]$Item,[string]$Units)
 function Write-PourReviewCsv([string]$OutputPath,$Rows) {
   $reviewPath=$OutputPath+'.review.csv'
   if (Test-Path -LiteralPath $reviewPath) {throw "Review CSV already exists: $reviewPath"}
-  $csvLines=if ($Rows.Count -gt 0) {@($Rows | ConvertTo-Csv -NoTypeInformation)} else {@('"PourId","SourceItem","Severity","NetId","NetName","Units","Location","Reason","Evidence","PadDetails","RouteDetails"')}
   $stream=[IO.File]::Open($reviewPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
   try {
     $csvWriter=New-Object IO.StreamWriter($stream,[Text.UTF8Encoding]::new($true))
-    try {foreach ($line in $csvLines) {$csvWriter.WriteLine($line)}} finally {$csvWriter.Dispose()}
+    try {
+      if ($Rows.Count -gt 0) {
+        $Rows | ConvertTo-Csv -NoTypeInformation | ForEach-Object {$csvWriter.WriteLine([string]$_)}
+      } else {
+        $csvWriter.WriteLine('"PourId","SourceItem","Severity","NetId","NetName","Units","Location","Reason","Evidence","PadDetails","RouteDetails"')
+      }
+    } finally {$csvWriter.Dispose()}
   } finally {$stream.Dispose()}
   Report "Review CSV: $reviewPath ($($Rows.Count) rows; planned decisions)"
 }
