@@ -308,6 +308,7 @@ $operation.Add_SelectedIndexChanged({
 .SYNOPSIS
     Append a color-coded diagnostic and trim old displayed text when the log grows large. Full disk logs are maintained by the child engine.
 #>
+$script:pendingLogLines=New-Object 'System.Collections.Generic.List[object]'
 function Add-LogLine([string]$line) {
   $color=[Drawing.Color]::Gainsboro
   switch -Regex ($line) {
@@ -316,21 +317,54 @@ function Add-LogLine([string]$line) {
     'verification.*pass|\bPASS(?:ED)?\b|\bPour\s+\d+\s+assigned\b|\bDecision:\s*(?!Unassigned)\S|ANALYSIS COMPLETE|Merge complete|Update complete|\bSUCCESS\b|DRC REVIEW SUMMARY:\s*0\b' {$color=[Drawing.Color]::FromArgb(80,232,120);break}
     'PROGRESS|Starting merge|SUMMARY|Net assignment:' {$color=[Drawing.Color]::FromArgb(100,181,246);break}
   }
-  if ($log.TextLength -gt 1000000) {
-    $log.Select(0,250000);
-    $log.SelectedText='';
+  $script:pendingLogLines.Add([pscustomobject]@{Text=$line;Color=$color})
+}
+<#
+.SYNOPSIS
+    Append buffered diagnostics in consecutive color runs, retaining order and bounding displayed text. The child engine retains the full disk log.
+#>
+function Flush-LogLines {
+  if ($script:pendingLogLines.Count -eq 0) {return}
+  $buffer=New-Object Text.StringBuilder
+  $currentColor=$script:pendingLogLines[0].Color
+  $log.SuspendLayout()
+  try {
+    foreach ($entry in $script:pendingLogLines) {
+      if ($entry.Color -ne $currentColor) {
+        $log.SelectionStart=$log.TextLength
+        $log.SelectionLength=0
+        $log.SelectionColor=$currentColor
+        $log.AppendText($buffer.ToString())
+        [void]$buffer.Clear()
+        $currentColor=$entry.Color
+      }
+      [void]$buffer.AppendLine($entry.Text)
+    }
+    if ($buffer.Length) {
+      $log.SelectionStart=$log.TextLength
+      $log.SelectionLength=0
+      $log.SelectionColor=$currentColor
+      $log.AppendText($buffer.ToString())
+    }
+    if ($log.TextLength -gt 1000000) {
+      $remove=[Math]::Max(250000,$log.TextLength-750000)
+      $log.Select(0,$remove)
+      $log.SelectedText=''
+    }
+    $log.SelectionStart=$log.TextLength
+    $log.SelectionLength=0
+    $log.SelectionColor=$log.ForeColor
+  } finally {
+    $script:pendingLogLines.Clear()
+    $log.ResumeLayout()
   }
-  $log.SelectionStart=$log.TextLength
-  $log.SelectionLength=0
-  $log.SelectionColor=$color
-  $log.AppendText($line+[Environment]::NewLine)
-  $log.SelectionColor=$log.ForeColor
 }
 <#
 .SYNOPSIS
     Scroll to the latest diagnostic and pump Windows Forms events. Callers throttle refreshes; the active-merge guard prevents reentry.
 #>
 function Update-LogView {
+  Flush-LogLines
   $log.SelectionStart=$log.TextLength
   $log.ScrollToCaret()
   [Windows.Forms.Application]::DoEvents()
@@ -2360,7 +2394,7 @@ public sealed class DxfInspectorDialog : Form {
       Add-LogLine $line
       if ($line -match 'PROGRESS (\d+)/(\d+)') { $progress.Value=[int][Math]::Min(100,100*[double]$Matches[1]/[double]$Matches[2]) }
       if ($line -match 'WARNING|duplicates=[1-9]|invalid=[1-9]|unresolved=[1-9]|DRC REVIEW SUMMARY:\s*[1-9]') {$script:hasWarnings=$true}
-      if ($script:refreshTimer.ElapsedMilliseconds -ge 100) {Update-LogView;$script:refreshTimer.Restart()}
+      if ($script:refreshTimer.ElapsedMilliseconds -ge 100 -or $script:pendingLogLines.Count -ge 256) {Update-LogView;$script:refreshTimer.Restart()}
     }
     # Capture immediately: later UI event processing must not replace this status.
     $mergeExitCode=$LASTEXITCODE
@@ -2392,7 +2426,12 @@ public sealed class DxfInspectorDialog : Form {
           $runStatus.Text='Recalculating priority arrangement...'
           Add-LogLine $runStatus.Text
           Update-LogView
-          & powershell.exe @argsList 2>&1 | ForEach-Object {Add-LogLine $_.ToString()}
+          & powershell.exe @argsList 2>&1 | ForEach-Object {
+            $line=$_.ToString()
+            Add-LogLine $line
+            if ($line -match 'WARNING|duplicates=[1-9]|invalid=[1-9]|unresolved=[1-9]') {$script:hasWarnings=$true}
+            if ($script:refreshTimer.ElapsedMilliseconds -ge 100 -or $script:pendingLogLines.Count -ge 256) {Update-LogView;$script:refreshTimer.Restart()}
+          }
           $recalculateExit=$LASTEXITCODE
           Update-LogView
           if ($recalculateExit -ne 0) {throw 'Priority recalculation failed. Review the log.'}
@@ -2416,7 +2455,7 @@ public sealed class DxfInspectorDialog : Form {
           $line=$_.ToString()
           Add-LogLine $line
           if ($line -match 'WARNING|duplicates=[1-9]|invalid=[1-9]|unresolved=[1-9]') {$script:hasWarnings=$true}
-          if ($script:refreshTimer.ElapsedMilliseconds -ge 100) {Update-LogView;$script:refreshTimer.Restart()}
+          if ($script:refreshTimer.ElapsedMilliseconds -ge 100 -or $script:pendingLogLines.Count -ge 256) {Update-LogView;$script:refreshTimer.Restart()}
         }
         $exportExitCode=$LASTEXITCODE
         if ($exportExitCode -ne 0) {throw 'Approved arrangement export failed. Review the log.'}
@@ -2436,6 +2475,7 @@ public sealed class DxfInspectorDialog : Form {
   }
   # Restore mode-dependent states on success, validation failure or child failure.
   finally {
+    Flush-LogLines
     foreach ($tempPath in @($optionsPath,$preferencesPath,$inspectorPath,$priorityPreviewPath,$approvedPath,$recalculatePath)) {
       if ($tempPath) {Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue}
     }
