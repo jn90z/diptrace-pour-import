@@ -1260,8 +1260,6 @@ public static class DxfPolylineReader {
 }
 
 
-
-
 /// <summary>Dependency-free planar DXF curve approximation.
 /// Coordinates and tolerance must use the same drawing units.</summary>
 public static class DxfArcGeometry {
@@ -1320,8 +1318,6 @@ public static class DxfArcGeometry {
         return points;
     }
 }
-
-
 
 
 /// <summary>Converts a selected lightweight polyline into an open or closed
@@ -1383,8 +1379,6 @@ public static class DxfContourBuilder {
 }
 
 
-
-
 /// <summary>Validates a linear ring before it can be considered for copper export.
 /// Uses pairwise edge checks as a correctness baseline; spatial acceleration is pending.
 /// Coordinates must be finite and expressed in consistent drawing units.</summary>
@@ -1435,8 +1429,6 @@ public static class DxfRingValidator {
 }
 
 
-
-
 /// <summary>Conservative simplification of already valid closed rings.
 /// Invalid topology is deliberately not repaired by this initial implementation.</summary>
 public static class DxfRingRepair {
@@ -1477,7 +1469,6 @@ public static class DxfRingRepair {
 }
 
 
-
 /// <summary>Conservative endpoint closure for a single linear contour.
 /// Does not join separate entities or modify the supplied vertices.</summary>
 public static class DxfGapRepair {
@@ -1503,8 +1494,6 @@ public static class DxfGapRepair {
         return DxfRingValidator.Validate(points).Length==0;
     }
 }
-
-
 
 
 /// <summary>Proposes a single local vertex deletion on an already valid ring.
@@ -1557,8 +1546,6 @@ public static class DxfNearVertexRepair {
 }
 
 
-
-
 /// <summary>Repairs one exactly retraced, bounded spike in an invalid ring.
 /// General self-intersections and approximate retracing are not repaired.
 /// Neighboring clearance validation remains the caller's responsibility.</summary>
@@ -1603,8 +1590,6 @@ public static class DxfSpikeRepair {
         return accepted;
     }
 }
-
-
 
 
 /// <summary>Local contour analysis. Acceptance here is provisional: cross-contour
@@ -1734,10 +1719,6 @@ public static class DxfContourAnalysis {
 }
 
 
-
-
-
-
 // Prototype: workers must use immutable input and must never invoke PowerShell.
 public static class ConcurrentPourScheduler {
     public static TResult[] Run<TJob, TResult>(TJob[] jobs, int maxWorkers,
@@ -1775,8 +1756,6 @@ public static class ConcurrentPourScheduler {
 }
 
 
-
-
 /// <summary>Schedules independent local contour analysis jobs. Results retain
 /// input order regardless of worker completion order. Cross-contour checks
 /// must run after this batch; workers do not modify XML or call PowerShell.</summary>
@@ -1794,9 +1773,6 @@ public static class DxfBatchAnalysis {
             },cancellation);
     }
 }
-
-
-
 
 
 /// <summary>Reads $INSUNITS from the ASCII DXF HEADER. Missing or zero
@@ -1855,8 +1831,6 @@ public static class DxfUnits {
         }
     }
 }
-
-
 
 
 /// <summary>Checks locally valid contours on one destination copper layer.
@@ -1948,9 +1922,6 @@ public static class DxfContourRelationships {
         return Math.Sqrt(dx*dx+dy*dy);
     }
 }
-
-
-
 
 /// <summary>Inspector state isolated from source files and UI controls.
 /// All changes are transactional; callers serialize session operations.</summary>
