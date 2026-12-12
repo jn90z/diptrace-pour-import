@@ -3,8 +3,14 @@
 Exercise inspector transactions using synthetic, separated contours.
 #>
 $ErrorActionPreference='Stop'
-$names=@('DxfPolylineReader','DxfArcGeometry','DxfContourBuilder','DxfRingValidator','DxfRingRepair','DxfGapRepair','DxfNearVertexRepair','DxfSpikeRepair','DxfContourAnalysis','ConcurrentPourScheduler','DxfBatchAnalysis','DxfUnits','DxfContourRelationships','DxfInspectorSession')
-Add-Type -Path ($names | ForEach-Object {Join-Path $PSScriptRoot ($_+'.cs')})
+# Compile the real embedded inspector and geometry helpers.
+$guiPath=Join-Path (Split-Path $PSScriptRoot -Parent) 'Start-PourImporter.ps1'
+$tokens=$null; $errors=$null
+$ast=[System.Management.Automation.Language.Parser]::ParseFile($guiPath,[ref]$tokens,[ref]$errors)
+if ($errors.Count) {throw ($errors | Out-String)}
+$source=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -match 'public sealed class DxfInspectorSession\s*\{'},$true))
+if ($source.Count -ne 1) {throw 'Expected exactly one production DXF inspector source'}
+Add-Type -ReferencedAssemblies @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll') -TypeDefinition $source[0].Value
 $p=[IO.Path]::GetTempFileName()
 $t=[Threading.CancellationToken]::None
 $out=$p+'.dxf'
