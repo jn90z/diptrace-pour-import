@@ -3,11 +3,7 @@
 Tests local DXF analysis with synthetic contours and concurrent scheduling.
 #>
 $ErrorActionPreference = 'Stop'
-$names = @('DxfPolylineReader','DxfArcGeometry','DxfContourBuilder','DxfRingValidator','DxfRingRepair','DxfGapRepair','DxfNearVertexRepair','DxfSpikeRepair','DxfContourAnalysis','ConcurrentPourScheduler','DxfBatchAnalysis')
-$source = ($names | ForEach-Object { [IO.File]::ReadAllText((Join-Path $PSScriptRoot ($_+'.cs'))) })
-# Compile source files together so all interdependent types are available.
-$paths = $names | ForEach-Object { Join-Path $PSScriptRoot ($_+'.cs') }
-Add-Type -Path $paths
+Add-Type -Path (Join-Path (Split-Path $PSScriptRoot -Parent) 'src/Dxf/DxfGeometry.cs')
 $path = [IO.Path]::GetTempFileName()
 try {
     $pairs = @('0','SECTION','2','ENTITIES',
