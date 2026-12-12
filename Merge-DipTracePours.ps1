@@ -726,7 +726,7 @@ function Set-SequentialPourPriority {
     or electrically ineligible pads are not represented in this first snapshot.
     Component markers are placement origins, not physical body outlines.
 #>
-function Write-PriorityPreview([System.Xml.XmlDocument]$Board,[object[]]$Candidates,[string]$Path) {
+function Write-PriorityPreview([System.Xml.XmlDocument]$Board,[object[]]$Candidates,[string]$Path,$PadEvidence=$null) {
   $layers=Get-CopperLayerTable $Board
   $candidateMap=@{}
   foreach ($candidate in $Candidates) {$candidateMap[[string]$candidate.PourId]=$candidate}
@@ -738,7 +738,8 @@ function Write-PriorityPreview([System.Xml.XmlDocument]$Board,[object[]]$Candida
     $angle=if ($component.HasAttribute('Angle')) {[double]::Parse($component.GetAttribute('Angle'),$culture)} else {0}
     @{Id=$component.GetAttribute('Id');RefDes=$(if ($ref) {$ref.InnerText} else {''});Side=$component.GetAttribute('Side');X=[double]::Parse($component.GetAttribute('X'),$culture);Y=[double]::Parse($component.GetAttribute('Y'),$culture);Angle=$angle}
   })
-  $padEvidence=Get-PadEvidence $Board $layers
+  # Imported pours do not mutate the pad geometry or electrical pad mapping.
+  if ($null -eq $PadEvidence) {$PadEvidence=Get-PadEvidence $Board $layers}
   $pads=@(foreach ($key in @($padEvidence.Keys | Sort-Object)) {
     $pad=$padEvidence[$key];$surface=$pad.Surface
     $shape=if ($surface) {$surface.Shape} else {'Unknown'}
@@ -4046,7 +4047,7 @@ $phase.Restart()
 if ($AnalyzeOnly) {
   if ($PriorityPreviewPath) {
     if ($invalid -gt 0) {throw "Cannot preview: $invalid invalid source items."}
-    Write-PriorityPreview -Board $target -Candidates @($priorityCandidates.ToArray()) -Path $PriorityPreviewPath
+    Write-PriorityPreview -Board $target -Candidates @($priorityCandidates.ToArray()) -Path $PriorityPreviewPath -PadEvidence $evidence
   }
   Write-ReportingProfile
   Report "ANALYSIS COMPLETE: no PCB exported; elapsed=$($timer.Elapsed.TotalSeconds) seconds"; return
