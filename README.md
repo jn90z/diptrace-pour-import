@@ -28,7 +28,7 @@ The inspector is a read-only preview of the destination PCB and proposed copper 
 
 ![Pour Priority Inspector, radial detail and arrangement table](docs/screenshots/priority-inspector-radial.png)
 
-*Radial ordering detail.* The same inspector supports circular and radial arrangements. Priority labels correspond to the proposed values; **Pick radial center** selects a custom reference point. The inspection examples omit complete production layouts and show only limited geometry details.
+*Radial ordering detail.* The same inspector supports circular and radial arrangements. Priority labels correspond to the proposed values; **Pick radial center** selects a custom reference point. The examples show the original application screenshots from linear and circular PCB workflows.
 
 1. Select an existing PCB update or import operation and a new output filename.
 2. Enable **Assign sequential pour priorities** and click **Start**. The Priority Inspector opens automatically.
