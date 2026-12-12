@@ -1,28 +1,16 @@
-# Native DXF import and geometry repair
+# Native DXF import and geometry repair — v1.5.0
 
-Development specification; not implemented runtime functionality.
-
-## Compatibility
-Windows PowerShell 5.1, embedded C# using Add-Type, no additional runtime dependencies. Preserve the existing DipXML workflow. Use synthetic fixtures only.
+## Runtime support
+Windows PowerShell 5.1 and embedded C# via Add-Type. Accepts ASCII DXF planar LWPOLYLINE contours with signed bulges. Model-space layer discovery excludes block definitions and paper-space objects. A unique normalized copper/pour alias is suggested. Explicit units are required when INSUNITS is missing or zero; declared units take precedence. Unsupported geometry such as separate LINE/ARC/CIRCLE, legacy POLYLINE, blocks, splines, hatches and non-default extrusion/elevation is not silently converted. Known annotation entities (DIMENSION, TEXT, MTEXT, LEADER, MLEADER, TOLERANCE) are skipped.
 
 ## Pipeline
-Read ASCII DXF group-code pairs, enumerate ENTITIES layers, select source layer and destination copper side, resolve units explicitly, normalize planar geometry, reconstruct unambiguous contours, repair local defects, validate, detect duplicates and neighboring clearance, then pass accepted immutable polygons to the existing net assignment/export pipeline. Never mutate source files. Binary DXF and unsupported entities must be reported explicitly.
+Read group-code pairs, select source layer and independent destination copper side, resolve units, tessellate bulges, normalize and validate contours, attempt supported local repairs, evaluate layer relationships, and pass accepted polygons to the GENA/export pipeline. The GUI may export a temporary repaired DXF with explicit units and verified round-trip geometry. Original inputs are never overwritten.
 
-## Initial support
-LWPOLYLINE including signed bulges and closing segment; planar POLYLINE/VERTEX; LINE, ARC and CIRCLE. Respect OCS/extrusion and elevation or reject unsupported transforms. Do not silently flatten 3D geometry. Reject unsupported block, spline, hatch or hole semantics rather than fill unintended copper.
-
-## Repair policy
-Defaults proposed for testing: endpoint and vertex tolerance 0.00005 inch, arc sagitta 0.00005 inch, maximum automatic area change 0.01%. Convert physical tolerances to document units. Clearance is independent of repair tolerance.
-- Normalize duplicate closing vertices, consecutive duplicates, zero-length edges, tiny backtracks and redundant collinear vertices.
-- Close only unambiguous small gaps. Assemble separate entities using endpoint spatial indexing; ambiguous branching or multiple matches require review.
-- Repair microscopic crossings only with a unique bounded local edit. Check boundary displacement, topology, area, and neighboring clearance after repair. Signed area alone is not a reliable baseline for invalid rings.
-- Repeated traversals, bow ties, nested contours, slivers, large crossings and significant gaps require review unless a unique safe reconstruction is established.
-- Never silently shrink, union, split, bridge or fill holes in intended copper regions.
-- Detect duplicate contours independent of start vertex and winding, within the same destination layer. Report overlap, touching and minimum outline distance separately from final copper clearance.
-- Keep original entity handles, original and normalized geometry metrics, repair reason, and disposition. Block export on unresolved invalid contours by default; explicit partial export must report omissions.
+## Repair and relationships
+Conservative local repair handles supported duplicate endpoints, near vertices, small gaps, spikes and redundant terminal geometry. Inspector endpoint tolerance and arc sagitta are 0.00005 inch, converted to drawing units. Unresolved invalid rings and detected nesting block export. The GUI allows intersections between separate outlines by default; the CLI requires an explicit override. Near-clearance distances are advisory, not electrical DRC. Do not infer hole semantics or invent copper.
 
 ## Concurrency
-Parse and reconstruct connected contours deterministically; run independent contour normalization and validation through the concurrent scheduler with immutable inputs and indexed results. Perform cross-contour checks with a spatial index. Keep XML mutation sequential. Fail safely on worker errors.
+Independent contour analysis uses bounded worker scheduling with indexed results; the default is 75% of logical processors, bounded to 1–16 and the job count. Geometry relationship checking and ordered XML mutation preserve deterministic processing. Worker errors fail safely.
 
-## Synthetic regression matrix
-Closed/open polylines; positive/negative bulges including closing edge; duplicate endpoints; tiny backtracking and crossings; repeated traversal; large bow tie; ambiguous endpoint joins; line/arc loop; circle; nested holes; touching and overlapping separate contours; near-clearance pairs; opposite layers; reversed winding; inch/mm equivalence; unspecified units; unsupported extrusion and nonfinite coordinates; malformed group codes; deterministic single/multi-worker output. Verify source immutability and no export on unresolved errors. No production drawings, identifiers or results in fixtures.
+## Maintenance
+The released GUI and CLI embed separate copies of geometry helpers. Tests also contain helper copies. Consolidation into authoritative shared source is a future audit task, not a feature of v1.5.0. Test on synthetic fixtures and keep private production files out of the repository.
