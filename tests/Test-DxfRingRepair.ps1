@@ -3,7 +3,7 @@
 Tests valid and invalid synthetic rings and source immutability.
 #>
 $ErrorActionPreference = 'Stop'
-Add-Type -Path @('DxfArcGeometry.cs','DxfRingValidator.cs','DxfRingRepair.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ })
+Add-Type -Path (Join-Path (Split-Path $PSScriptRoot -Parent) 'src/Dxf/DxfGeometry.cs')
 function New-Ring([double[]]$xy) {
     $points = New-Object 'DxfArcGeometry+Point[]' ($xy.Length / 2)
     for ($i=0; $i -lt $points.Length; $i++) {
