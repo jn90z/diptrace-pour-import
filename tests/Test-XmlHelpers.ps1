@@ -6,7 +6,7 @@ $path=Join-Path (Split-Path $PSScriptRoot -Parent) 'Merge-DipTracePours.ps1'
 $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
 if ($errors.Count) {throw ($errors | Out-String)}
-foreach ($name in @('Num','Get-CoordinateTransform','Convert-CoordinateValue','Get-PadPreferenceBonusMap','Invoke-WeightedNetAssignment','Get-DocumentUnit','Get-Factor','Get-RatlineEndpoint','Get-CopperLayerTable','Get-CopperLayerMap','Canonical','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
+foreach ($name in @('Num','Get-CoordinateTransform','Convert-CoordinateValue','Get-PadPreferenceBonusMap','Invoke-WeightedNetAssignment','Get-DocumentUnit','Get-Factor','Get-RatlineEndpoint','Get-CopperLayerTable','Get-CopperLayerMap','Canonical','Get-PriorityGeometryFingerprint','Get-NonPourFingerprint','Initialize-XmlFingerprintEngine')) {
   $nodes=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true))
   if ($nodes.Count -ne 1) {throw "Expected exactly one function: $name"}
   . ([scriptblock]::Create($nodes[0].Extent.Text))
@@ -152,3 +152,24 @@ Assert-Throws {Get-CoordinateTransform $src $dst 1 1 0 0 Invalid mm $culture} 'I
 Assert-Throws {Get-CoordinateTransform $src $dst 1 1 0 0 Preserve cm $culture} 'Invalid destination units rejected'
 Assert-Throws {Get-CoordinateTransform $src $dst 1 0 0 0 Preserve mm $culture} 'Zero scale rejected'
 Assert-Throws {Get-CoordinateTransform $src $dst 1 1 ([double]::NaN) 0 Preserve mm $culture} 'Nonfinite offset rejected'
+
+# The streaming priority hash must remain byte-identical to the released schema-2 arrangement contract.
+$priorityDoc=[xml]'<Board><CopperPour Id="2" Lay="1"><Points><Point X="1" Y="2"/><Point X="3" Y="4"/><Point X="5" Y="6"/></Points></CopperPour><CopperPour Id="1" Lay="0"><Points><Point X="0" Y="0"/><Point X="2" Y="0"/><Point X="0" Y="2"/></Points></CopperPour></Board>'
+$candidates=@(foreach ($node in $priorityDoc.SelectNodes('/Board/CopperPour')) {[pscustomobject]@{PourId=[int]$node.GetAttribute('Id');Node=$node}})
+$builder=New-Object Text.StringBuilder
+foreach ($candidate in @($candidates | Sort-Object PourId)) {
+  [void]$builder.AppendLine(([string]$candidate.PourId))
+  [void]$builder.AppendLine($candidate.Node.GetAttribute('Lay'))
+  [void]$builder.AppendLine((Canonical ($candidate.Node.SelectSingleNode('./Points'))))
+}
+$sha=[Security.Cryptography.SHA256]::Create()
+try {
+  $expected=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($builder.ToString())))).Replace('-','').ToLowerInvariant()
+  $empty=([BitConverter]::ToString($sha.ComputeHash([byte[]]@()))).Replace('-','').ToLowerInvariant()
+} finally {$sha.Dispose()}
+Assert-True ((Get-PriorityGeometryFingerprint -Candidates $candidates) -ceq $expected) 'Streaming priority hash matches legacy bytes'
+Assert-True ((Get-PriorityGeometryFingerprint -Candidates @()) -ceq $empty) 'Empty candidate fingerprint matches SHA256 of empty input'
+$candidates[0].Node.SetAttribute('Priority','123')
+Assert-True ((Get-PriorityGeometryFingerprint -Candidates $candidates) -ceq $expected) 'Priority-only change does not change geometry hash'
+$candidates[0].Node.SelectSingleNode('./Points/Point').SetAttribute('X','99')
+Assert-True ((Get-PriorityGeometryFingerprint -Candidates $candidates) -cne $expected) 'Geometry change invalidates approved arrangement'
