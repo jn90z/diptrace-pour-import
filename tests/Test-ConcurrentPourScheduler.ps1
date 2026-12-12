@@ -1,6 +1,6 @@
 #requires -Version 5.1
 $ErrorActionPreference = 'Stop'
-$source = Get-Content -Raw (Join-Path $PSScriptRoot 'ConcurrentPourScheduler.cs')
+$source = Get-Content -Raw (Join-Path (Split-Path $PSScriptRoot -Parent) 'src/Dxf/DxfGeometry.cs')
 Add-Type -TypeDefinition ($source + @'
 
 public static class ConcurrentPourSchedulerTests {
