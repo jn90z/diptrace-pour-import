@@ -170,7 +170,7 @@ jobs:
           if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
           if ($unreviewedWarnings.Count) { throw 'Static analysis reported unreviewed warnings.' }
       - name: Assemble release candidate ZIP
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/radial-priority-assignment'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/radial-priority-assignment' || github.ref == 'refs/heads/feature/code-quality-and-architecture-audit'
         id: package
         shell: powershell
         run: |
@@ -208,7 +208,7 @@ jobs:
           "$hash  $zipName" | Set-Content -Encoding Ascii "$zip.sha256"
           @("artifact=$artifact", "archive=$zip", "checksum=$zip.sha256") | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Upload verified candidate package
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/radial-priority-assignment'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/radial-priority-assignment' || github.ref == 'refs/heads/feature/code-quality-and-architecture-audit'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.artifact }}
