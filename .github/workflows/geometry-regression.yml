@@ -186,7 +186,7 @@ jobs:
             $artifact = "DipTrace-PourImporter-$version"
             if ($env:GITHUB_REF -ne 'refs/heads/main') {$artifact += "-candidate-" + $env:GITHUB_SHA.Substring(0,12)}
           $zipName = "$artifact.zip"
-          $files = @('Merge-DipTracePours.ps1','Start-PourImporter.ps1','README.md','CHANGELOG.md','LICENSE','NOTICE.md','NET-ASSIGNMENT.md','docs/DXF-IMPORT-DESIGN.md','docs/GEOMETRY-INSPECTOR.md','docs/USER-GUIDE.md','docs/PRIORITY-INSPECTOR.md','docs/ARCHITECTURE.md','docs/PRODUCTION-VALIDATION.md','docs/XML-COMPLIANCE.md','CONTRIBUTING.md')
+          $files = @('Merge-DipTracePours.ps1','Start-PourImporter.ps1','README.md','CHANGELOG.md','LICENSE','NOTICE.md','NET-ASSIGNMENT.md','docs/DXF-IMPORT-DESIGN.md','docs/GEOMETRY-INSPECTOR.md','docs/USER-GUIDE.md','docs/PRIORITY-INSPECTOR.md','docs/ARCHITECTURE.md','docs/PRODUCTION-VALIDATION.md','docs/XML-COMPLIANCE.md','CONTRIBUTING.md','docs/screenshots/main-window.png','docs/screenshots/native-dxf-settings.png','docs/screenshots/geometry-inspector-linear.png','docs/screenshots/geometry-inspector-radial.png','docs/screenshots/pad-preferences.png','docs/screenshots/priority-inspector-linear.png','docs/screenshots/priority-inspector-radial.png','docs/screenshots/priority-ordering-settings.png')
           $stage = Join-Path $env:RUNNER_TEMP 'PourImporter'
           New-Item -ItemType Directory -Path $stage | Out-Null
           foreach ($file in $files) {

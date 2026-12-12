@@ -22,11 +22,11 @@ The Pour Priority Inspector is integrated into the standard v1.5.0 import and up
 
 The inspector is a read-only preview of the destination PCB and proposed copper pour sequence. Enable or hide board outlines, pours, component origins, pads, reference designators, priorities and guides using the toolbar. Select Top, Bottom or Both to focus on a copper side. The table at the right compares the original and proposed priority values; the canvas and table support coordinated selection.
 
-<!-- screenshot:priority-inspector-linear -->
+![Pour Priority Inspector, linear detail and original versus proposed priority table](docs/screenshots/priority-inspector-linear.png)
 
 *Linear ordering example.* Use **Fit board** to return to the full view, drag to pan and scroll to zoom. Right-click a pour to select its corresponding row; use **Move up** or **Move down** to adjust the proposed sequence before approving.
 
-<!-- screenshot:priority-inspector-radial -->
+![Pour Priority Inspector, radial detail and arrangement table](docs/screenshots/priority-inspector-radial.png)
 
 *Radial ordering detail.* The same inspector supports circular and radial arrangements. Priority labels correspond to the proposed values; **Pick radial center** selects a custom reference point. The inspection examples omit complete production layouts and show only limited geometry details.
 
@@ -45,7 +45,7 @@ All distances use destination PCB XML units. The ordering center is a pour's bou
 
 ### Radial grouping and selection
 
-<!-- screenshot:priority-ordering-settings -->
+![Priority arrangement settings dialog](docs/screenshots/priority-ordering-settings.png)
 
 *Priority arrangement settings.* Choose the ordering method and reference center, configure angular and radial grouping, then enter the starting priority and increment. Select **Recalculate** to replace the automatically proposed order; **Cancel** leaves the current arrangement unchanged. Range filtering applies only to existing-pour updates in polar ordering modes.
 
@@ -82,7 +82,7 @@ Automated regression covers geometry, scheduling, input immutability, XML preser
 
 ### Native DXF workflow
 
-<!-- screenshot:native-dxf-settings -->
+![Native DXF settings: drawing layer, destination side, units and repair](docs/screenshots/native-dxf-settings.png)
 
 *Native DXF import settings.* The source drawing layer identifies the copper outline entities to inspect; the destination copper side is selected independently. Check the drawing units before continuing. Automatic repair handles supported minor defects, but validation remains enabled regardless of the repair choice.
 
@@ -94,11 +94,11 @@ Automated regression covers geometry, scheduling, input immutability, XML preser
 6. Review diagnostics and layer conflicts. Allow intersecting outlines is checked by default in the GUI; clear it when overlaps are not intended. This setting does not waive invalid-ring or nesting checks.
 7. Export repaired DXF to a new file, or Continue to the PCB merge. Preview before exporting the PCB XML, then repour and run DRC and connectivity checks in DipTrace.
 
-<!-- screenshot:geometry-inspector-linear -->
+![DXF Geometry Inspector, linear contour detail and repair controls](docs/screenshots/geometry-inspector-linear.png)
 
 *DXF Geometry Inspector — linear contour detail.* Use **Original**, **Repaired** or **Overlay** to compare the outlines. Select a contour in the right-hand list to inspect its status and diagnostic findings. **Fix Selected** and **Fix All** apply supported repairs; **Reset** restores the initial geometry. The status bar reports the validation result, including blocking pairs. Select **Export repaired DXF** to save a separate drawing, or **Continue** to advance the import.
 
-<!-- screenshot:geometry-inspector-radial -->
+![DXF Geometry Inspector, radial contour detail and validation controls](docs/screenshots/geometry-inspector-radial.png)
 
 *DXF Geometry Inspector — radial contour detail.* Circular and irregular contour sets follow the same validation workflow. **Allow intersecting outlines** controls boundary-intersection policy; it is not a substitute for checking copper clearance in DipTrace. The screenshots retain the real controls while omitting full production geometry and drawing-specific diagnostic values.
 
@@ -145,7 +145,7 @@ No separate compiler, Python installation or PSScriptAnalyzer installation is re
 
 ## Typical workflow
 
-<!-- screenshot:main-window -->
+![DipTrace Copper Pour Importer main window](docs/screenshots/main-window.png)
 
 *Main application window.* Choose **Import new pours** or **Update existing pours**, select the destination and source files as applicable, and specify a fresh output XML filename. Configure alignment, copper settings, automatic net assignment and sequential priorities. **Start** begins processing; the progress bar and log show its status.
 
@@ -216,7 +216,7 @@ Enter the four displayed dimensions in inches, regardless of the destination XML
 
 #### Favor a pad during import
 
-<!-- screenshot:pad-preferences -->
+![Pad preferences dialog with identifying values redacted](docs/screenshots/pad-preferences.png)
 
 *Pad preferences dialog (identifying values redacted).* Filter the placed-pad catalog and choose a preference in the rightmost column. The **None**, **Favor (+10pts)** and **Strong (+20pts)** choices affect GENA evidence-based ranking; they do not force a net assignment without qualifying evidence.
 
