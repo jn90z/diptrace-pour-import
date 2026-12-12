@@ -100,7 +100,7 @@ Automated regression covers geometry, scheduling, input immutability, XML preser
 
 ![DXF Geometry Inspector, radial contour detail and validation controls](docs/screenshots/geometry-inspector-radial.png)
 
-*DXF Geometry Inspector — radial contour detail.* Circular and irregular contour sets follow the same validation workflow. **Allow intersecting outlines** controls boundary-intersection policy; it is not a substitute for checking copper clearance in DipTrace. The screenshots retain the real controls while omitting full production geometry and drawing-specific diagnostic values.
+*DXF Geometry Inspector — radial contour detail.* Circular and irregular contour sets follow the same validation workflow. **Allow intersecting outlines** controls boundary-intersection policy; it is not a substitute for checking copper clearance in DipTrace. The screenshots show actual linear and circular PCB examples from the application.
 
 The initial importer accepts planar LWPOLYLINE contours including bulges. Known annotations (dimensions, text and leaders) are ignored. Unsupported geometric entities, unresolved invalid rings and nested contours block export. Intersecting boundaries are allowed by default in the GUI; the CLI retains its strict default unless invoked with `-AllowDxfBoundaryIntersections`. This does not establish final copper clearance. Near-clearance findings are advisory outline distances, not final copper clearance measurements. Native DXF supports Preserve and Manual alignment without additional geometry scaling at this stage.
 
@@ -216,9 +216,9 @@ Enter the four displayed dimensions in inches, regardless of the destination XML
 
 #### Favor a pad during import
 
-![Pad preferences dialog with identifying values redacted](docs/screenshots/pad-preferences.png)
+![Pad preferences dialog](docs/screenshots/pad-preferences.png)
 
-*Pad preferences dialog (identifying values redacted).* Filter the placed-pad catalog and choose a preference in the rightmost column. The **None**, **Favor (+10pts)** and **Strong (+20pts)** choices affect GENA evidence-based ranking; they do not force a net assignment without qualifying evidence.
+*Pad preferences dialog.* Filter the placed-pad catalog and choose a preference in the rightmost column. The **None**, **Favor (+10pts)** and **Strong (+20pts)** choices affect GENA evidence-based ranking; they do not force a net assignment without qualifying evidence.
 
 1. Leave **Auto Net Assignment** enabled and click **Start**. The **Pad preferences** window opens when the PCB provides pad choices.
 2. Use **Filter pads** to find a part, value, footprint, pad number, pin note or example reference. The table shows the displayed pad number or a labeled internal ID when the source omits that number.
