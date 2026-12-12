@@ -2354,6 +2354,8 @@ $logFlush=[Diagnostics.Stopwatch]::StartNew()
 $phase=[Diagnostics.Stopwatch]::StartNew()
 $netMilliseconds=0.0
 $reportMilliseconds=0.0
+$script:reportProfile=@{Messages=0; DiskWriteTicks=0L; DiskFlushTicks=0L; HostWriteTicks=0L; FlushCount=0}
+
 <#
 .SYNOPSIS
     Write timestamped diagnostics to the buffered disk stream and host. Flush periodically and on important status messages; reporting time overlaps processing phases.
@@ -2361,12 +2363,32 @@ $reportMilliseconds=0.0
 function Report([string]$Message) {
   $line=('{0:HH:mm:ss} {1}' -f (Get-Date),$Message)
   $reportTimer=[Diagnostics.Stopwatch]::StartNew()
+  $script:reportProfile.Messages++
   if ($logWriter) {
+    $start=[Diagnostics.Stopwatch]::GetTimestamp()
     $logWriter.WriteLine($line)
-    if ($logFlush.ElapsedMilliseconds -ge 500 -or $Message -match 'FAILED|WARNING|SUCCESS|ANALYSIS COMPLETE') {$logWriter.Flush();$logFlush.Restart()}
+    $script:reportProfile.DiskWriteTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$start)
+    if ($logFlush.ElapsedMilliseconds -ge 500 -or $Message -match 'FAILED|WARNING|SUCCESS|ANALYSIS COMPLETE') {
+      $start=[Diagnostics.Stopwatch]::GetTimestamp()
+      $logWriter.Flush()
+      $script:reportProfile.DiskFlushTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$start)
+      $script:reportProfile.FlushCount++
+      $logFlush.Restart()
+    }
   }
+  $start=[Diagnostics.Stopwatch]::GetTimestamp()
   Write-Host $line
+  $script:reportProfile.HostWriteTicks+=([Diagnostics.Stopwatch]::GetTimestamp()-$start)
   $script:reportMilliseconds+=$reportTimer.Elapsed.TotalMilliseconds
+}
+<#
+.SYNOPSIS
+    Report cumulative diagnostic sink timings without changing the existing PERF phase schema.
+#>
+function Write-ReportingProfile {
+  $p=$script:reportProfile
+  $ms=1000.0/[Diagnostics.Stopwatch]::Frequency
+  Report ('PERF reporting: messages={0}; diskWriteMs={1:F1}; diskFlushMs={2:F1}; hostWriteMs={3:F1}; flushCount={4}; totalMs={5:F1}' -f $p.Messages,($p.DiskWriteTicks*$ms),($p.DiskFlushTicks*$ms),($p.HostWriteTicks*$ms),$p.FlushCount,$reportMilliseconds)
 }
 <#
 .SYNOPSIS
@@ -2764,6 +2786,7 @@ function Update-BoardCopperPourSet {
   if ($ReviewCsv) {Write-PourReviewCsv $OutputPath $reviewRows}
   if ($Analyze) {
     if ($PriorityPreviewPath) {Write-PriorityPreview -Board $Board -Candidates $candidates -Path $PriorityPreviewPath}
+    Write-ReportingProfile
     Report 'ANALYSIS COMPLETE: no PCB exported';return
   }
 
@@ -4025,6 +4048,7 @@ if ($AnalyzeOnly) {
     if ($invalid -gt 0) {throw "Cannot preview: $invalid invalid source items."}
     Write-PriorityPreview -Board $target -Candidates @($priorityCandidates.ToArray()) -Path $PriorityPreviewPath
   }
+  Write-ReportingProfile
   Report "ANALYSIS COMPLETE: no PCB exported; elapsed=$($timer.Elapsed.TotalSeconds) seconds"; return
 }
 if ($invalid -gt 0) { throw "Merge aborted: $invalid source items failed. No output created; review log." }
@@ -4072,6 +4096,7 @@ try {
 Report "Verification passed: XML readable, existing pours and non-pour XML retained; new pour states verified"
 Report "Exported pour state: poured=$pouredCount; unpoured=$unpouredCount; existingPreserved=$initialCount"
 $status=if ($invalid -gt 0 -or $skipped -gt 0 -or $unassigned -gt 0 -or $reviewCount -gt 0) {'SUCCESS WITH WARNINGS'} else {'SUCCESS'}
+Write-ReportingProfile
 Report "$status : Merged=$added; ExportedTotal=$finalCount; Elapsed=$($timer.Elapsed.TotalSeconds) seconds; Output=$outputFull"
 } catch {
   Report "FAILED: $($_.Exception.Message); elapsed=$($timer.Elapsed.TotalSeconds) seconds"
