@@ -1,8 +1,8 @@
-# Production validation (development branch)
+# Production validation and candidate benchmarking
 
 Use Windows PowerShell 5.1 and DipTrace 5.3. Keep all production XML, logs, board identifiers and results local. Do not commit them or attach them to public issues.
 
-Download the development branch ZIP from GitHub and extract separately from the stable release. Record the exact commit. Run the three synthetic regression scripts in tests before production testing.
+Download the verified candidate ZIP from the successful Windows GitHub Actions run and extract it separately from the stable release. Record the exact commit and verify the ZIP checksum. The source checkout contains the regression and benchmark scripts; the runtime ZIP does not. Require the full Windows regression workflow to pass before production testing.
 
 ## Repeatable benchmark
 
@@ -42,17 +42,17 @@ Use separate stable and development checkouts. Run from the development checkout
 .\tests\Measure-PourImporter.ps1 -StableEngine 'C:\PourImporter\stable\Merge-DipTracePours.ps1' -DevelopmentEngine '.\Merge-DipTracePours.ps1' -TargetPath 'C:\Private\target.dipxml' -SourcePath 'C:\Private\source.dipxml' -ResultsDirectory 'C:\Private\Benchmarks' -Runs 3 -MergeOptions @('-AutoAssignNet','-SequentialPriority','-SourceMode','Shapes')
 ```
 
-Adjust options to match the board, including alignment and priority ordering. The benchmark creates a unique subdirectory containing runs.csv, summary.csv, output boards and console/engine logs. It stops on failed runs or changed input hashes. Timing includes process startup and console capture. Memory and assignment statistics must currently be read from engine logs.
+Adjust options to match the board, including alignment and priority ordering. The benchmark creates a unique subdirectory containing runs.csv, summary.csv, output boards and console/engine logs. It stops on failed runs or changed input hashes. Timing includes process startup and console capture. The CSV also captures available memory, assignment and reporting metrics from engine logs. This CLI benchmark redirects console output to a file and does not measure GUI rendering overhead.
 
 Keep results outside public repositories. Synthetic tests do not establish real-world serializer compatibility or electrical correctness. Review assignments, existing geometry and DRC in DipTrace before production approval.
 
 
-## v1.3.0 release-candidate benchmark reporting
+## Candidate benchmark reporting
 
 The development benchmark now writes numeric initialization stages, peak working set,
 end-of-run private memory, assignment and planned pour-state counts into `runs.csv`.
 `summary.csv` includes medians for each available metric. Empty fields on the
-v1.2.1 baseline mean that the old engine did not emit that metric, **not zero**.
+older baseline mean that the old engine did not emit that metric, **not zero**.
 Do not compare missing values as measured improvements.
 
 For a production retest, compare the two engines with three or more runs of each,
@@ -77,5 +77,12 @@ Record local release sign-off for every representative board:
 | DRC and connectivity differences reviewed | Pending | |
 | Performance and memory comparison documented | Pending | |
 
-Mark all rows with actual evidence before merging `feature/xml-specification-compliance`
-into `main`. Do not publish v1.3.0 solely because automated tests pass.
+Mark all rows with actual evidence before merging the audit branch into `main`. Do not publish a new version solely because automated tests pass.
+
+## GUI reporting performance comparison
+
+Use the stable v1.5.0 package and the candidate ZIP in separate folders. On each version, select the same private DXF and destination XML, units, repair settings, pad preferences, priority direction and alignment. Use fresh output filenames and preserve both engine logs from the preview and approved-export phases, if enabled. Record elapsed wall time from Start through export separately from time spent reviewing the dialogs. Do not include operator review time in engine comparisons.
+
+The candidate log includes a `PERF reporting:` line with message count, disk write and explicit flush timings, host write timing, flush count and cumulative reporting duration. These are overlapping submetrics of the engine's processing phases, not additional elapsed time. Host write timing measures the engine's output call, not exclusively GUI rendering. Compare both the CLI benchmark and the GUI workflow to identify output backpressure. The original release lacks detailed sink metrics; leave them blank. Keep raw logs and boards private.
+
+Require equal pour counts, intended nets, priority values and review outcomes between equivalent runs. Output SHA-256 is useful for exact comparisons but does not replace semantic and electrical validation. No speedup is accepted at the expense of correctness.
