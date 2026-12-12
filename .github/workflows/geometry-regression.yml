@@ -12,6 +12,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Verify canonical DXF source synchronization
+        shell: powershell
+        run: .\tools\Sync-DxfGeometry.ps1
       - name: Geometry compilation and regression
         shell: powershell
         run: .\tests\Test-Geometry.ps1
