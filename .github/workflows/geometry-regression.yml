@@ -77,6 +77,9 @@ jobs:
       - name: Pad preferences
         shell: powershell
         run: .\tests\Test-PadPreferences.ps1
+      - name: Production GUI logging regression
+        shell: powershell
+        run: .\tests\Test-GuiLogging.ps1
       - name: Function documentation coverage
         shell: powershell
         run: |
