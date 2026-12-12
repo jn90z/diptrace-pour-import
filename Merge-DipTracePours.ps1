@@ -508,16 +508,23 @@ function Get-CoordinateTransform {
 #>
 function Get-PriorityGeometryFingerprint {
   param($Candidates)
-  $builder=New-Object Text.StringBuilder
-  foreach ($candidate in @($Candidates | Sort-Object PourId)) {
-    [void]$builder.AppendLine(([string]$candidate.PourId))
-    [void]$builder.AppendLine($candidate.Node.GetAttribute('Lay'))
-    $points=$candidate.Node.SelectSingleNode('./Points')
-    if ($null -eq $points) {throw 'Priority candidate has no points.'}
-    [void]$builder.AppendLine((Canonical $points))
-  }
+  # Preserve the existing UTF-8, platform newline and candidate ordering contract.
+  # Stream one candidate at a time instead of building a board-wide string.
   $sha=[Security.Cryptography.SHA256]::Create()
-  try {return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($builder.ToString())))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()}
+  try {
+    $stream=New-Object System.Security.Cryptography.CryptoStream([IO.Stream]::Null,$sha,[Security.Cryptography.CryptoStreamMode]::Write)
+    try {
+      foreach ($candidate in @($Candidates | Sort-Object PourId)) {
+        $points=$candidate.Node.SelectSingleNode('./Points')
+        if ($null -eq $points) {throw 'Priority candidate has no points.'}
+        $chunk=([string]$candidate.PourId)+[Environment]::NewLine+$candidate.Node.GetAttribute('Lay')+[Environment]::NewLine+(Canonical $points)+[Environment]::NewLine
+        $bytes=[Text.Encoding]::UTF8.GetBytes($chunk)
+        $stream.Write($bytes,0,$bytes.Length)
+      }
+      $stream.FlushFinalBlock()
+      return ([BitConverter]::ToString($sha.Hash)).Replace('-','').ToLowerInvariant()
+    } finally {$stream.Dispose()}
+  } finally {$sha.Dispose()}
 }
 
 <#
