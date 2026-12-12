@@ -72,9 +72,9 @@ Synthetic regression tests exercise the decision rules; these are not a statisti
 
 The earlier DXF-to-pour conversion technique is credited to the [DipTrace forum workaround](https://diptrace.com/forum/viewtopic.php?t=13968). The net inference implementation is documented separately here. The MIT license remains unchanged; preserve its required notices when redistributing substantial portions. No legal clearance or patentability opinion is implied.
 
-## Development: v1.1.0-dev coverage fallback
+## Coverage fallback (legacy classifier history)
 
-After the strong-center rule, estimate pad coverage with a deterministic 16×16 local sample grid for rectangular (including approximate rounded corners), ellipse and obround pads, rotated with the footprint and pad angle. Unsupported custom or offset stacks retain center evidence. A unique net with two pads at least 40% covered, at least one 70% covered, and a direct existing pad-to-pad trace plus contained trace length may be selected with mandatory review. This is approximate, not exact intersection or a full routed connectivity graph. Other pour outlines are never evidence. Thresholds are provisional pending regression testing.
+After the strong-center rule, estimate pad coverage with a deterministic 16×16 local sample grid for rectangular (including approximate rounded corners), ellipse and obround pads, rotated with the footprint and pad angle. Unsupported custom or offset stacks retain center evidence. A unique net with two pads at least 40% covered, at least one 70% covered, and a direct existing pad-to-pad trace plus contained trace length may be selected with mandatory review. This is approximate, not exact intersection or a full routed connectivity graph. Other pour outlines are never evidence. These describe the historical fallback; the weighted classifier below is authoritative.
 
 ### Ratline-aware coverage fallback
 
@@ -94,20 +94,24 @@ An import preference applies to a particular displayed pad number and note on ma
 
 A selected pad can also qualify a net when at least 25% of the pad overlaps and an attached pad-to-pad trace runs inside the polygon on its layer. In that case the full selected bonus contributes toward the 20-point minimum. The adjusted winner still needs a 5-point lead. When a qualifying preference bonus applies, weighted ranking takes precedence over the legacy depth exception. Winning preferences are logged and flagged for review.
 
-## Performance development branch
+## Performance architecture
 
-Both decision engines consume one per-pour evidence snapshot. The point-in-polygon inner loop uses embedded C# when available, with the original PowerShell fallback and unchanged boundary tolerance. Only the most recent polygon coordinate array is cached. Resource telemetry reports process peak working set, current private memory, handles and GC counts at successful export. Weights, sampling resolution and thresholds are unchanged. Subsequent phases add pad sample precomputation and spatial indexing.
+Both decision engines consume one per-pour evidence snapshot. The point-in-polygon inner loop uses embedded C# when available, with the original PowerShell fallback and unchanged boundary tolerance. Only the most recent polygon coordinate array is cached. Resource telemetry reports process peak working set, current private memory, handles and GC counts at successful export. Weights, sampling resolution and thresholds are unchanged. Pad sample precomputation and spatial indexing are described below.
 
 ### Weighted regression correction
 
 After scoring all candidates, a validated boundary-depth constraint may select the deeper eligible net when exactly two nets each have one enclosed pad, no candidate has qualifying ratline or direct trace connectivity, depth ratio is at least 1.8 and depth advantage is at least 5% of minimum polygon span. Always flag this decision for review. Raw scores remain unchanged. Incidental route-only competitors no longer trigger review by their mere presence; score, margin, pad evidence and legacy disagreement checks remain.
 
-### Phase 2 geometry acceleration
+### Compiled geometry acceleration
 
-Compiled coverage, boundary depth and segment clipping use the same sampling grid, formulas and tolerances as the PowerShell fallback. Sample coordinates are lazily cached once per eligible pad (at most 512 doubles per pad), and the polygon cache remains single-entry. No scoring or review logic changes. Spatial indexing and diagnostic allocation improvements are deferred pending numerical regression tests.
+Compiled coverage, boundary depth and segment clipping use the same sampling grid, formulas and tolerances as the PowerShell fallback. Sample coordinates are lazily cached once per eligible pad (at most 512 doubles per pad), and the polygon cache remains single-entry. No scoring or review logic changes. Spatial indexing is described in the next section.
 
-### Phase 3 spatial bounds index
+### Spatial bounds index
 
-Build a sorted X-minimum bounding-box index once per board for pad circumscribed bounds and route centerline bounds. Query inclusive polygon bounds before exact tests, preserving original record order. Reuse the pad index in alignment preflight. When compiled geometry is unavailable, use the original full collections. No changes to scoring, sampling, priorities or review rules. This is a conservative broad-phase filter, not a full R-tree; worst-case scanning remains linear. Windows regression on two linear boards passed; circular and offset-board final-build testing remains outstanding.
+Build a sorted X-minimum bounding-box index once per board for pad circumscribed bounds and route centerline bounds. Query inclusive polygon bounds before exact tests, preserving original record order. Reuse the pad index in alignment preflight. When compiled geometry is unavailable, use the original full collections. No changes to scoring, sampling, priorities or review rules. This is a conservative broad-phase filter, not a full R-tree; worst-case scanning remains linear. Historical Windows regression on two linear boards passed. This is not a current release acceptance claim.
 
-Release validation: 300/300 imported pours assigned across two linear boards, zero legacy/weighted disagreements. This is not a substitute for electrical DRC.
+Historical validation recorded 300/300 imported pours assigned across two linear boards, with zero legacy/weighted disagreements. Assignment counts and classifier agreement are not proof of electrical correctness. For current release acceptance, follow [production validation](docs/PRODUCTION-VALIDATION.md).
+
+## Diagnostic performance and regression coverage
+
+The audit branch buffers GUI display messages in ordered color runs while retaining the engine's detailed disk log. Engine reporting telemetry separates disk writes, explicit flushes and host writes; these durations overlap processing phases. The geometry unit tests compile the canonical shared DXF source and the integration tests exercise the shipping CLI. These infrastructure changes do not alter GENA scoring or qualification thresholds. Real-board performance and intended net correctness must be checked separately.
