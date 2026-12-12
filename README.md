@@ -1,8 +1,10 @@
 # DipTrace Copper Pour Importer
 
-**Version 1.5.0 | DipTrace 5.3 | Windows PowerShell 5.1**
+**Version 1.5.1 | DipTrace 5.3 | Windows PowerShell 5.1**
 
 [Latest stable release: v1.5.0](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.5.0) · December 11, 2026.
+
+Development branch: v1.5.1 release candidate; not yet published. See [candidate CI](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml?query=branch%3Afeature%2Fcode-quality-and-architecture-audit) and the changelog. Real-board performance improvements remain unverified.
 
 [![Geometry and XML regression](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml/badge.svg?branch=main)](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml?query=branch%3Amain)
 

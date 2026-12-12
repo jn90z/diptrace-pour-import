@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — maintenance and architecture audit
+## v1.5.1 — maintenance and architecture audit (candidate)
 
 - Consolidate shared DXF geometry into one canonical source, synchronize the self-contained runtime scripts, and enforce parity in CI.
 - Test canonical geometry and production inspector code directly; remove 18 obsolete test source copies.
@@ -9,7 +9,7 @@
 - Expand benchmark telemetry and refresh user, developer, XML and validation documentation; include linked documentation in verified candidate packages.
 - Preserve existing GENA scoring, priority replay schema, XML integrity safeguards and two-script runtime distribution.
 
-Validation: earlier audit candidates passed Windows regression and package verification. Final-head CI and real-board testing remain required. Cross-process reuse of analyzed PCB state, broader UI refactoring and numerical tolerance changes are deferred to separate work; no new release version has been assigned.
+Validation: earlier audit candidates passed Windows regression and package verification. Final-head CI and real-board testing remain required. Cross-process reuse of analyzed PCB state, broader UI refactoring and numerical tolerance changes are deferred to separate work; v1.5.1 is prepared as a candidate, not published.
 
 ## v1.5.0
 
