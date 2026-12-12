@@ -20,6 +20,16 @@ The Pour Priority Inspector is integrated into the standard v1.5.0 import and up
 
 ### Workflow
 
+The inspector is a read-only preview of the destination PCB and proposed copper pour sequence. Enable or hide board outlines, pours, component origins, pads, reference designators, priorities and guides using the toolbar. Select Top, Bottom or Both to focus on a copper side. The table at the right compares the original and proposed priority values; the canvas and table support coordinated selection.
+
+<!-- screenshot:priority-inspector-linear -->
+
+*Linear ordering example.* Use **Fit board** to return to the full view, drag to pan and scroll to zoom. Right-click a pour to select its corresponding row; use **Move up** or **Move down** to adjust the proposed sequence before approving.
+
+<!-- screenshot:priority-inspector-radial -->
+
+*Radial ordering detail.* The same inspector supports circular and radial arrangements. Priority labels correspond to the proposed values; **Pick radial center** selects a custom reference point. The inspection examples omit complete production layouts and show only limited geometry details.
+
 1. Select an existing PCB update or import operation and a new output filename.
 2. Enable **Assign sequential pour priorities** and click **Start**. The Priority Inspector opens automatically.
 3. Inspect the board, pour outlines, component origins and eligible pad surfaces. Use layer controls, zoom and pan. Right-click a candidate pour to select its arrangement row.
@@ -34,6 +44,10 @@ The Pour Priority Inspector is integrated into the standard v1.5.0 import and up
 All distances use destination PCB XML units. The ordering center is a pour's bounding-box center, not its centroid. Outline center uses stored outline-point bounds; verify arc extrema. Clock angles start at positive Y and increase clockwise; Cartesian angles start at positive X and increase counterclockwise. Both accept signed degrees and normalize full revolutions. Sweep direction is independently selected. XML component rotation remains in native radians. No placement or rotation is performed.
 
 ### Radial grouping and selection
+
+<!-- screenshot:priority-ordering-settings -->
+
+*Priority arrangement settings.* Choose the ordering method and reference center, configure angular and radial grouping, then enter the starting priority and increment. Select **Recalculate** to replace the automatically proposed order; **Cancel** leaves the current arrangement unchanged. Range filtering applies only to existing-pour updates in polar ordering modes.
 
 | Option | Behavior |
 |---|---|
@@ -68,6 +82,10 @@ Automated regression covers geometry, scheduling, input immutability, XML preser
 
 ### Native DXF workflow
 
+<!-- screenshot:native-dxf-settings -->
+
+*Native DXF import settings.* The source drawing layer identifies the copper outline entities to inspect; the destination copper side is selected independently. Check the drawing units before continuing. Automatic repair handles supported minor defects, but validation remains enabled regardless of the repair choice.
+
 1. Select the complete destination PCB XML and a native DXF source drawing.
 2. Select a model-space drawing layer in the DXF settings dialog. A unique recognized copper-pour layer is suggested automatically (POUR, POURS, COPPER, COPPERPOUR or COPPERPOURS, ignoring case, spaces, hyphens and underscores).
 3. Select Top or Bottom independently of the drawing layer name.
@@ -75,6 +93,14 @@ Automated regression covers geometry, scheduling, input immutability, XML preser
 5. Inspect the contours in Original, Repaired or Overlay mode. Use Fix Selected or Fix All to repair supported defects, or Reset to restore the initial geometry.
 6. Review diagnostics and layer conflicts. Allow intersecting outlines is checked by default in the GUI; clear it when overlaps are not intended. This setting does not waive invalid-ring or nesting checks.
 7. Export repaired DXF to a new file, or Continue to the PCB merge. Preview before exporting the PCB XML, then repour and run DRC and connectivity checks in DipTrace.
+
+<!-- screenshot:geometry-inspector-linear -->
+
+*DXF Geometry Inspector — linear contour detail.* Use **Original**, **Repaired** or **Overlay** to compare the outlines. Select a contour in the right-hand list to inspect its status and diagnostic findings. **Fix Selected** and **Fix All** apply supported repairs; **Reset** restores the initial geometry. The status bar reports the validation result, including blocking pairs. Select **Export repaired DXF** to save a separate drawing, or **Continue** to advance the import.
+
+<!-- screenshot:geometry-inspector-radial -->
+
+*DXF Geometry Inspector — radial contour detail.* Circular and irregular contour sets follow the same validation workflow. **Allow intersecting outlines** controls boundary-intersection policy; it is not a substitute for checking copper clearance in DipTrace. The screenshots retain the real controls while omitting full production geometry and drawing-specific diagnostic values.
 
 The initial importer accepts planar LWPOLYLINE contours including bulges. Known annotations (dimensions, text and leaders) are ignored. Unsupported geometric entities, unresolved invalid rings and nested contours block export. Intersecting boundaries are allowed by default in the GUI; the CLI retains its strict default unless invoked with `-AllowDxfBoundaryIntersections`. This does not establish final copper clearance. Near-clearance findings are advisory outline distances, not final copper clearance measurements. Native DXF supports Preserve and Manual alignment without additional geometry scaling at this stage.
 
@@ -118,6 +144,10 @@ For a trusted downloaded archive, unblock the ZIP in Windows Properties before e
 No separate compiler, Python installation or PSScriptAnalyzer installation is required for normal operation. GENA includes a PowerShell geometry fallback; native DXF parsing and the Geometry Inspector require the embedded C# helpers to compile successfully.
 
 ## Typical workflow
+
+<!-- screenshot:main-window -->
+
+*Main application window.* Choose **Import new pours** or **Update existing pours**, select the destination and source files as applicable, and specify a fresh output XML filename. Configure alignment, copper settings, automatic net assignment and sequential priorities. **Start** begins processing; the progress bar and log show its status.
 
 
 1. Export the complete destination PCB as DipTrace PCB Layout XML.
@@ -186,12 +216,16 @@ Enter the four displayed dimensions in inches, regardless of the destination XML
 
 #### Favor a pad during import
 
+<!-- screenshot:pad-preferences -->
+
+*Pad preferences dialog (identifying values redacted).* Filter the placed-pad catalog and choose a preference in the rightmost column. The **None**, **Favor (+10pts)** and **Strong (+20pts)** choices affect GENA evidence-based ranking; they do not force a net assignment without qualifying evidence.
+
 1. Leave **Auto Net Assignment** enabled and click **Start**. The **Pad preferences** window opens when the PCB provides pad choices.
 2. Use **Filter pads** to find a part, value, footprint, pad number, pin note or example reference. The table shows the displayed pad number or a labeled internal ID when the source omits that number.
 3. Select **None** for standard scoring, **Favor (+10pts)** for up to 10 additional points, or **Strong (+20pts)** for up to 20. Choices apply to matching parts, values and footprints for that run.
 4. Click **Continue** to run with your choices or **Cancel** to return to the main window. Use the preview to review preference-assisted assignments before exporting.
 
-On the documented LED footprints, `J2835` pad `1` with note `K` is the thermal cathode. `NSSM573AT` displayed pad `2` with note `CATHODE_(RED)` is the red cathode. Check the labels in your board's export. For a hand-drawn pour that misses the pad center, at least 25% pad coverage and an attached trace inside the polygon can qualify the net. Verified source net assignments carry over directly.
+For example, an LED footprint may identify its cathode or thermal pad using a pin note. Check the displayed pad number and note against your own board's export; do not assume the same pad mapping across footprints. For a hand-drawn pour that misses the pad center, at least 25% pad coverage and an attached trace inside the polygon can qualify the net. Verified source net assignments carry over directly.
 
 ### Sequential priorities
 
