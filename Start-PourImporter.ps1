@@ -304,11 +304,11 @@ $operation.Add_SelectedIndexChanged({
   $settingsLabel.Text=if ($script:editingExisting) {'Existing pour settings'} else {'Import settings'}
   $run.Text='Start'
 })
+$script:pendingLogLines=New-Object 'System.Collections.Generic.List[object]'
 <#
 .SYNOPSIS
-    Append a color-coded diagnostic and trim old displayed text when the log grows large. Full disk logs are maintained by the child engine.
+    Queue a color-coded diagnostic for bounded batched display. Full disk logs are maintained by the child engine.
 #>
-$script:pendingLogLines=New-Object 'System.Collections.Generic.List[object]'
 function Add-LogLine([string]$line) {
   $color=[Drawing.Color]::Gainsboro
   switch -Regex ($line) {
@@ -2475,7 +2475,7 @@ public sealed class DxfInspectorDialog : Form {
   }
   # Restore mode-dependent states on success, validation failure or child failure.
   finally {
-    Flush-LogLines
+    try {Flush-LogLines} finally {
     foreach ($tempPath in @($optionsPath,$preferencesPath,$inspectorPath,$priorityPreviewPath,$approvedPath,$recalculatePath)) {
       if ($tempPath) {Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue}
     }
@@ -2484,6 +2484,7 @@ public sealed class DxfInspectorDialog : Form {
     }
     $script:mergeActive=$false
     $run.Enabled=$true
+    }
   }
 })
 # The form owns its child controls; the explicitly created fonts are disposed
