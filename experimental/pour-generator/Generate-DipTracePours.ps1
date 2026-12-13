@@ -13,6 +13,7 @@ param(
     [switch]$PathFirstRadial,
     [switch]$PathFirstConvex,
     [switch]$PathFirstLocal,
+    [switch]$PathFirstAuto,
     [switch]$RouteKeepoutsAsStrokes,
     [ValidateSet('Top','Bottom')][string]$Side='Top',
     [Parameter(Mandatory)][switch]$ConfirmNoUnmodeledCopperOrExclusions
@@ -24,7 +25,9 @@ if(-not $ConfirmNoUnmodeledCopperOrExclusions){throw 'Preview requires explicit 
 . (Join-Path $PSScriptRoot 'Invoke-PathFirstRadial.ps1')
 . (Join-Path $PSScriptRoot 'Invoke-PathFirstConvex.ps1')
 . (Join-Path $PSScriptRoot 'Invoke-PathFirstLocal.ps1')
-if(([int][bool]$PathFirstRadial+[int][bool]$PathFirstConvex+[int][bool]$PathFirstLocal+[int][bool]$VectorPreview) -gt 1){throw 'Choose one preview strategy'}
+. (Join-Path $PSScriptRoot 'Invoke-PathFirstStepped.ps1')
+. (Join-Path $PSScriptRoot 'Invoke-PathFirstAuto.ps1')
+if(([int][bool]$PathFirstRadial+[int][bool]$PathFirstConvex+[int][bool]$PathFirstLocal+[int][bool]$PathFirstAuto+[int][bool]$VectorPreview) -gt 1){throw 'Choose one preview strategy'}
 . (Join-Path $PSScriptRoot 'Convert-BoardOutline.ps1')
 . (Join-Path $PSScriptRoot 'Convert-PadEvidence.ps1')
 . (Join-Path $PSScriptRoot 'Convert-MountingHoles.ps1')
@@ -84,6 +87,10 @@ if($doc.SelectSingleNode('/Source/Board/Shapes/Shape[contains(@Layer,"Keepout")]
 }
 $exclusions=@($holes)+@($keepouts)
 $unitName=if($units -eq 'mm'){'Millimeter'}else{'Inch'}
+if($PathFirstAuto){
+    Invoke-PathFirstAuto -Outline $outline -TraceSeeds @($traces) -PadSeeds @($pads) -Exclusions $exclusions -OutputPath $OutputPath -Side $Side.ToUpperInvariant() -Units $unitName -GridPitch $GridPitch -Clearance $Clearance -BoardClearance $BoardClearance -ArcTolerance $ArcTolerance -MinimumCopperWidth $MinimumCopperWidth -PreferredBoundaryStep $PreferredBoundaryStep
+    return
+}
 if($PathFirstLocal){
     Invoke-PathFirstLocal -Outline $outline -TraceSeeds @($traces) -PadSeeds @($pads) -Exclusions $exclusions -OutputPath $OutputPath -Side $Side.ToUpperInvariant() -Units $unitName -GridPitch $GridPitch -Clearance $Clearance -BoardClearance $BoardClearance -ArcTolerance $ArcTolerance
     return
