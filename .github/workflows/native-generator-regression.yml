@@ -1,0 +1,24 @@
+name: Native generator regression
+on:
+  push:
+    branches: [feature/automatic-copper-pour-generation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-generator:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute native regression scripts
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Expected Windows PowerShell 5.1' }
+          $root = Join-Path $PWD 'experimental/pour-generator'
+          foreach ($test in @('Test-Territory.ps1','Test-TraceInventory.ps1','Test-PadSeed.ps1','Test-PadEvidence.ps1','Test-CellAllocation.ps1','Test-PreviewDxf.ps1')) {
+            Write-Host "Running $test"
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root $test)
+            if ($LASTEXITCODE -ne 0) { throw "Regression failed: $test" }
+          }
