@@ -1,7 +1,7 @@
 #requires -Version 5.1
 function Initialize-NativePourEngine {
     if ('CopperPourGeneration.PreviewDxf' -as [type]) {return}
-    $code=foreach($file in @('Territory.cs','SeparatorPath.cs','SeparatorClearance.cs','SeparatorCorridor.cs','SharedSeparator.cs','NetAdjacency.cs','ThreeNetJunction.cs','JunctionFaces.cs','FaceValidation.cs','ArcGeometry.cs','TraceInventory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','DfmCleanup.cs','ConnectedCopper.cs','OrthogonalUnion.cs','HoleSafeContours.cs','BoundaryQuality.cs','DiagonalSimplifier.cs','VectorPreviewGate.cs','PreviewDxf.cs')) {
+    $code=foreach($file in @('Territory.cs','SeparatorPath.cs','SeparatorClearance.cs','SeparatorCorridor.cs','SharedSeparator.cs','NetAdjacency.cs','ThreeNetJunction.cs','JunctionFaces.cs','FaceValidation.cs','RadialFaces.cs','ArcGeometry.cs','TraceInventory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','DfmCleanup.cs','ConnectedCopper.cs','OrthogonalUnion.cs','HoleSafeContours.cs','BoundaryQuality.cs','DiagonalSimplifier.cs','VectorPreviewGate.cs','PreviewDxf.cs')) {
         (Get-Content -LiteralPath (Join-Path $PSScriptRoot $file) -Raw) -replace '(?m)^using .*;\r?\n',''
     }
     Add-Type -TypeDefinition ("using System; using System.Collections.Generic; using System.Linq; using System.IO; using System.Text; using System.Globalization; using System.Xml;`n"+($code -join "`n")) -ReferencedAssemblies @('System.dll','System.Core.dll','System.Xml.dll') -ErrorAction Stop
