@@ -16,14 +16,15 @@ namespace CopperPourGeneration {
                     throw new ArgumentException("Separator outside domain");
                 if(i==0)continue;
                 double x=path[i].X-path[i-1].X,y=path[i].Y-path[i-1].Y;
-                if(y<=0|| (x!=0&&Math.Abs(Math.Abs(x)-y)>1e-9*Math.Max(Math.Abs(x),y)))
-                    throw new ArgumentException("Expected upward vertical or 45-degree segment");
+                if(y<0||(x==0&&y==0)||(x!=0&&y!=0&&Math.Abs(Math.Abs(x)-y)>1e-9*Math.Max(Math.Abs(x),y)))
+                    throw new ArgumentException("Expected upward vertical, horizontal or 45-degree segment");
                 double l=Math.Sqrt(x*x+y*y);dx[i-1]=x/l;dy[i-1]=y/l;
             }
             if(path[0].Y!=bottom||path[n-1].Y!=top||dx[0]!=0||dx[n-2]!=0)
                 throw new ArgumentException("Expected vertical boundary endpoints");
             var a=Offset(path,dx,dy,gap/2,left,bottom,right,top);
             var b=Offset(path,dx,dy,-gap/2,left,bottom,right,top);
+            // Reject offset folds and duplicate vertices through polygon validation.
             var lring=new List<double>{left,bottom};
             lring.AddRange(a);lring.Add(left);lring.Add(top);
             var rring=new List<double>{right,top};
@@ -44,8 +45,9 @@ namespace CopperPourGeneration {
             for(int i=0;i<p.Length;i++){
                 int k=Math.Max(0,i-1),j=Math.Min(dx.Length-1,i);
                 double denom=1+dx[k]*dx[j]+dy[k]*dy[j];
+                if(denom<=1e-12)throw new ArgumentException("Separator reverses direction");
                 double x=p[i].X-h*(dy[k]+dy[j])/denom,y=p[i].Y+h*(dx[k]+dx[j])/denom;
-                if(x<=l||x>=r||y<b||y>t||(i>0&&y<=q[2*i-1]))throw new ArgumentException("Offset leaves monotone domain");
+                if(x<=l||x>=r||y<b||y>t||(i>0&&y<q[2*i-1]-1e-10* Math.Max(1,Math.Abs(y))))throw new ArgumentException("Offset leaves monotone domain");
                 q[2*i]=x;q[2*i+1]=y;
             }
             return q;
