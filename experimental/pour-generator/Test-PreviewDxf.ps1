@@ -1,9 +1,9 @@
 #requires -Version 5.1
 $ErrorActionPreference='Stop'
-$code=foreach($file in @('Territory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','PreviewDxf.cs')) {
+$code=foreach($file in @('Territory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','OrthogonalUnion.cs','HoleSafeContours.cs','PreviewDxf.cs')) {
     (Get-Content -LiteralPath (Join-Path $PSScriptRoot $file) -Raw) -replace '(?m)^using .*;\r?\n',''
 }
-Add-Type -TypeDefinition ("using System; using System.Collections.Generic; using System.IO; using System.Text; using System.Globalization;`n"+($code -join "`n"))
+Add-Type -TypeDefinition ("using System; using System.Collections.Generic; using System.IO; using System.Text; using System.Globalization; using System.Linq;`n"+($code -join "`n")) -ReferencedAssemblies @('System.dll','System.Core.dll')
 $path=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()+'.dxf')
 try {
     $rects=[CopperPourGeneration.CopperRectangle[]]@([CopperPourGeneration.CopperRectangle]::new('17',0,0,2,1),[CopperPourGeneration.CopperRectangle]::new('18',3,0,5,1))
