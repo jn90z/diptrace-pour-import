@@ -1,7 +1,7 @@
 #requires -Version 5.1
 function Initialize-NativePourEngine {
     if ('CopperPourGeneration.PreviewDxf' -as [type]) {return}
-    $code=foreach($file in @('Territory.cs','TraceInventory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','OrthogonalUnion.cs','HoleSafeContours.cs','PreviewDxf.cs')) {
+    $code=foreach($file in @('Territory.cs','ArcGeometry.cs','TraceInventory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','OrthogonalUnion.cs','HoleSafeContours.cs','PreviewDxf.cs')) {
         (Get-Content -LiteralPath (Join-Path $PSScriptRoot $file) -Raw) -replace '(?m)^using .*;\r?\n',''
     }
     Add-Type -TypeDefinition ("using System; using System.Collections.Generic; using System.Linq; using System.IO; using System.Text; using System.Globalization; using System.Xml;`n"+($code -join "`n")) -ReferencedAssemblies @('System.dll','System.Core.dll','System.Xml.dll') -ErrorAction Stop
