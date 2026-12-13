@@ -23,4 +23,13 @@ if ([Math]::Abs($round.Distance(2,2)-([Math]::Sqrt(2)-1)) -gt 1e-9) {throw 'Roun
 $rejected=$false
 try { [void][CopperPourGeneration.PadSeed]::new('A','invalid',0,0,4,2,0,2) } catch {$rejected=$true}
 if (-not $rejected) {throw 'Invalid radius accepted'}
+$poly=[CopperPourGeneration.PolygonPadSeed]::new('A','custom',[double[]]@(0,0,4,0,4,1,1,1,1,4,0,4))
+if ($poly.Distance(0.5,3) -gt 1e-9) {throw 'Concave polygon interior failed'}
+if ([Math]::Abs($poly.Distance(2,2)-1) -gt 1e-9) {throw 'Concave polygon notch failed'}
+$terminal=[CopperPourGeneration.PadSeed]::new('A','terminal',3,3,1,1,0)
+$combined=[CopperPourGeneration.PadSeed[]]@($poly,$terminal)
+if ([CopperPourGeneration.CopperTerritory]::Nearest($traces,$combined,3,3,1e-9) -ne 'A') {throw 'Compound ownership failed'}
+$rejected=$false
+try { [void][CopperPourGeneration.PolygonPadSeed]::new('A','crossed',[double[]]@(0,0,4,4,0,4,3,0)) } catch {$rejected=$true}
+if (-not $rejected) {throw 'Self-intersection accepted'}
 Write-Host 'Pad seed smoke tests passed'
