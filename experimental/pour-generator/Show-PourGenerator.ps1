@@ -2,12 +2,14 @@
 function Show-PourGenerator {
     param([Windows.Forms.IWin32Window]$Owner,[string]$InitialTarget='', [switch]$SmokeTest)
     $root=$PSScriptRoot
+    if(-not $root){throw 'Generator script directory unavailable'}
     $dialog=New-Object Windows.Forms.Form
     $dialog.Text='Experimental copper pour generator (DXF preview only)'
     $dialog.StartPosition='CenterParent'
     $dialog.ClientSize=New-Object Drawing.Size(780,700)
     $dialog.MinimumSize=New-Object Drawing.Size(796,739)
-    $dialog.Font=New-Object Drawing.Font('Segoe UI',9)
+    $font=New-Object Drawing.Font('Segoe UI',9)
+    $dialog.Font=$font
     $controls=@{}
     function Add-TextField($key,$caption,$x,$y,$w,$value){
         $label=New-Object Windows.Forms.Label
@@ -63,6 +65,9 @@ function Show-PourGenerator {
     $log.Location=New-Object Drawing.Point(16,390);$log.Size=New-Object Drawing.Size(744,294)
     $log.Anchor='Top, Bottom, Left, Right';$dialog.Controls.Add($log)
     $state=@{Active=$false;Directory=''}
+    if($InitialTarget -and (Test-Path -LiteralPath $InitialTarget -PathType Leaf)){
+        $controls.Output.Text=Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($InitialTarget))) (([IO.Path]::GetFileNameWithoutExtension($InitialTarget))+'_preview_'+(Get-Date -Format 'yyyyMMdd_HHmmss'))
+    }
     $browse.Add_Click({
         $d=New-Object Windows.Forms.OpenFileDialog;$d.Filter='DipTrace XML (*.dipxml;*.xml)|*.dipxml;*.xml'
         try{if($d.ShowDialog($dialog) -eq 'OK'){
@@ -136,5 +141,5 @@ function Show-PourGenerator {
     try{
         if($SmokeTest){if($strategy.Items.Count -ne 7 -or $controls.Count -ne 8){throw 'Generator controls missing'};return}
         [void]$dialog.ShowDialog($Owner)
-    }finally{$dialog.Font.Dispose();$dialog.Dispose()}
+    }finally{$dialog.Dispose();$font.Dispose()}
 }
