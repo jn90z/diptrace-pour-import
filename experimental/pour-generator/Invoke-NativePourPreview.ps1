@@ -1,7 +1,7 @@
 #requires -Version 5.1
 function Initialize-NativePourEngine {
     if ('CopperPourGeneration.PreviewDxf' -as [type]) {return}
-    $code=foreach($file in @('Territory.cs','ArcGeometry.cs','TraceInventory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','OrthogonalUnion.cs','HoleSafeContours.cs','PreviewDxf.cs')) {
+    $code=foreach($file in @('Territory.cs','ArcGeometry.cs','TraceInventory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','DfmCleanup.cs','OrthogonalUnion.cs','HoleSafeContours.cs','PreviewDxf.cs')) {
         (Get-Content -LiteralPath (Join-Path $PSScriptRoot $file) -Raw) -replace '(?m)^using .*;\r?\n',''
     }
     Add-Type -TypeDefinition ("using System; using System.Collections.Generic; using System.Linq; using System.IO; using System.Text; using System.Globalization; using System.Xml;`n"+($code -join "`n")) -ReferencedAssemblies @('System.dll','System.Core.dll','System.Xml.dll') -ErrorAction Stop
@@ -20,7 +20,9 @@ function Invoke-NativePourPreview {
         [Parameter(Mandatory)][double]$Clearance,
         [Parameter(Mandatory)][double]$BoardClearance,
         [Parameter(Mandatory)][double]$ExclusionClearance,
-        [Parameter(Mandatory)][double]$OutlineApproximationError
+        [Parameter(Mandatory)][double]$OutlineApproximationError,
+        [double]$MinimumCopperWidth=0,
+        [double]$PreferredBoundaryStep=0
     )
     $ErrorActionPreference='Stop'
     Initialize-NativePourEngine
@@ -40,6 +42,13 @@ function Invoke-NativePourPreview {
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $rects=[CopperPourGeneration.CellAllocation]::Generate($board,$traces,$pads,$ox,$oy,[int]$cols,[int]$rows,$GridPitch,$Clearance,$BoardClearance,$ExclusionClearance)
     if($rects.Length -eq 0){throw 'No eligible copper regions'}
+    $rawArea=0.0
+    foreach($r in $rects){$rawArea+=($r.Right-$r.Left)*($r.Top-$r.Bottom)}
+    $unitScale=if($Units -eq 'Inch'){1.0}else{25.4}
+    if($MinimumCopperWidth -eq 0){$MinimumCopperWidth=0.030*$unitScale}
+    if($PreferredBoundaryStep -eq 0){$PreferredBoundaryStep=0.040*$unitScale}
+    $rects=[CopperPourGeneration.DfmCleanup]::Clean($rects,$ox,$oy,[int]$cols,[int]$rows,$GridPitch,$MinimumCopperWidth,$PreferredBoundaryStep)
+    if($rects.Length -eq 0){throw 'DFM removed all eligible copper; review settings'}
     $contours=[CopperPourGeneration.HoleSafeContours]::Build($rects,$ox,$oy,$GridPitch)
     $unitCode=if($Units -eq 'Inch'){1}else{4}
     $full=[IO.Path]::GetFullPath($OutputPath)
@@ -50,7 +59,8 @@ function Invoke-NativePourPreview {
     [pscustomobject]@{
         PreviewOnly=$true;OutputPath=$full;GridCells=$cols*$rows
         TraceSeeds=$traces.Length;PadSeeds=$pads.Length;Exclusions=$Exclusions.Count
-        Rectangles=$rects.Length;Contours=$contours.Length;CopperArea=$area
+        Rectangles=$rects.Length;Contours=$contours.Length;CopperArea=$area;RawCopperArea=$rawArea;DfmRemovedArea=($rawArea-$area)
+        MinimumCopperWidth=$MinimumCopperWidth;PreferredBoundaryStep=$PreferredBoundaryStep
         NetCount=@($contours | Select-Object -ExpandProperty Net -Unique).Count
         ElapsedMilliseconds=$timer.ElapsedMilliseconds;Units=$Units;Side=$Side
     }
