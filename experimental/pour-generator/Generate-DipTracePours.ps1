@@ -9,6 +9,7 @@ param(
     [Parameter(Mandatory)][double]$ArcTolerance,
     [double]$MinimumCopperWidth=0,
     [double]$PreferredBoundaryStep=0,
+    [switch]$VectorPreview,
     [ValidateSet('Top','Bottom')][string]$Side='Top',
     [Parameter(Mandatory)][switch]$ConfirmNoUnmodeledCopperOrExclusions
 )
@@ -68,4 +69,4 @@ $outline=Convert-BoardOutlineToRing -Document $doc -ArcTolerance $ArcTolerance -
 $traces=[CopperPourGeneration.TraceInventory]::Read($source,$layer,$ArcTolerance,$callback)
 $holes=Convert-MountingHolesToSeed -Document $doc
 $unitName=if($units -eq 'mm'){'Millimeter'}else{'Inch'}
-Invoke-NativePourPreview -Outline $outline -TraceSeeds @($traces) -PadSeeds @($pads) -Exclusions @($holes) -OutputPath $OutputPath -Side $Side.ToUpperInvariant() -Units $unitName -GridPitch $GridPitch -Clearance $Clearance -BoardClearance $BoardClearance -ExclusionClearance $Clearance -OutlineApproximationError $ArcTolerance -MinimumCopperWidth $MinimumCopperWidth -PreferredBoundaryStep $PreferredBoundaryStep
+Invoke-NativePourPreview -Outline $outline -TraceSeeds @($traces) -PadSeeds @($pads) -Exclusions @($holes) -OutputPath $OutputPath -Side $Side.ToUpperInvariant() -Units $unitName -GridPitch $GridPitch -Clearance $Clearance -BoardClearance $BoardClearance -ExclusionClearance $Clearance -OutlineApproximationError $ArcTolerance -MinimumCopperWidth $MinimumCopperWidth -PreferredBoundaryStep $PreferredBoundaryStep -VectorPreview:$VectorPreview
