@@ -19,6 +19,12 @@ namespace CopperPourGeneration {
             WriteContours(path,contours.ToArray(),units,side);
         }
         public static void WriteContours(string path,CopperContour[] contours,int units,string side) {
+            WriteContoursCore(path,contours,units,side,false);
+        }
+        public static void WriteVectorPreview(string path,CopperContour[] contours,int units,string side) {
+            WriteContoursCore(path,contours,units,side,true);
+        }
+        private static void WriteContoursCore(string path,CopperContour[] contours,int units,string side,bool allowDiagonal) {
             if(contours==null || contours.Length==0 || (units!=1&&units!=4) ||
                 (side!="TOP"&&side!="BOTTOM")) throw new ArgumentException("Invalid preview settings");
             var layers=new SortedSet<string>(StringComparer.Ordinal);
@@ -29,7 +35,9 @@ namespace CopperPourGeneration {
                 double area=0;
                 for(int i=0;i<r.XY.Length;i+=2) {
                     int j=(i+2)%r.XY.Length;
-                    if(r.XY[i]!=r.XY[j]&&r.XY[i+1]!=r.XY[j+1]) throw new ArgumentException("Nonorthogonal contour");
+                    double dx=Math.Abs(r.XY[i]-r.XY[j]),dy=Math.Abs(r.XY[i+1]-r.XY[j+1]);
+                    if(dx!=0&&dy!=0&&(!allowDiagonal||Math.Abs(dx-dy)>1e-9*Math.Max(dx,dy)))
+                        throw new ArgumentException("Unsupported contour edge");
                     area+=r.XY[i]*r.XY[j+1]-r.XY[j]*r.XY[i+1];
                 }
                 if(area<=0||!TraceSeed.Finite(area)) throw new ArgumentException("Invalid exterior orientation");
