@@ -10,6 +10,7 @@ param(
     [double]$MinimumCopperWidth=0,
     [double]$PreferredBoundaryStep=0,
     [switch]$VectorPreview,
+    [switch]$RouteKeepoutsAsStrokes,
     [ValidateSet('Top','Bottom')][string]$Side='Top',
     [Parameter(Mandatory)][switch]$ConfirmNoUnmodeledCopperOrExclusions
 )
@@ -20,6 +21,7 @@ if(-not $ConfirmNoUnmodeledCopperOrExclusions){throw 'Preview requires explicit 
 . (Join-Path $PSScriptRoot 'Convert-BoardOutline.ps1')
 . (Join-Path $PSScriptRoot 'Convert-PadEvidence.ps1')
 . (Join-Path $PSScriptRoot 'Convert-MountingHoles.ps1')
+. (Join-Path $PSScriptRoot 'Convert-RouteKeepouts.ps1')
 Initialize-NativePourEngine
 # Extract only named geometry functions from the trusted, bundled importer.
 # Never dot-source the importer entry point (it writes PCB XML).
@@ -50,8 +52,8 @@ if($units -eq 'mil'){throw 'Mil coordinates not yet supported by preview exporte
 $layerTable=Get-CopperLayerTable $doc
 $layer=if($Side -eq 'Top'){$layerTable.Top}else{$layerTable.Bottom}
 if($null -eq $layer){throw 'Requested copper layer missing'}
-if($doc.SelectSingleNode('/Source/Board/CopperPours/CopperPour | /Source/Board/Shapes/Shape[contains(@Layer,"Keepout")] | /Source/Board/Vias/*')) {
-    throw 'Existing pours, vias or keepouts require exclusion extraction; not supported by this first preview entry point'
+if($doc.SelectSingleNode('/Source/Board/CopperPours/CopperPour | /Source/Board/Vias/*')) {
+    throw 'Existing pours or vias require exclusion extraction; not supported by this first preview entry point'
 }
 # Fail closed for all component pads that are not represented by GENA.
 $evidence=Get-PadEvidence $doc $layerTable
@@ -68,5 +70,11 @@ $callback=[Func[double,double,double,double,double,double,double,double[]]]$arc
 $outline=Convert-BoardOutlineToRing -Document $doc -ArcTolerance $ArcTolerance -SubdivideArc $arc
 $traces=[CopperPourGeneration.TraceInventory]::Read($source,$layer,$ArcTolerance,$callback)
 $holes=Convert-MountingHolesToSeed -Document $doc
+$keepouts=@()
+if($doc.SelectSingleNode('/Source/Board/Shapes/Shape[contains(@Layer,"Keepout")]')){
+    if(-not $RouteKeepoutsAsStrokes){throw 'Route keepout interpretation requires explicit -RouteKeepoutsAsStrokes for experimental preview'}
+    $keepouts=Convert-RouteKeepoutsToSeed -Document $doc -Layer $layer -ArcTolerance $ArcTolerance
+}
+$exclusions=@($holes)+@($keepouts)
 $unitName=if($units -eq 'mm'){'Millimeter'}else{'Inch'}
-Invoke-NativePourPreview -Outline $outline -TraceSeeds @($traces) -PadSeeds @($pads) -Exclusions @($holes) -OutputPath $OutputPath -Side $Side.ToUpperInvariant() -Units $unitName -GridPitch $GridPitch -Clearance $Clearance -BoardClearance $BoardClearance -ExclusionClearance $Clearance -OutlineApproximationError $ArcTolerance -MinimumCopperWidth $MinimumCopperWidth -PreferredBoundaryStep $PreferredBoundaryStep -VectorPreview:$VectorPreview
+Invoke-NativePourPreview -Outline $outline -TraceSeeds @($traces) -PadSeeds @($pads) -Exclusions $exclusions -OutputPath $OutputPath -Side $Side.ToUpperInvariant() -Units $unitName -GridPitch $GridPitch -Clearance $Clearance -BoardClearance $BoardClearance -ExclusionClearance $Clearance -OutlineApproximationError $ArcTolerance -MinimumCopperWidth $MinimumCopperWidth -PreferredBoundaryStep $PreferredBoundaryStep -VectorPreview:$VectorPreview
