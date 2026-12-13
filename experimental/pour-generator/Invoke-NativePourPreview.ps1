@@ -1,0 +1,57 @@
+#requires -Version 5.1
+function Initialize-NativePourEngine {
+    if ('CopperPourGeneration.PreviewDxf' -as [type]) {return}
+    $code=foreach($file in @('Territory.cs','TraceInventory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','OrthogonalUnion.cs','HoleSafeContours.cs','PreviewDxf.cs')) {
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot $file) -Raw) -replace '(?m)^using .*;\r?\n',''
+    }
+    Add-Type -TypeDefinition ("using System; using System.Collections.Generic; using System.Linq; using System.IO; using System.Text; using System.Globalization; using System.Xml;`n"+($code -join "`n")) -ReferencedAssemblies @('System.dll','System.Core.dll','System.Xml.dll') -ErrorAction Stop
+}
+function Invoke-NativePourPreview {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][double[]]$Outline,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$TraceSeeds,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$PadSeeds,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Exclusions,
+        [Parameter(Mandatory)][string]$OutputPath,
+        [Parameter(Mandatory)][ValidateSet('TOP','BOTTOM')][string]$Side,
+        [Parameter(Mandatory)][ValidateSet('Inch','Millimeter')][string]$Units,
+        [Parameter(Mandatory)][double]$GridPitch,
+        [Parameter(Mandatory)][double]$Clearance,
+        [Parameter(Mandatory)][double]$BoardClearance,
+        [Parameter(Mandatory)][double]$ExclusionClearance,
+        [Parameter(Mandatory)][double]$OutlineApproximationError
+    )
+    $ErrorActionPreference='Stop'
+    Initialize-NativePourEngine
+    if ([double]::IsNaN($GridPitch) -or [double]::IsInfinity($GridPitch) -or $GridPitch -le 0) {throw 'Invalid grid pitch'}
+    if ($Outline.Length -lt 6 -or $Outline.Length % 2) {throw 'Invalid outline'}
+    $board=[CopperPourGeneration.BoardDomain]::new($Outline,[CopperPourGeneration.PadSeed[]]$Exclusions,$OutlineApproximationError)
+    $xs=@();$ys=@()
+    for($i=0;$i -lt $Outline.Length;$i+=2){$xs+=$Outline[$i];$ys+=$Outline[$i+1]}
+    $xb=$xs | Measure-Object -Minimum -Maximum
+    $yb=$ys | Measure-Object -Minimum -Maximum
+    $ox=$xb.Minimum;$oy=$yb.Minimum
+    $cols=[Math]::Ceiling(($xb.Maximum-$ox)/$GridPitch)
+    $rows=[Math]::Ceiling(($yb.Maximum-$oy)/$GridPitch)
+    if($cols -lt 1 -or $rows -lt 1 -or $cols*$rows -gt 2000000){throw 'Grid exceeds native preview limits'}
+    $traces=[CopperPourGeneration.TraceSeed[]]$TraceSeeds
+    $pads=[CopperPourGeneration.PadSeed[]]$PadSeeds
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $rects=[CopperPourGeneration.CellAllocation]::Generate($board,$traces,$pads,$ox,$oy,[int]$cols,[int]$rows,$GridPitch,$Clearance,$BoardClearance,$ExclusionClearance)
+    if($rects.Length -eq 0){throw 'No eligible copper regions'}
+    $contours=[CopperPourGeneration.HoleSafeContours]::Build($rects,$ox,$oy,$GridPitch)
+    $unitCode=if($Units -eq 'Inch'){1}else{4}
+    $full=[IO.Path]::GetFullPath($OutputPath)
+    [CopperPourGeneration.PreviewDxf]::WriteContours($full,$contours,$unitCode,$Side.ToUpperInvariant())
+    $timer.Stop()
+    $area=0.0
+    foreach($r in $rects){$area+=($r.Right-$r.Left)*($r.Top-$r.Bottom)}
+    [pscustomobject]@{
+        PreviewOnly=$true;OutputPath=$full;GridCells=$cols*$rows
+        TraceSeeds=$traces.Length;PadSeeds=$pads.Length;Exclusions=$Exclusions.Count
+        Rectangles=$rects.Length;Contours=$contours.Length;CopperArea=$area
+        NetCount=@($contours | Select-Object -ExpandProperty Net -Unique).Count
+        ElapsedMilliseconds=$timer.ElapsedMilliseconds;Units=$Units;Side=$Side
+    }
+}
