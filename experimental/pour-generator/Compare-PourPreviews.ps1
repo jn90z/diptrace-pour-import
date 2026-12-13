@@ -20,6 +20,7 @@ $hash=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
 $dir=[IO.Path]::GetFullPath($OutputDirectory)
 if(Test-Path -LiteralPath $dir){throw 'Use a new output directory'}
 [void](New-Item -ItemType Directory -Path $dir)
+. (Join-Path $PSScriptRoot 'Export-PourComparisonSvg.ps1')
 $generator=Join-Path $PSScriptRoot 'Generate-DipTracePours.ps1'
 $argsMap=@{TargetPath=$source;GridPitch=$GridPitch;Clearance=$Clearance;BoardClearance=$BoardClearance;ArcTolerance=$ArcTolerance;MinimumCopperWidth=$MinimumCopperWidth;PreferredBoundaryStep=$PreferredBoundaryStep;Side=$Side;RouteKeepoutsAsStrokes=$RouteKeepoutsAsStrokes;ConfirmNoUnmodeledCopperOrExclusions=$true}
 Start-Transcript -Path (Join-Path $dir 'generation.log') | Out-Null
@@ -29,6 +30,7 @@ try {
     $b=& $generator @argsMap -OutputPath (Join-Path $dir 'vector.dxf') -VectorPreview
     $b | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $dir 'vector.json') -Encoding UTF8
     if($a.NetCount -ne $b.NetCount -or $b.VertexCount -gt $a.VertexCount -or $b.CopperArea -gt $a.CopperArea+1e-8){throw 'Comparison invariant failed'}
+    Export-PourComparisonSvg -OrthogonalPath (Join-Path $dir 'orthogonal.dxf') -VectorPath (Join-Path $dir 'vector.dxf') -OutputPath (Join-Path $dir 'comparison.svg')
     @($a,$b) | Export-Csv -LiteralPath (Join-Path $dir 'comparison.csv') -NoTypeInformation
     @($a,$b) | Format-Table VectorPreview,NetCount,Contours,VertexCount,CopperArea,ShortEdges,ConcaveCorners,ElapsedMilliseconds -AutoSize | Out-Host
     Write-Host "Preview only; inspect in DipTrace and run native DRC. Settings use source document units."
