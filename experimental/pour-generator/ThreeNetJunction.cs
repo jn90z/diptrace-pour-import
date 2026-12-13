@@ -10,8 +10,10 @@ namespace CopperPourGeneration {
     public static class ThreeNetJunction {
         // Initial topology: one net on the left and two stacked on the right.
         // The input adjacency envelopes are evidence, not final geometry.
+        // Caller must establish left-side ownership from physical evidence;
+        // canonical adjacency IDs do not encode orientation.
         // Returns null for ambiguous or unsupported layouts.
-        public static JunctionPlan Plan(NetNeighbor[] neighbors,double left,double bottom,double right,double top,double tolerance){
+        public static JunctionPlan Plan(NetNeighbor[] neighbors,string verifiedLeftNet,double left,double bottom,double right,double top,double tolerance){
             if(neighbors==null||neighbors.Length!=3||!TraceSeed.Finite(left)||!TraceSeed.Finite(bottom)||
                 !TraceSeed.Finite(right)||!TraceSeed.Finite(top)||left>=right||bottom>=top||
                 !TraceSeed.Finite(tolerance)||tolerance<0)throw new ArgumentException("Invalid junction domain");
@@ -25,7 +27,7 @@ namespace CopperPourGeneration {
             if(a==null||b==null||horizontal==null)return null;
             if(a.Bottom>b.Bottom){var swap=a;a=b;b=swap;}
             string shared=Has(b,a.NetA)?a.NetA:Has(b,a.NetB)?a.NetB:null;
-            if(shared==null)return null;
+            if(shared==null||shared!=verifiedLeftNet)return null;
             string lower=a.NetA==shared?a.NetB:a.NetA,upper=b.NetA==shared?b.NetB:b.NetA;
             if(lower==upper||!Has(horizontal,lower)||!Has(horizontal,upper))return null;
             double lo=Math.Max(a.Left,b.Left),hi=Math.Min(a.Right,b.Right);
