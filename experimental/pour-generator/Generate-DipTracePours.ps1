@@ -59,7 +59,9 @@ foreach($component in $doc.SelectNodes('/Source/Board/Components/Component')){
 }
 $keys=@($evidence.Keys | Where-Object {$layer -in $evidence[$_].Layers} | Sort-Object)
 $pads=if($keys.Count){Convert-PadEvidenceToSeed -Evidence $evidence -Layer $layer -ExpectedPadKeys $keys}else{ @() }
-$outline=Convert-BoardOutlineToRing -Document $doc -ArcTolerance $ArcTolerance
-$traces=[CopperPourGeneration.TraceInventory]::Read($source,$layer,$ArcTolerance,$null)
+$arc={param($ax,$ay,$mx,$my,$bx,$by,$tol) [CopperPourGeneration.ArcGeometry]::SubdivideArc($ax,$ay,$mx,$my,$bx,$by,$tol)}
+$callback=[Func[double,double,double,double,double,double,double,double[]]]$arc
+$outline=Convert-BoardOutlineToRing -Document $doc -ArcTolerance $ArcTolerance -SubdivideArc $arc
+$traces=[CopperPourGeneration.TraceInventory]::Read($source,$layer,$ArcTolerance,$callback)
 $unitName=if($units -eq 'mm'){'Millimeter'}else{'Inch'}
-Invoke-NativePourPreview -Outline $outline -TraceSeeds @($traces) -PadSeeds @($pads) -Exclusions @() -OutputPath $OutputPath -Side $Side.ToUpperInvariant() -Units $unitName -GridPitch $GridPitch -Clearance $Clearance -BoardClearance $BoardClearance -ExclusionClearance $Clearance -OutlineApproximationError 0
+Invoke-NativePourPreview -Outline $outline -TraceSeeds @($traces) -PadSeeds @($pads) -Exclusions @() -OutputPath $OutputPath -Side $Side.ToUpperInvariant() -Units $unitName -GridPitch $GridPitch -Clearance $Clearance -BoardClearance $BoardClearance -ExclusionClearance $Clearance -OutlineApproximationError $ArcTolerance
