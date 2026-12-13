@@ -2446,6 +2446,21 @@ public sealed class DxfInspectorDialog : Form {
     $run.Enabled=$true
   }
 })
+# Experimental generator is isolated from the existing import/update workflow.
+$generatorDialogPath=Join-Path $base 'experimental/pour-generator/Show-PourGenerator.ps1'
+if(Test-Path -LiteralPath $generatorDialogPath){
+    . $generatorDialogPath
+    $generateButton=New-Object Windows.Forms.Button
+    $generateButton.Text='Generate pours (experimental)'
+    $generateButton.Location=New-Object Drawing.Point(352,10)
+    $generateButton.Size=New-Object Drawing.Size(250,29)
+    $form.Controls.Add($generateButton)
+    $generateButton.Add_Click({
+        if($script:mergeActive){return}
+        Show-PourGenerator -Owner $form -InitialTarget $fields['Target'].Text
+    })
+}
+
 # The form owns its child controls; the explicitly created fonts are disposed
 # separately after the modal window closes.
 try { [void]$form.ShowDialog() } finally { $optionHelp.Dispose();$form.Dispose();$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }
