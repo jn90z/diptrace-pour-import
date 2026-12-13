@@ -13,14 +13,24 @@ function Convert-PadEvidenceToSeed {
         $p=$Evidence[$key]
         if($Layer -notin $p.Layers) {throw "Pad layer mismatch: $key"}
         $s=$p.Surface
-        if($null -eq $s -or $s.Shape -ne 'Rectangle' -or $s.CoverageTemplate.HasTerminals) {
+        if($null -eq $s -or $s.Shape -notin @('Rectangle','Ellipse','Obround') -or $s.CoverageTemplate.HasTerminals) {
             throw "Unsupported pad surface: $key"
         }
-        if($s.Stack.HasAttribute('Corner') -and [double]::Parse($s.Stack.GetAttribute('Corner'),[Globalization.CultureInfo]::InvariantCulture) -ne 0) {
-            throw "Rounded pad surface unsupported: $key"
+        $radius=0.0
+        switch ($s.Shape) {
+            'Rectangle' {
+                if($s.Stack.HasAttribute('Corner')) {
+                    $radius=[Math]::Min($s.W,$s.H)*[double]::Parse($s.Stack.GetAttribute('Corner'),[Globalization.CultureInfo]::InvariantCulture)/100
+                }
+            }
+            'Ellipse' {
+                if($s.W -ne $s.H) {throw "Noncircular ellipse unsupported: $key"}
+                $radius=$s.W/2
+            }
+            'Obround' {$radius=[Math]::Min($s.W,$s.H)/2}
         }
         $result.Add([CopperPourGeneration.PadSeed]::new(
-            [string]$p.Net,[string]$key,($p.X+$s.DeltaX),($p.Y+$s.DeltaY),$s.W,$s.H,$s.Angle))
+            [string]$p.Net,[string]$key,($p.X+$s.DeltaX),($p.Y+$s.DeltaY),$s.W,$s.H,$s.Angle,$radius))
     }
     foreach($key in $Evidence.Keys) {
         if($Layer -in $Evidence[$key].Layers -and -not $seen.ContainsKey($key)) {
