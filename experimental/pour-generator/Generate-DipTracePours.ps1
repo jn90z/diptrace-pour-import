@@ -10,6 +10,7 @@ param(
     [double]$MinimumCopperWidth=0,
     [double]$PreferredBoundaryStep=0,
     [switch]$VectorPreview,
+    [switch]$PathFirstRadial,
     [switch]$RouteKeepoutsAsStrokes,
     [ValidateSet('Top','Bottom')][string]$Side='Top',
     [Parameter(Mandatory)][switch]$ConfirmNoUnmodeledCopperOrExclusions
@@ -18,6 +19,8 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if(-not $ConfirmNoUnmodeledCopperOrExclusions){throw 'Preview requires explicit verification of unsupported copper and exclusions'}
 . (Join-Path $PSScriptRoot 'Invoke-NativePourPreview.ps1')
+. (Join-Path $PSScriptRoot 'Invoke-PathFirstRadial.ps1')
+if($PathFirstRadial -and $VectorPreview){throw 'Choose one preview strategy'}
 . (Join-Path $PSScriptRoot 'Convert-BoardOutline.ps1')
 . (Join-Path $PSScriptRoot 'Convert-PadEvidence.ps1')
 . (Join-Path $PSScriptRoot 'Convert-MountingHoles.ps1')
@@ -77,4 +80,8 @@ if($doc.SelectSingleNode('/Source/Board/Shapes/Shape[contains(@Layer,"Keepout")]
 }
 $exclusions=@($holes)+@($keepouts)
 $unitName=if($units -eq 'mm'){'Millimeter'}else{'Inch'}
+if($PathFirstRadial){
+    Invoke-PathFirstRadial -Outline $outline -TraceSeeds @($traces) -PadSeeds @($pads) -Exclusions $exclusions -OutputPath $OutputPath -Side $Side.ToUpperInvariant() -Units $unitName -GridPitch $GridPitch -Clearance $Clearance -BoardClearance $BoardClearance -ArcTolerance $ArcTolerance
+    return
+}
 Invoke-NativePourPreview -Outline $outline -TraceSeeds @($traces) -PadSeeds @($pads) -Exclusions $exclusions -OutputPath $OutputPath -Side $Side.ToUpperInvariant() -Units $unitName -GridPitch $GridPitch -Clearance $Clearance -BoardClearance $BoardClearance -ExclusionClearance $Clearance -OutlineApproximationError $ArcTolerance -MinimumCopperWidth $MinimumCopperWidth -PreferredBoundaryStep $PreferredBoundaryStep -VectorPreview:$VectorPreview
