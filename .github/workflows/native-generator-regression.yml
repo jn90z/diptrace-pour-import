@@ -19,7 +19,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Expected Windows PowerShell 5.1' }
           $root = Join-Path $PWD 'experimental/pour-generator'
-          foreach ($test in @('Test-Territory.ps1','Test-TraceInventory.ps1','Test-PadSeed.ps1','Test-PadEvidence.ps1','Test-CellAllocation.ps1','Test-PreviewDxf.ps1','Test-OrthogonalUnion.ps1','Test-HoleSafeContours.ps1','Test-NativePourPreview.ps1','Test-DirectXml.ps1','Test-MountingHoles.ps1','Test-DfmCleanup.ps1','Test-ConnectedCopper.ps1','Test-DiagonalSimplifier.ps1','Test-VectorPreview.ps1','Test-ComparisonWorkflow.ps1','Test-SeparatorPath.ps1')) {
+          foreach ($test in @('Test-Territory.ps1','Test-TraceInventory.ps1','Test-PadSeed.ps1','Test-PadEvidence.ps1','Test-CellAllocation.ps1','Test-PreviewDxf.ps1','Test-OrthogonalUnion.ps1','Test-HoleSafeContours.ps1','Test-NativePourPreview.ps1','Test-DirectXml.ps1','Test-MountingHoles.ps1','Test-DfmCleanup.ps1','Test-ConnectedCopper.ps1','Test-DiagonalSimplifier.ps1','Test-VectorPreview.ps1','Test-ComparisonWorkflow.ps1','Test-SeparatorPath.ps1','Test-SharedSeparator.ps1')) {
             Write-Host "Running $test"
             & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root $test)
             if ($LASTEXITCODE -ne 0) { throw "Regression failed: $test" }
