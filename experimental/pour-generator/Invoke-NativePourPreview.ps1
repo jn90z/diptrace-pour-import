@@ -22,7 +22,8 @@ function Invoke-NativePourPreview {
         [Parameter(Mandatory)][double]$ExclusionClearance,
         [Parameter(Mandatory)][double]$OutlineApproximationError,
         [double]$MinimumCopperWidth=0,
-        [double]$PreferredBoundaryStep=0
+        [double]$PreferredBoundaryStep=0,
+        [switch]$VectorPreview
     )
     $ErrorActionPreference='Stop'
     Initialize-NativePourEngine
@@ -54,18 +55,29 @@ function Invoke-NativePourPreview {
     $rects=[CopperPourGeneration.ConnectedCopper]::KeepAnchored($rects,$traces,$pads,$ox,$oy,[int]$cols,[int]$rows,$GridPitch)
     if($rects.Length -eq 0){throw 'No anchored copper remains after DFM cleanup'}
     $contours=[CopperPourGeneration.HoleSafeContours]::Build($rects,$ox,$oy,$GridPitch)
+    $baseline=[CopperPourGeneration.BoundaryQuality]::Measure($contours,$PreferredBoundaryStep)
+    $accepted=0
+    if($VectorPreview){
+        $contours=[CopperPourGeneration.CopperContour[]]@(foreach($c in $contours){
+            $candidate=[CopperPourGeneration.VectorPreviewGate]::Choose($c,$traces,$pads,$ox,$oy,$GridPitch,$MinimumCopperWidth,$PreferredBoundaryStep,$PreferredBoundaryStep)
+            if($candidate.XY.Length -lt $c.XY.Length){$accepted++}
+            $candidate
+        })
+    }
     $quality=[CopperPourGeneration.BoundaryQuality]::Measure($contours,$PreferredBoundaryStep)
     $unitCode=if($Units -eq 'Inch'){1}else{4}
     $full=[IO.Path]::GetFullPath($OutputPath)
-    [CopperPourGeneration.PreviewDxf]::WriteContours($full,$contours,$unitCode,$Side.ToUpperInvariant())
+    if($VectorPreview){[CopperPourGeneration.PreviewDxf]::WriteVectorPreview($full,$contours,$unitCode,$Side.ToUpperInvariant())}
+    else{[CopperPourGeneration.PreviewDxf]::WriteContours($full,$contours,$unitCode,$Side.ToUpperInvariant())}
     $timer.Stop()
     $area=0.0
     foreach($r in $rects){$area+=($r.Right-$r.Left)*($r.Top-$r.Bottom)}
     [pscustomobject]@{
         PreviewOnly=$true;OutputPath=$full;GridCells=$cols*$rows
         TraceSeeds=$traces.Length;PadSeeds=$pads.Length;Exclusions=$Exclusions.Count
-        Rectangles=$rects.Length;Contours=$contours.Length;CopperArea=$area;RawCopperArea=$rawArea;DfmRemovedArea=($rawArea-$dfmArea);IslandRemovedArea=($dfmArea-$area);TotalRemovedArea=($rawArea-$area)
+        Rectangles=$rects.Length;Contours=$contours.Length;CopperArea=$quality.Area;RawCopperArea=$rawArea;DfmRemovedArea=($rawArea-$dfmArea);IslandRemovedArea=($dfmArea-$area);TotalRemovedArea=($rawArea-$quality.Area);VectorRemovedArea=($baseline.Area-$quality.Area)
         MinimumCopperWidth=$MinimumCopperWidth;PreferredBoundaryStep=$PreferredBoundaryStep
+        VectorPreview=[bool]$VectorPreview;AcceptedVectorContours=$accepted;BaselineVertexCount=$baseline.VertexCount;BaselineBoundaryLength=$baseline.Perimeter
         VertexCount=$quality.VertexCount;ShortEdges=$quality.ShortEdges;ConcaveCorners=$quality.ConcaveCorners
         BoundaryLength=$quality.Perimeter;MinimumEdge=$quality.MinimumEdge
         NetCount=@($contours | Select-Object -ExpandProperty Net -Unique).Count
