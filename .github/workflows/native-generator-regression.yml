@@ -25,6 +25,29 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Regression failed: $test" }
           }
 
+      - name: Generator GUI construction smoke test and importer parse
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens=$null; $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'Start-PourImporter.ps1'),[ref]$tokens,[ref]$errors)
+          if($errors.Count){throw ($errors | Out-String)}
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          . (Join-Path $PWD 'experimental/pour-generator/Show-PourGenerator.ps1')
+          Show-PourGenerator -SmokeTest
+      - name: Package experimental GUI source for local testing
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git archive --format=zip --output="$env:RUNNER_TEMP\diptrace-path-first-test.zip" HEAD
+          if($LASTEXITCODE -ne 0){throw 'Archive creation failed'}
+      - name: Upload experimental GUI test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: diptrace-path-first-test
+          path: ${{ runner.temp }}/diptrace-path-first-test.zip
+          if-no-files-found: error
       - name: Upload synthetic round-board comparison
         uses: actions/upload-artifact@v4
         with:
