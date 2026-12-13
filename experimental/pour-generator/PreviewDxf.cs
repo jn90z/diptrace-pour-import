@@ -10,13 +10,29 @@ namespace CopperPourGeneration {
         }
         private static string Num(double v) { return v.ToString("R",CultureInfo.InvariantCulture); }
         public static void Write(string path,CopperRectangle[] rectangles,int units,string side) {
-            if(rectangles==null || rectangles.Length==0 || (units!=1&&units!=4) ||
+            if(rectangles==null) throw new ArgumentNullException("rectangles");
+            var contours=new List<CopperContour>();
+            foreach(var r in rectangles) {
+                if(r==null||r.Left>=r.Right||r.Bottom>=r.Top) throw new ArgumentException("Invalid rectangle");
+                contours.Add(new CopperContour(r.Net,new[]{r.Left,r.Bottom,r.Right,r.Bottom,r.Right,r.Top,r.Left,r.Top},false));
+            }
+            WriteContours(path,contours.ToArray(),units,side);
+        }
+        public static void WriteContours(string path,CopperContour[] contours,int units,string side) {
+            if(contours==null || contours.Length==0 || (units!=1&&units!=4) ||
                 (side!="TOP"&&side!="BOTTOM")) throw new ArgumentException("Invalid preview settings");
             var layers=new SortedSet<string>(StringComparer.Ordinal);
-            foreach(var r in rectangles) {
-                if(r==null||String.IsNullOrEmpty(r.Net)||!TraceSeed.Finite(r.Left)||!TraceSeed.Finite(r.Right)||
-                    !TraceSeed.Finite(r.Bottom)||!TraceSeed.Finite(r.Top)||r.Left>=r.Right||r.Bottom>=r.Top)
-                    throw new ArgumentException("Invalid copper rectangle");
+            foreach(var r in contours) {
+                if(r==null||String.IsNullOrEmpty(r.Net)||r.IsHole||r.XY==null)
+                    throw new ArgumentException("Invalid contour or internal hole");
+                new PolygonPadSeed(r.Net,"preview",r.XY);
+                double area=0;
+                for(int i=0;i<r.XY.Length;i+=2) {
+                    int j=(i+2)%r.XY.Length;
+                    if(r.XY[i]!=r.XY[j]&&r.XY[i+1]!=r.XY[j+1]) throw new ArgumentException("Nonorthogonal contour");
+                    area+=r.XY[i]*r.XY[j+1]-r.XY[j]*r.XY[i+1];
+                }
+                if(area<=0||!TraceSeed.Finite(area)) throw new ArgumentException("Invalid exterior orientation");
                 foreach(char c in r.Net) if(c<'0'||c>'9') throw new ArgumentException("Expected numeric DipTrace net ID");
                 layers.Add("PREVIEW_"+side+"_NET"+r.Net);
             }
@@ -34,11 +50,11 @@ namespace CopperPourGeneration {
                 }
                 Pair(w,0,"ENDTAB");Pair(w,0,"ENDSEC");
                 Pair(w,0,"SECTION");Pair(w,2,"ENTITIES");
-                foreach(var r in rectangles) {
+                foreach(var r in contours) {
                     Pair(w,0,"LWPOLYLINE");Pair(w,100,"AcDbEntity");Pair(w,8,"PREVIEW_"+side+"_NET"+r.Net);
-                    Pair(w,100,"AcDbPolyline");Pair(w,90,"4");Pair(w,70,"1");
-                    double[] xy={r.Left,r.Bottom,r.Right,r.Bottom,r.Right,r.Top,r.Left,r.Top};
-                    for(int i=0;i<8;i+=2) {Pair(w,10,Num(xy[i]));Pair(w,20,Num(xy[i+1]));}
+                    Pair(w,100,"AcDbPolyline");Pair(w,90,(r.XY.Length/2).ToString(CultureInfo.InvariantCulture));Pair(w,70,"1");
+                    double[] xy=r.XY;
+                    for(int i=0;i<xy.Length;i+=2) {Pair(w,10,Num(xy[i]));Pair(w,20,Num(xy[i+1]));}
                 }
                 Pair(w,0,"ENDSEC");Pair(w,0,"EOF");
             }
