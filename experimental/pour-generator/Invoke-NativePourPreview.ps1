@@ -1,7 +1,7 @@
 #requires -Version 5.1
 function Initialize-NativePourEngine {
     if ('CopperPourGeneration.PreviewDxf' -as [type]) {return}
-    $code=foreach($file in @('Territory.cs','ArcGeometry.cs','TraceInventory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','DfmCleanup.cs','ConnectedCopper.cs','OrthogonalUnion.cs','HoleSafeContours.cs','PreviewDxf.cs')) {
+    $code=foreach($file in @('Territory.cs','ArcGeometry.cs','TraceInventory.cs','PadSeed.cs','BoardDomain.cs','CellAllocation.cs','DfmCleanup.cs','ConnectedCopper.cs','OrthogonalUnion.cs','HoleSafeContours.cs','BoundaryQuality.cs','PreviewDxf.cs')) {
         (Get-Content -LiteralPath (Join-Path $PSScriptRoot $file) -Raw) -replace '(?m)^using .*;\r?\n',''
     }
     Add-Type -TypeDefinition ("using System; using System.Collections.Generic; using System.Linq; using System.IO; using System.Text; using System.Globalization; using System.Xml;`n"+($code -join "`n")) -ReferencedAssemblies @('System.dll','System.Core.dll','System.Xml.dll') -ErrorAction Stop
@@ -54,6 +54,7 @@ function Invoke-NativePourPreview {
     $rects=[CopperPourGeneration.ConnectedCopper]::KeepAnchored($rects,$traces,$pads,$ox,$oy,[int]$cols,[int]$rows,$GridPitch)
     if($rects.Length -eq 0){throw 'No anchored copper remains after DFM cleanup'}
     $contours=[CopperPourGeneration.HoleSafeContours]::Build($rects,$ox,$oy,$GridPitch)
+    $quality=[CopperPourGeneration.BoundaryQuality]::Measure($contours,$PreferredBoundaryStep)
     $unitCode=if($Units -eq 'Inch'){1}else{4}
     $full=[IO.Path]::GetFullPath($OutputPath)
     [CopperPourGeneration.PreviewDxf]::WriteContours($full,$contours,$unitCode,$Side.ToUpperInvariant())
@@ -65,6 +66,8 @@ function Invoke-NativePourPreview {
         TraceSeeds=$traces.Length;PadSeeds=$pads.Length;Exclusions=$Exclusions.Count
         Rectangles=$rects.Length;Contours=$contours.Length;CopperArea=$area;RawCopperArea=$rawArea;DfmRemovedArea=($rawArea-$dfmArea);IslandRemovedArea=($dfmArea-$area);TotalRemovedArea=($rawArea-$area)
         MinimumCopperWidth=$MinimumCopperWidth;PreferredBoundaryStep=$PreferredBoundaryStep
+        VertexCount=$quality.VertexCount;ShortEdges=$quality.ShortEdges;ConcaveCorners=$quality.ConcaveCorners
+        BoundaryLength=$quality.Perimeter;MinimumEdge=$quality.MinimumEdge
         NetCount=@($contours | Select-Object -ExpandProperty Net -Unique).Count
         ElapsedMilliseconds=$timer.ElapsedMilliseconds;Units=$Units;Side=$Side
     }
