@@ -2,9 +2,11 @@
 
 **Version 1.5.0 | DipTrace 5.3 | Windows PowerShell 5.1**
 
-Release preparation: v1.5.0 supersedes the earlier RC1. The published stable release remains v1.4.0 until promotion.
+**Latest stable release: [v1.5.0](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.5.0)** — published December 11, 2026.
 
-[![Geometry and XML regression](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml/badge.svg?branch=feature%2Fradial-priority-assignment)](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml?query=branch%3Afeature%2Fradial-priority-assignment)
+`main` documents the stable v1.5.0 runtime. [v1.5.1 development](https://github.com/jn90z/diptrace-pour-import/tree/v1.5.1) is separate and has not been published as a stable release. Use [Releases](https://github.com/jn90z/diptrace-pour-import/releases) for versioned downloads.
+
+[![Geometry and XML regression](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml/badge.svg?branch=main)](https://github.com/jn90z/diptrace-pour-import/actions/workflows/geometry-regression.yml?query=branch%3Amain)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -14,7 +16,7 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 ## Pour Priority Inspector
 
-The Pour Priority Inspector is integrated into the standard v1.5.0 import and update workflow. Verify the SHA-256 checksum accompanying any runtime ZIP before extracting.
+The Pour Priority Inspector provides a read-only preview of the destination PCB and proposed copper pour sequence before export. Use the toolbar to show or hide geometry, pads, component origins, priority labels and guides. The table displays original and proposed priorities.
 
 ### Workflow
 
@@ -56,13 +58,13 @@ Manual arrangement JSON schema 2 contains the ordered selected pour IDs and the 
 
 ### Validation and limitations
 
-Synthetic angular and filtered arrangement regressions passed in builds #289 and #298. The Windows CI workflow includes embedded C# compilation and a rendering smoke test; representative real-board exports have been tested; final layout changes and compatibility fixes require regression verification. Pad coverage is limited to GENA-eligible pads; unsupported surfaces are approximate markers and component markers are placement origins, not body outlines. Explicit end-angle input is not yet implemented; use directed sweep instead.
+The published v1.5.0 runtime was built from commit [`6e2d2ff`](https://github.com/jn90z/diptrace-pour-import/commit/6e2d2ff0936743ce79e6e5fc7d640c92c8b67897) and passed [production build #317](https://github.com/jn90z/diptrace-pour-import/actions/runs/48890768651), including automated regressions, static analysis and ZIP integrity verification. Representative real-board exports were tested; not every GUI interaction and older drawing has been manually retested. Pad coverage is limited to GENA-eligible pads; unsupported surfaces are approximate markers and component markers are placement origins, not body outlines. Explicit end-angle input is not yet implemented; use directed sweep instead.
 
 ## What's new in v1.5.0
 
-Native ASCII DXF import, interactive geometry repair, automatic worker allocation, and the integrated Pour Priority Inspector are included in one release. The radial-priority-assignment branch supersedes the previous geometry-inspector RC1 as the release source. The separate concurrency development branch is not a release source.
+Native ASCII DXF import, interactive geometry repair, automatic worker allocation, and the integrated Pour Priority Inspector are included in one release. The release uses bounded concurrent DXF and GENA evidence analysis with ordered XML mutation.
 
-Automated regression covers geometry, scheduling, input immutability, XML preservation, ordering and package integrity. Real-board testing has confirmed successful export on representative designs; always inspect flagged nets, repour and run DRC/connectivity checks in DipTrace. No runtime speedup over v1.4.0 is claimed.
+Automated regression covers geometry, scheduling, input immutability, XML preservation, ordering and package integrity. Real-board testing has confirmed successful export on representative designs; always inspect flagged nets, repour and run DRC/connectivity checks in DipTrace. No measured runtime speedup over the previous stable release is claimed.
 
 ### Native DXF workflow
 
@@ -74,7 +76,7 @@ Automated regression covers geometry, scheduling, input immutability, XML preser
 6. Review diagnostics and layer conflicts. Allow intersecting outlines is checked by default in the GUI; clear it when overlaps are not intended. This setting does not waive invalid-ring or nesting checks.
 7. Export repaired DXF to a new file, or Continue to the PCB merge. Preview before exporting the PCB XML, then repour and run DRC and connectivity checks in DipTrace.
 
-The initial importer accepts planar LWPOLYLINE contours including bulges. Known annotations (dimensions, text and leaders) are ignored. Unsupported geometric entities, unresolved invalid rings and nested contours block export. Intersecting boundaries are allowed by default in the GUI; the CLI retains its strict default unless invoked with `-AllowDxfBoundaryIntersections`. This does not establish final copper clearance. Near-clearance findings are advisory outline distances, not final copper clearance measurements. Native DXF supports Preserve and Manual alignment without additional geometry scaling at this stage.
+The importer accepts planar LWPOLYLINE contours including bulges. Known annotations (dimensions, text and leaders) are ignored. Unsupported geometric entities, unresolved invalid rings and nested contours block export. Intersecting boundaries are allowed by default in the GUI; the CLI retains its strict default unless invoked with `-AllowDxfBoundaryIntersections`. This does not establish final copper clearance. Near-clearance findings are advisory outline distances, not final copper clearance measurements. Native DXF supports Preserve and Manual alignment only, with additional geometry scale fixed at 1. For DXF, unit conversion is handled by the selected drawing units.
 
 ```powershell
 .\Merge-DipTracePours.ps1 -TargetPath board.dipxml -SourcePath copper.dxf -OutputPath merged.dipxml -DxfLayer POURS -DxfSide Top -AnalyzeOnly
@@ -84,7 +86,7 @@ The initial importer accepts planar LWPOLYLINE contours including bulges. Known 
 
 DXF contour analysis uses a bounded concurrent job queue. The default worker limit is 75% of detected logical processors (rounded down, minimum one, maximum 16), further limited by contour count. This is a scheduling limit, not a CPU affinity or utilization guarantee. The GUI does not expose a thread selector. Advanced CLI users can use `-MaxThreads 1` for sequential scheduling or `-MaxThreads 2` through `16` for a manual limit; `0` restores automatic allocation. GENA also supports bounded concurrent evidence evaluation and ordered pour scheduling. PCB XML mutation and scoring remain sequential. No additional concurrency optimization is planned for this release.
 
-See [DXF import design](docs/DXF-IMPORT-DESIGN.md) for architecture and planned regression coverage. No additional runtime dependencies are introduced. Only synthetic regression fixtures are distributed.
+See [DXF import design](docs/DXF-IMPORT-DESIGN.md) and the [Geometry Inspector design](docs/GEOMETRY-INSPECTOR.md) for architecture and regression coverage. No additional runtime dependencies are introduced. Only synthetic regression fixtures are distributed.
 
 ## Features
 
@@ -103,9 +105,10 @@ See [GitHub Actions](https://github.com/jn90z/diptrace-pour-import/actions) for 
 
 ## Installation
 
-1. Download a runtime package or the source archive from [Releases](https://github.com/jn90z/diptrace-pour-import/releases).
-2. Keep `Start-PourImporter.ps1` and `Merge-DipTracePours.ps1` in the same directory.
-3. Open Windows PowerShell 5.1 in that directory and launch:
+1. Download `DipTrace-PourImporter-v1.5.0.zip` and its `.sha256` checksum from the [v1.5.0 release](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.5.0), or use the tagged source archive.
+2. For the runtime ZIP, verify its SHA-256 hash with `Get-FileHash -Algorithm SHA256 .\DipTrace-PourImporter-v1.5.0.zip` and compare it with the supplied checksum before extracting.
+3. Extract the archive and keep `Start-PourImporter.ps1` and `Merge-DipTracePours.ps1` in the same directory.
+4. Open Windows PowerShell 5.1 in that directory and launch:
 
 ```powershell
 powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\Start-PourImporter.ps1
@@ -117,12 +120,10 @@ No separate compiler, Python installation or PSScriptAnalyzer installation is re
 
 ## Typical workflow
 
-<!-- Illustration: ![Copper geometry conversion](docs/images/01_geometry.jpg) — uncomment after uploading the JPEG. -->
-
 1. Export the complete destination PCB as DipTrace PCB Layout XML.
 2. For an import, select a native ASCII DXF drawing or export a separate source XML with native pours or supported copper shapes. Native DXF opens the layer, units and Geometry Inspector workflow described above. The legacy DXF-to-DipTrace-XML workflow also remains supported: import into a separate board with correct units, **Add** mode, **Fill closed areas** and **Embedded Polygons**, then export the copper shapes as PCB XML.
 3. Choose **Import new pours** or **Update existing pours**. Select the PCB files and a fresh output filename.
-4. Enable **Analyze only (no PCB output)** and click **Start** to preview alignment, nets and priorities. Check the log and inspector. Clear Analyze only and run again to approve and export through the Priority Inspector.
+4. Enable **Analyze only (no PCB output)** and click **Start** to preview alignment, nets and priorities. Check the log and inspector. Clear Analyze only and run again. With sequential priorities enabled, approve the arrangement in the Priority Inspector; otherwise the importer exports without opening that inspector.
 5. Open the result in DipTrace, inspect flagged pours, repour the affected layers, run DRC and connectivity checks, and save as a native PCB file.
 
 The original files are not overwritten. Choose a fresh output filename for each export.
@@ -144,7 +145,7 @@ Hover over a control for a short explanation. The guides below use the labels sh
 
 ### Import Top and Bottom pours
 
-These controls apply to **Import new pours**.
+These controls apply to **Import new pours**. Source type and shape-layer override apply to XML imports; native DXF uses the drawing layer and destination side selected in its own dialog.
 
 | Control | Default | How to use it |
 |---|---|---|
@@ -154,9 +155,7 @@ These controls apply to **Import new pours**.
 
 ### Coordinate alignment
 
-These controls transform incoming copper in **Import new pours**. The destination PCB provides the reference geometry.
-
-<!-- Illustration: ![Coordinate alignment modes](docs/images/04_alignment.jpg) — uncomment after uploading the JPEG. -->
+These controls transform incoming copper in **Import new pours**. The destination PCB provides the reference geometry. The table describes XML imports; native DXF only permits Preserve or Manual alignment with scale 1.
 
 | Control | Default | How to use it |
 |---|---|---|
@@ -186,34 +185,45 @@ Enter the four displayed dimensions in inches, regardless of the destination XML
 
 #### Favor a pad during import
 
-1. Leave **Auto Net Assignment** enabled and click **Start**. The **Pad preferences** window opens when the PCB provides pad choices.
+1. In **Import new pours**, leave **Auto Net Assignment** enabled and click **Start**. The **Pad preferences** window opens when the PCB provides pad choices; it does not open in update mode.
 2. Use **Filter pads** to find a part, value, footprint, pad number, pin note or example reference. The table shows the displayed pad number or a labeled internal ID when the source omits that number.
-3. Select **None** for standard scoring, **Favor** for up to 10 additional points, or **Strong** for up to 20. Choices apply to matching parts, values and footprints for that run.
+3. Select **None** for standard scoring, **Favor (+10pts)** for up to 10 additional points, or **Strong (+20pts)** for up to 20. Choices apply to matching parts, values and footprints for that run.
 4. Click **Continue** to run with your choices or **Cancel** to return to the main window. Use the preview to review preference-assisted assignments before exporting.
 
-On the documented LED footprints, `J2835` pad `1` with note `K` is the thermal cathode. `NSSM573AT` displayed pad `2` with note `CATHODE_(RED)` is the red cathode. Check the labels in your board's export. For a hand-drawn pour that misses the pad center, at least 25% pad coverage and an attached trace inside the polygon can qualify the net. Verified source net assignments carry over directly.
+Check the displayed pad number and pin note against your own board's export. Pad preferences affect evidence-based ranking; they do not force an assignment without qualifying evidence. For a hand-drawn pour that misses the pad center, at least 25% pad coverage and an attached trace inside the polygon can qualify the net. Verified source net assignments carry over directly.
 
 ### Sequential priorities
 
-<!-- Illustration: ![Six sequential priority modes](docs/images/05_priorities.jpg) — uncomment after uploading the JPEG. -->
+The main window has one checkbox, **Assign sequential pour priorities** (on by default). Click **Start** to analyze and open the Priority Inspector automatically. Turning it off skips the inspector and retains existing/native priorities; converted shapes receive priority 0.
 
-| Control | Default | How to use it |
+Use **Ordering settings** inside the inspector, not the main window.
+
+| Setting | Initial value | Purpose |
 |---|---|---|
-| **Assign sequential pour priorities** | On | Assign consecutive priorities to the imported pours or to the existing pours in Update mode, including both sides of a two-layer PCB. In Import mode, collisions with existing priorities are reported. Turning it off keeps native pour priorities and gives converted shapes priority `0`. In Update mode, turning it off keeps existing priorities. |
-| **Start** | `100` | First priority in the sequence. Each subsequent pour receives one higher value. |
-| Priority order | **Left to right** | **Left to right** and **Right to left** sort by the pour centers' X coordinates. **Clockwise** and **Counterclockwise** sweep around a center. **Outside to center** and **Center to outside** order by radial bands and sweep within each band. |
-| Center | **Auto center from board outline** | Available for circular and radial orders. Use the midpoint of the destination outline bounds or choose **DipTrace origin is board center** to use the destination's stored origin. |
-| Start angle | `0°` (12 o'clock) | Available for circular and radial orders. Enter degrees clockwise from positive Y. |
-| Radial sweep direction | **Clockwise** | Available for the two radial orders. Choose **Clockwise** or **Counterclockwise** within each band. |
-| **Radial bands** | `5` | Legacy equal-width band ordering, from 1 to 100. |
-| **Detect rings** | Off | Group pours by observed center radius rather than equal-width bands. |
-| **Radius tolerance (PCB units)** | `0.01` | Maximum radial spread within a detected ring, in destination PCB XML units. Adjust to suit the drawing scale. |
+| Ordering method | LeftToRight | Six linear, circular and radial modes |
+| Reference center | Outline | Outline bounds, Origin or Custom X/Y in PCB units |
+| Angle convention | Clock | Clock: positive Y, increasing CW; Cartesian: positive X, increasing CCW |
+| Start angle | 0° | Starting ray |
+| Angular step | 0 | Optional angular sectors for circular modes |
+| Radial sweep | Clockwise | Direction within radial groups |
+| Legacy band count | 5 | Equal-width radial bands |
+| Ring tolerance | 0 (off) | Observed radius grouping |
+| Fixed spacing | 0 (off) | Fixed-width rings; mutually exclusive with ring tolerance |
+| Directed sweep | 360° | Existing-pour polar selection |
+| Reference radius | -1 (all) | Existing-pour radial selection |
+| Reference radius tolerance | 0.01 | Distance tolerance in PCB units |
+| Starting priority | 100 | First assigned priority |
+| Priority increment | 1 | Increase between assigned priorities |
+
+Inspect the geometry, move rows up/down or reset, and select **Approve and export** on the dedicated navigation row. **Close** discards the preview. Analyze-only mode does not offer export. Recalculate discards manual order edits and reopens the preview.
+
+See [Pour Priority Inspector](#pour-priority-inspector) for the approval workflow and CLI examples.
 
 ### Preview and logging
 
 | Control | Default | How to use it |
 |---|---|---|
-| **Analyze only (no PCB output)** | Off | Run either action to inspect planned layers, priorities, assignments and warnings in the log. The GUI preview writes the log only. |
+| **Analyze only (no PCB output)** | Off | Run either action to inspect planned layers, priorities, assignments and warnings in the log. No PCB XML or review CSV is exported. With sequential priorities enabled, the GUI opens a read-only inspector and uses temporary preview data; an arrangement can be saved separately. |
 | **Verbose logging** | Off | Include more geometry and pad and route evidence details in the log, including details for pours without review flags. |
 
 ## Command-line usage
@@ -238,8 +248,6 @@ CLI dimensions use inches by default. `-SettingsUnits` also accepts `mm`, `mil` 
 
 ## GENA v2 — automatic net assignment
 
-<!-- Illustration: ![Pad surface coverage](docs/images/02_coverage.jpg) — uncomment after uploading the JPEG. -->
-
 Geometric Evidence Net Assignment ranks existing destination nets using electrical connectivity and geometric evidence. Legacy v1 comparison is diagnostic only.
 
 | Evidence | Weight |
@@ -253,13 +261,11 @@ Geometric Evidence Net Assignment ranks existing destination nets using electric
 
 The minimum assignment score is 20 and minimum winning margin is 5, subject to eligibility rules and a boundary-depth exception. GENA uses pads, trace segments and ratlines on the pour's outer copper layer. Through pads can contribute on both faces. A mixed-layer trace contributes local copper evidence along each face, with direct pad-to-pad credit limited to a continuous same-layer trace.
 
-Assigned new pours are marked poured; unresolved or assignment-disabled new pours remain unpoured. Existing pour states are preserved. Review assignments before manufacturing.
+Assigned new pours are marked poured; unresolved or assignment-disabled new pours remain unpoured. Import preserves existing pour states. Update invalidates affected cached fills when priorities or nets change. Review assignments before manufacturing.
 
 See [NET-ASSIGNMENT.md](NET-ASSIGNMENT.md) for algorithm background.
 
 ### Review CSV
-
-<!-- Illustration: ![Net assignment and pour states](docs/images/03_assignment.jpg) — uncomment after uploading the JPEG. -->
 
 Use `-WriteReviewCsv` with automatic net assignment enabled (the default) to produce `<OutputPath>.review.csv`. The GUI requests this automatically for exports with automatic assignment enabled. Analyze Only in the GUI does not reserve the report filename.
 
@@ -291,6 +297,13 @@ Run the synthetic tests from a full source checkout using Windows PowerShell 5.1
 
 ```powershell
 .\tests\Test-Geometry.ps1
+.\tests\Test-ConcurrentPourScheduler.ps1
+.\tests\Test-DxfLayerReader.ps1
+.\tests\Test-DxfArcGeometry.ps1
+.\tests\Test-DxfContourBuilder.ps1
+.\tests\Test-DxfRingRepair.ps1
+.\tests\Test-DxfContourAnalysis.ps1
+.\tests\Test-DxfInspectorSession.ps1
 .\tests\Test-XmlHelpers.ps1
 .\tests\Test-MergeIntegration.ps1
 .\tests\Test-ExistingPourUpdate.ps1
@@ -298,12 +311,12 @@ Run the synthetic tests from a full source checkout using Windows PowerShell 5.1
 .\tests\Test-PadPreferences.ps1
 ```
 
-The Windows workflow also checks function documentation, PowerShell syntax, PSScriptAnalyzer errors and unreviewed warnings, and release archive integrity. The analyzer module is pinned and cached in CI. The local benchmark utility can compare versions using private inputs; production fixtures, logs and benchmark results must remain outside the repository.
+The Windows workflow also includes a priority-viewer rendering smoke test and checks function documentation, PowerShell syntax, PSScriptAnalyzer errors and unreviewed warnings, and release archive integrity. The analyzer module is pinned and cached in CI. The local benchmark utility can compare versions using private inputs; production fixtures, logs and benchmark results must remain outside the repository.
 
 ## Known limitations
 
-- Native DXF supports planar LWPOLYLINE contours including bulges; unsupported selected-layer entities are rejected. Curved native XML pour boundaries are not silently approximated.
-- Nested DXF contours are not supported as holes; invalid rings and detected nesting block export. Intersecting boundaries require explicit consent.
+- Native DXF supports planar LWPOLYLINE contours including bulges; known annotation entities are ignored and unsupported geometric entities on the selected layer are rejected. Curved native XML pour boundaries are not silently approximated.
+- Nested DXF contours are not supported as holes; invalid rings and detected nesting block export. The GUI allows intersecting outlines by default; uncheck the option to enforce separation. The CLI requires `-AllowDxfBoundaryIntersections` to permit them.
 - Custom and compound pad coverage uses deterministic sampling, not exact area integration.
 - Imported overlapping pours remain separate; exact Boolean union is not implemented.
 - GENA uses outer-layer evidence. It omits pads with blind or blocked layers and uses only center evidence for unsupported pad surfaces.
