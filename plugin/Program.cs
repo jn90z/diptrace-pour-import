@@ -10,8 +10,8 @@ using System.Windows.Forms;
 using Microsoft.VisualBasic.FileIO;
 
 [assembly: AssemblyTitle("DipTrace Copper Pour Importer")]
-[assembly: AssemblyVersion("1.5.0.1")]
-[assembly: AssemblyFileVersion("1.5.0.1")]
+[assembly: AssemblyVersion("1.5.0.2")]
+[assembly: AssemblyFileVersion("1.5.0.2")]
 
 namespace CopperPourImporter
 {
@@ -40,8 +40,9 @@ namespace CopperPourImporter
                 var exchange = new Exchange(args[0], Path.Combine(workspace, "target.dipxml"));
                 string merged = Path.Combine(workspace, "merged.dipxml");
 
-                bool prepared = RunImporter(workspace);
-                AppendEngineLogs(workspace, log);
+                bool prepared;
+                try { prepared = RunImporter(workspace); }
+                finally { TryAppendEngineLogs(workspace, log); }
                 if (!prepared)
                 {
                     File.AppendAllText(log, "No import prepared." + Environment.NewLine);
@@ -157,6 +158,15 @@ namespace CopperPourImporter
                 }
             }
             throw new IOException("Could not create a local DipTrace plugin log.");
+        }
+
+        // Preserve diagnostics even when the child cannot complete its import.
+        // A logging failure must not hide the original error or block a verified plan.
+        private static void TryAppendEngineLogs(string workspace, string log)
+        {
+            try { AppendEngineLogs(workspace, log); }
+            catch (IOException error) { TryAppendLog(log, "Could not collect engine logs: " + error.Message); }
+            catch (UnauthorizedAccessException error) { TryAppendLog(log, "Could not collect engine logs: " + error.Message); }
         }
 
         private static void AppendEngineLogs(string workspace, string log)

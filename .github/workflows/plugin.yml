@@ -37,6 +37,11 @@ jobs:
       - name: Build and verify the plugin archive
         shell: powershell
         run: .\plugin\Build-Plugin.ps1
+      - name: Verify compiled final review actions
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\plugin\tests\Test-ReviewForm.ps1 -PluginExe .\plugin\bin\Release\net48\CopperPourImporter.exe
+          if ($LASTEXITCODE -ne 0) {throw 'Final review action test failed.'}
       - uses: actions/upload-artifact@v4
         with:
           name: DipTrace-CopperPourImporter-Plugin

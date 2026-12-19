@@ -10,7 +10,7 @@ namespace CopperPourImporter
     {
         public ReviewForm(ImportPlan plan, Dictionary<int, string> reviews, string log, Action apply)
         {
-            Text = "Review copper pours";
+            Text = "Review additions to active PCB";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(780, 410);
             MinimumSize = new Size(620, 310);
@@ -65,7 +65,7 @@ namespace CopperPourImporter
             var note = new Label
             {
                 AutoSize = true,
-                Text = "Apply adds these outlines to the active PCB. Verify assignments, repour and run DRC in DipTrace."
+                Text = "Apply adds these outlines to the active PCB. Repour, run DRC and save the project normally."
             };
             layout.Controls.Add(note, 0, 2);
             var buttons = new FlowLayoutPanel
@@ -73,8 +73,8 @@ namespace CopperPourImporter
                 AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft
             };
             layout.Controls.Add(buttons, 0, 3);
-            var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
-            var commit = new Button { Text = "Apply", AutoSize = true };
+            var cancel = new Button { Name = "CancelImport", Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
+            var commit = new Button { Name = "ApplyToBoard", Text = "Apply to active PCB", AutoSize = true };
             var openLog = new Button { Text = "Open log folder", AutoSize = true };
             buttons.Controls.Add(commit);
             buttons.Controls.Add(cancel);

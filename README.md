@@ -16,7 +16,7 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 ## DipTrace plugin development
 
-This branch integrates the stable v1.5.0 importer with the PCB Layout plugin. Launch from DipTrace to import native DXF or PCB XML into the active board through a reviewed, add-only exchange. Existing-pour editing remains standalone until its host edit contract is validated. This is a development build, not a stable plugin release. See [plugin installation, build and acceptance testing](plugin/README.md).
+This branch integrates the stable v1.5.0 importer with the PCB Layout plugin. Launch from DipTrace to import native DXF or PCB XML into the active board through a reviewed, add-only exchange. Only the source is selected; temporary PCB XML is internal to the plugin. After Apply, repour, check DRC and save normally in DipTrace. Existing-pour editing remains standalone until its host edit contract is validated. This is a development build, not a stable plugin release. See [plugin installation, build and acceptance testing](plugin/README.md).
 
 ## Pour Priority Inspector
 

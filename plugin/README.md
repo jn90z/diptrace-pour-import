@@ -1,6 +1,6 @@
 # DipTrace PCB Layout plugin
 
-Copper Pour Importer adds pours from a native ASCII DXF drawing or DipTrace PCB XML source to the active PCB. The plugin uses the stable v1.5.0 importer engine (plugin development build 1.5.0.1), including the shared geometry and priority inspectors, two-sided net assignment and native DXF import, weighted GENA v2, coordinate alignment, duplicate handling and sequential priorities. GENA and priority ordering start enabled.
+Copper Pour Importer adds pours from a native ASCII DXF drawing or DipTrace PCB XML source to the active PCB. The plugin uses the stable v1.5.0 importer engine (plugin development build 1.5.0.2), including the shared geometry and priority inspectors, two-sided net assignment and native DXF import, weighted GENA v2, coordinate alignment, duplicate handling and sequential priorities. GENA and priority ordering start enabled.
 
 ## Install
 
@@ -18,11 +18,11 @@ If you cannot install the plugin, extract the standalone importer to a folder yo
 
 ## Import
 
-1. Select a native DXF drawing or source PCB XML containing existing pours or filled shapes. The active project supplies the destination; no manual target export is required.
-2. Select the source. Adjust alignment, dimensions, priorities, and automatic assignment as needed.
-3. Choose **Prepare import**. For DXF, confirm the drawing layer, units and copper side, then inspect or repair the contours. When sequential priorities are enabled, approve their ordering in the Priority Inspector. **Analyze only** is read-only.
-4. Inspect the final proposed assignments, then choose **Apply** or **Cancel**. Only Apply returns that batch of outlines to DipTrace.
-5. Check the additions and their intended connections, repour, run DRC and the connectivity check, and save the board.
+1. Select a native DXF drawing or source PCB XML containing existing pours or filled shapes. The active project supplies the destination. There are no target or output file selectors in plugin mode; no separate PCB XML export or import is required.
+2. Adjust alignment, dimensions, priorities, and automatic assignment as needed.
+3. Choose **Prepare import**. For DXF, confirm the drawing layer, units and copper side, then inspect or repair the contours. When sequential priorities are enabled, choose **Continue to review** in the Priority Inspector. **Preview only (no board changes)** is read-only.
+4. Inspect the final proposed assignments, then choose **Apply to active PCB** or **Cancel**. Only Apply returns that batch of outlines to DipTrace.
+5. Check the additions and their intended connections, repour, run DRC and the connectivity check, and save the board normally in DipTrace. The plugin never writes the native PCB file directly.
 
 Cancel or close before Apply to leave the live board as it was. Reopen the plugin to revise options after reviewing a batch. Detailed engine logs are local under `%LOCALAPPDATA%\DipTrace\PluginLogs`, with a temporary-folder fallback. Logs can contain design identifiers and coordinates. Existing XML import settings and geometry limitations are described in the [standalone README](https://github.com/jn90z/diptrace-pour-import/blob/main/README.md).
 
@@ -41,7 +41,7 @@ dotnet run --configuration Release --project .\plugin\tests\ExchangeTests.csproj
 
 The build verifies the archive contents and writes the ZIP and SHA-256 file to `plugin\dist`. The Windows plugin workflow builds and uploads the installable archive after running the exchange tests.
 
-The launcher uses the official SDK's complete-export and Edit-import contract. It reads a private snapshot, reuses the standalone engine and checks both the existing pours and the rest of the merged board. The return payload contains only the new selected pours with host-allocated IDs. Apply verifies a staged sibling XML file before replacing the host exchange, and a no-op leaves the original content and timestamp intact. [DipTrace plugin specification](https://www.diptrace.com/books/DipTrace_Plugins.pdf) · [Official SDK context pack](https://www.diptrace.com/docs/plugin_sdk.zip)
+DipTrace creates its exchange automatically; the launcher uses the SDK's complete-export and Edit-import contract. All intermediate PCB XML, repaired contours, pad preferences, and priority plans are kept in a private temporary workspace and removed when the launcher exits normally. The user can still explicitly save a repaired source DXF or a reusable arrangement if desired. It reads a private snapshot, reuses the standalone engine and checks both the existing pours and the rest of the merged board. The return payload contains only the new selected pours with host-allocated IDs. Apply verifies a staged sibling XML file before replacing the host exchange, and a no-op leaves the original content and timestamp intact. [DipTrace plugin specification](https://www.diptrace.com/books/DipTrace_Plugins.pdf) · [Official SDK context pack](https://www.diptrace.com/docs/plugin_sdk.zip)
 
 ## DipTrace host acceptance
 

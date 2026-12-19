@@ -25,6 +25,7 @@ if ($pluginMode) {
   $PluginWorkspace=[IO.Path]::GetFullPath($PluginWorkspace)
   if (-not [IO.File]::Exists((Join-Path $PluginWorkspace 'target.dipxml'))) {throw 'Plugin workspace is missing the active PCB snapshot.'}
 }
+$temporaryDirectory=if ($pluginMode) {$PluginWorkspace} else {[IO.Path]::GetTempPath()}
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -41,17 +42,17 @@ $form.Font=$formFont
 $fields=@{}
 $fileRows=@{}
 $operationLabel=New-Object Windows.Forms.Label
-$operationLabel.Text='Action'
+$operationLabel.Text=if ($pluginMode) {'Destination: active DipTrace PCB'} else {'Action'}
 $operationLabel.Location=New-Object Drawing.Point(18,15)
 $operationLabel.AutoSize=$true
 $form.Controls.Add($operationLabel)
 $operation=New-Object Windows.Forms.ComboBox
 $operation.DropDownStyle='DropDownList'
-[void]$operation.Items.AddRange(@('Import new pours','Update existing pours'))
+if ($pluginMode) {[void]$operation.Items.Add('Import new pours')} else {[void]$operation.Items.AddRange(@('Import new pours','Update existing pours'))}
 $operation.SelectedIndex=0
 $operation.Location=New-Object Drawing.Point(92,12)
 $operation.Width=240
-$form.Controls.Add($operation)
+if (-not $pluginMode) {$form.Controls.Add($operation)} else {$operation.Enabled=$false}
 <#
 .SYNOPSIS
     Create a labeled path field and browse button. Capture row-specific values in the click closure and dispose each dialog after use.
@@ -85,21 +86,15 @@ function Add-FileRow([string]$caption,[int]$y,[string]$key,[string]$filter) {
  $fields[$key]=$tb
  $fileRows[$key]=@($label,$tb,$btn)
 }
-Add-FileRow -caption 'Complete PCB layout XML (.dipxml)' -y 50 -key 'Target' -filter 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
-Add-FileRow -caption 'Source pours, shapes or native DXF drawing' -y 113 -key 'Source' -filter 'Supported sources (*.dipxml;*.xml;*.dxf)|*.dipxml;*.xml;*.dxf|DXF drawings (*.dxf)|*.dxf|DipTrace XML (*.dipxml)|*.dipxml|All files (*.*)|*.*'
-Add-FileRow -caption 'New PCB XML output (.dipxml)' -y 176 -key 'Output' -filter 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml'
-if ($pluginMode) {
+if (-not $pluginMode) {
+  Add-FileRow -caption 'Complete PCB layout XML (.dipxml)' -y 50 -key 'Target' -filter 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml|All files (*.*)|*.*'
+}
+$sourceY=if ($pluginMode) {50} else {113}
+Add-FileRow -caption 'Source pours, shapes or native DXF drawing' -y $sourceY -key 'Source' -filter 'Supported sources (*.dipxml;*.xml;*.dxf)|*.dipxml;*.xml;*.dxf|DXF drawings (*.dxf)|*.dxf|DipTrace XML (*.dipxml)|*.dipxml|All files (*.*)|*.*'
+if (-not $pluginMode) {
+  Add-FileRow -caption 'New PCB XML output (.dipxml)' -y 176 -key 'Output' -filter 'DipTrace XML (*.dipxml)|*.dipxml|XML (*.xml)|*.xml'
+} else {
   $form.Text='DipTrace Copper Pour Importer - active PCB'
-  $operation.Items.RemoveAt(1)
-  $operation.Enabled=$false
-  $fields['Target'].Text=Join-Path $PluginWorkspace 'target.dipxml'
-  $fields['Target'].ReadOnly=$true
-  $fields['Output'].Text=Join-Path $PluginWorkspace 'merged.dipxml'
-  $fields['Output'].ReadOnly=$true
-  $fileRows['Target'][0].Text='Active PCB snapshot (read-only)'
-  $fileRows['Output'][0].Text='Private staging file (applied only after final review)'
-  $fileRows['Target'][2].Enabled=$false
-  $fileRows['Output'][2].Enabled=$false
 }
 $settingsLabel=New-Object Windows.Forms.Label;
 $settingsLabel.Text='Import settings';
@@ -255,7 +250,7 @@ $run.BackColor=[Drawing.Color]::FromArgb(35,106,177);
 $run.ForeColor=[Drawing.Color]::White;
 $form.Controls.Add($run)
 $preview=New-Object Windows.Forms.CheckBox;
-$preview.Text='Analyze only (no PCB output)';
+$preview.Text=if ($pluginMode) {'Preview only (no board changes)'} else {'Analyze only (no PCB output)'};
 $preview.Checked=$false;
 $preview.Location=New-Object Drawing.Point(215,607);
 $preview.AutoSize=$true;
@@ -287,13 +282,24 @@ $log.Location=New-Object Drawing.Point(18,673);
 $log.Size=New-Object Drawing.Size(737,167);
 $log.Anchor='Top,Left,Right,Bottom';
 $form.Controls.Add($log)
+if ($pluginMode) {
+  # Compact the settings area without changing the standalone layout.
+  foreach ($control in $form.Controls) {
+    if ($control.Top -ge 259) {$control.Top-=126}
+  }
+  $form.MinimumSize=New-Object Drawing.Size(790,669)
+  $form.Size=New-Object Drawing.Size(790,769)
+  $log.Size=New-Object Drawing.Size(737,167)
+}
 
 $optionHelp=New-Object Windows.Forms.ToolTip
 $optionHelp.AutoPopDelay=12000
-$optionHelp.SetToolTip($operation,'Import adds pours from a source XML. Update works on the pours already in one complete PCB.')
-$optionHelp.SetToolTip($fields['Target'],'Select the complete destination PCB exported as DipTrace PCB Layout XML.')
-$optionHelp.SetToolTip($fields['Source'],'Select a separate DipTrace PCB Layout XML with native pours or signal-plane shapes.')
-$optionHelp.SetToolTip($fields['Output'],'Choose a fresh PCB XML filename. Analyze only uses it for the log location.')
+if (-not $pluginMode) {
+  $optionHelp.SetToolTip($operation,'Import adds pours from a source XML. Update works on the pours already in one complete PCB.')
+  $optionHelp.SetToolTip($fields['Target'],'Select the complete destination PCB exported as DipTrace PCB Layout XML.')
+  $optionHelp.SetToolTip($fields['Output'],'Choose a fresh PCB XML filename. Analyze only uses it for the log location.')
+}
+$optionHelp.SetToolTip($fields['Source'],'Select a native DXF drawing or a DipTrace PCB Layout XML with native pours or signal-plane shapes.')
 $optionHelp.SetToolTip($mode,'Auto uses native pours when present and otherwise uses shapes. Pours and Shapes explicitly select one source type.')
 $optionHelp.SetToolTip($dup,'Skip matching outlines on the same destination layer. Clear to allow duplicate pours.')
 $optionHelp.SetToolTip($convert,'Convert the units declared by the two XML files. Leave Additional geometry scale at 1 for unit conversion alone.')
@@ -312,7 +318,7 @@ foreach ($axis in @('X','Y')) {
 }
 $optionHelp.SetToolTip($geometryScale,'Apply an extra scale about the source XML origin after unit conversion. Use 1 to keep the normalized size.')
 $optionHelp.SetToolTip($unsafe,'Export despite an alignment preflight block. Use Analyze only to inspect alignment and verify the geometry before enabling this.')
-$optionHelp.SetToolTip($preview,'Run the selected action as a preview. The importer writes a log without exporting a PCB or review CSV.')
+$optionHelp.SetToolTip($preview, $(if ($pluginMode) {'Inspect the planned additions without changing the active PCB.'} else {'Run the selected action as a preview. The importer writes a log without exporting a PCB or review CSV.'}))
 $optionHelp.SetToolTip($verboseBox,'Include detailed geometry and net evidence in the log for troubleshooting.')
 
 $script:editingExisting=$false
@@ -719,7 +725,7 @@ $form.Add_FormClosing({
     segments are explicitly marked as approximations.
 #>
 function Show-PriorityInspector {
-  param([string]$Path,[Windows.Forms.Form]$Owner,[string]$ApprovedPath,[string]$RecalculatePath,[switch]$AllowExport,[switch]$AllowRangeFiltering)
+  param([string]$Path,[Windows.Forms.Form]$Owner,[string]$ApprovedPath,[string]$RecalculatePath,[switch]$AllowExport,[switch]$AllowRangeFiltering,[switch]$LiveBoard)
   $rangeFilteringEnabled=[bool]$AllowRangeFiltering
   $approvedFull=[IO.Path]::GetFullPath($ApprovedPath)
   $recalculateFull=[IO.Path]::GetFullPath($RecalculatePath)
@@ -1080,7 +1086,7 @@ public sealed class PriorityPreviewCanvas : Control {
   $bar.Controls.Add($settingsButton)
   if ($AllowExport) {
     $approve=New-Object Windows.Forms.Button
-    $approve.Text='Approve and export';$approve.AutoSize=$true
+    $approve.Text=if ($LiveBoard) {'Continue to review'} else {'Approve and export'};$approve.AutoSize=$true
     $approve.Add_Click({
       try {
         $plan=@{SchemaVersion=2;GeometryFingerprint=$data.GeometryFingerprint;PourIds=@($arrangement.Items | ForEach-Object {[string]$_.Tag})}
@@ -1123,22 +1129,27 @@ $run.Add_Click({
     $requestedAnalysis=$preview.Checked
     $analyzeOnly=$requestedAnalysis -or $seq.Checked
     if ($seq.Checked) {
-      $priorityPreviewPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-priority-'+[guid]::NewGuid().ToString('N')+'.json')
+      $priorityPreviewPath=Join-Path $temporaryDirectory ('diptrace-priority-'+[guid]::NewGuid().ToString('N')+'.json')
     }
     $update=$script:editingExisting
     if ($pluginMode) {
       if ($update) {throw 'Updating existing pours through the live exchange is not yet supported.'}
-      $fields['Output'].Text=Join-Path $PluginWorkspace ('attempt-'+[guid]::NewGuid().ToString('N')+'.dipxml')
+      $targetPath=Join-Path $PluginWorkspace 'target.dipxml'
+      $outputPath=Join-Path $PluginWorkspace ('attempt-'+[guid]::NewGuid().ToString('N')+'.dipxml')
+      $requiredFields=@('Source')
+    } else {
+      $targetPath=$fields['Target'].Text
+      $outputPath=$fields['Output'].Text
+      $requiredFields=if ($update) {@('Target','Output')} else {@('Target','Source','Output')}
     }
-    $requiredFields=if ($update) {@('Target','Output')} else {@('Target','Source','Output')}
     foreach ($key in $requiredFields) { if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) { throw "Select $key file first." } }
-    if (Test-Path -LiteralPath $fields['Output'].Text) {throw 'Output already exists. Choose a new filename to avoid overwriting prior work.'}
+    if (Test-Path -LiteralPath $outputPath) {throw 'Output already exists. Choose a new filename to avoid overwriting prior work.'}
     if ($update -and -not ($seq.Checked -or $auto.Checked)) {throw 'Enable sequential priority or automatic net assignment.'}
     $startMessage=if ($update) {'Starting existing pour update...'} else {'Starting merge...'}
     Add-LogLine $startMessage
     # Pass paths as separate arguments, not interpolated command text.
     # The engine is authoritative for file and geometry validation.
-    $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$fields['Target'].Text,'-OutputPath',$fields['Output'].Text)
+    $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$merge,'-TargetPath',$targetPath,'-OutputPath',$outputPath)
     if ($update) {
       $argsList+='-UpdateExistingPours'
       if ($auto.Checked -and $replaceNets.Checked) {$argsList+='-ReplaceExistingNets'}
@@ -2318,7 +2329,7 @@ public sealed class DxfInspectorDialog : Form {
         foreach ($annotation in $session.IgnoredAnnotations) {Add-LogLine "DXF annotation ignored: $annotation"}
         $inspector=New-Object DxfInspectorDialog -ArgumentList $session
         try {if ($inspector.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK) {$runStatus.Text='Merge cancelled.'; Add-LogLine 'Geometry inspector closed; merge cancelled.'; return}} finally {$inspector.Dispose(); $form.Activate()}
-        $inspectorPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-inspector-'+[guid]::NewGuid().ToString('N')+'.dxf')
+        $inspectorPath=Join-Path $temporaryDirectory ('diptrace-inspector-'+[guid]::NewGuid().ToString('N')+'.dxf')
         $session.Export($inspectorPath)
         $argsList+=@('-SourcePath',$inspectorPath,'-SourceMode','Shapes','-DxfLayer',$dxfOptions.Layer,'-DxfSide',$dxfOptions.Side,'-DxfUnits','0','-DisableDxfRepair')
         if ($session.AllowBoundaryIntersections) {$argsList+='-AllowDxfBoundaryIntersections'; Add-LogLine 'WARNING: intersecting DXF outlines allowed by inspector setting; repour and run DRC.'}
@@ -2360,8 +2371,8 @@ public sealed class DxfInspectorDialog : Form {
     if (-not $update -and $auto.Checked) {
       Add-LogLine 'Reading destination pads...'
       Update-LogView
-      $optionsPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-pad-options-'+[guid]::NewGuid().ToString('N')+'.json')
-      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $merge -ListPadOptions -TargetPath $fields['Target'].Text -PadOptionsPath $optionsPath
+      $optionsPath=Join-Path $temporaryDirectory ('diptrace-pad-options-'+[guid]::NewGuid().ToString('N')+'.json')
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $merge -ListPadOptions -TargetPath $targetPath -PadOptionsPath $optionsPath
       if ($LASTEXITCODE -ne 0) {throw 'Could not read the pads in the destination PCB XML.'}
       $options=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($optionsPath)) -ErrorAction Stop
       if ($options) {
@@ -2376,7 +2387,7 @@ public sealed class DxfInspectorDialog : Form {
           $selections=@(Get-PadPreferenceSelection $preferencesDialog)
         } finally {$preferencesDialog.Form.Dispose()}
         if ($selections.Count) {
-          $preferencesPath=[IO.Path]::GetTempFileName()
+          $preferencesPath=Join-Path $temporaryDirectory ('diptrace-prefs-'+[guid]::NewGuid().ToString('N')+'.json')
           [IO.File]::WriteAllText($preferencesPath,(ConvertTo-Json -InputObject $selections -Compress))
           $argsList+=@('-PadPreferencesPath',$preferencesPath)
         }
@@ -2399,10 +2410,10 @@ public sealed class DxfInspectorDialog : Form {
     if ($mergeExitCode -ne 0) { throw 'The operation failed. Review the log for details.' }
     $progress.Value=100
     if ($priorityPreviewPath) {
-      $approvedPath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-approved-'+[guid]::NewGuid().ToString('N')+'.json')
-      $recalculatePath=Join-Path ([IO.Path]::GetTempPath()) ('diptrace-center-'+[guid]::NewGuid().ToString('N')+'.json')
+      $approvedPath=Join-Path $temporaryDirectory ('diptrace-approved-'+[guid]::NewGuid().ToString('N')+'.json')
+      $recalculatePath=Join-Path $temporaryDirectory ('diptrace-center-'+[guid]::NewGuid().ToString('N')+'.json')
       do {
-        $decision=Show-PriorityInspector -Path $priorityPreviewPath -Owner $form -ApprovedPath $approvedPath -RecalculatePath $recalculatePath -AllowExport:(-not $requestedAnalysis) -AllowRangeFiltering:$update
+        $decision=Show-PriorityInspector -Path $priorityPreviewPath -Owner $form -ApprovedPath $approvedPath -RecalculatePath $recalculatePath -AllowExport:(-not $requestedAnalysis) -AllowRangeFiltering:$update -LiveBoard:$pluginMode
         if ($decision -eq [Windows.Forms.DialogResult]::Retry) {
           $newSettings=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($recalculatePath))
           $settingKeys=@('PriorityStart','PriorityIncrement','PriorityDirection','CircularCenter','PriorityCenterX','PriorityCenterY','StartAngle','PriorityAngleConvention','RadialRotation','RadialBands','RadialRingTolerance','RadialSpacing','AngularStep','PrioritySweep','ReferenceRadius','ReferenceRadiusTolerance')
@@ -2440,7 +2451,7 @@ public sealed class DxfInspectorDialog : Form {
         }
         $exportArgs+=@('-PriorityArrangementPath',$approvedPath)
         if ($auto.Checked) {$exportArgs+='-WriteReviewCsv'}
-        $runStatus.Text='Exporting approved arrangement...'
+        $runStatus.Text=if ($pluginMode) {'Preparing approved arrangement...'} else {'Exporting approved arrangement...'}
         Add-LogLine $runStatus.Text
         Update-LogView
         & powershell.exe @exportArgs 2>&1 | ForEach-Object {
@@ -2456,7 +2467,7 @@ public sealed class DxfInspectorDialog : Form {
     }
     if ($pluginMode -and -not $analyzeOnly) {
       $preparedPath=Join-Path $PluginWorkspace 'merged.dipxml'
-      $attemptPath=$fields['Output'].Text
+      $attemptPath=$outputPath
       if ([IO.File]::Exists($attemptPath+'.review.csv')) {
         [IO.File]::Move(($attemptPath+'.review.csv'),($preparedPath+'.review.csv'))
       }
@@ -2464,7 +2475,8 @@ public sealed class DxfInspectorDialog : Form {
       $script:pluginPrepared=$true
       return
     }
-    $message=if ($analyzeOnly) {'Analysis complete. No PCB exported.'}
+    $message=if ($analyzeOnly -and $pluginMode) {'Preview complete. The active PCB has not changed.'}
+    elseif ($analyzeOnly) {'Analysis complete. No PCB exported.'}
     elseif ($update) {'Update complete. Open the new PCB XML in DipTrace, repour and run DRC.'}
     else {'Merge complete. Verify the new board in DipTrace and run DRC.'}
     $runStatus.Text=if ($script:hasWarnings) {'Completed with warnings. See the log.'} else {'Completed.'}
@@ -2492,13 +2504,16 @@ public sealed class DxfInspectorDialog : Form {
 # separately after the modal window closes.
 try {
   if ($PluginSmokeTest) {
-    if ($operation.Items.Count -ne 1 -or $operation.Enabled -or
-        -not $fields['Target'].ReadOnly -or -not $fields['Output'].ReadOnly -or
-        $fileRows['Target'][2].Enabled -or $fileRows['Output'][2].Enabled -or
+    if ($operation.Items.Count -ne 1 -or $operation.Enabled -or $form.Controls.Contains($operation) -or
+        $fields.ContainsKey('Target') -or $fields.ContainsKey('Output') -or $fields.Count -ne 1 -or
+        $fileRows['Source'][0].Top -ne 50 -or $settingsLabel.Top -ne 133 -or
+        $temporaryDirectory -ne $PluginWorkspace -or
+        $operationLabel.Text -ne 'Destination: active DipTrace PCB' -or
+        $preview.Text -ne 'Preview only (no board changes)' -or
         $run.Text -ne 'Prepare import' -or $fields['Source'].Text -ne '') {
       throw 'Plugin-mode controls did not enforce the active-board import contract.'
     }
     Write-Output 'PASS: plugin GUI construction and locked exchange paths'
   } else { [void]$form.ShowDialog() }
-} finally { $optionHelp.Dispose();$form.Dispose();$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }
+} finally { $optionHelp.Dispose();$form.Dispose();if ($pluginMode) {$operation.Dispose()};$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }
 if ($script:pluginPrepared) {exit 10}
