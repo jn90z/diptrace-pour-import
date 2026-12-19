@@ -6,43 +6,73 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$PluginExe)
 $ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.Windows.Forms
-[void][Windows.Forms.Application]::EnableVisualStyles()
-$assembly=[Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $PluginExe).ProviderPath)
-$planType=$assembly.GetType('CopperPourImporter.ImportPlan',$true)
-$pourType=$assembly.GetType('CopperPourImporter.NewPour',$true)
-$reviewType=$assembly.GetType('CopperPourImporter.ReviewForm',$true)
-$plan=[Activator]::CreateInstance($planType,$true)
-$listType=[System.Collections.Generic.List[object]].GetGenericTypeDefinition().MakeGenericType([type[]]@($pourType))
-$rows=[Activator]::CreateInstance($listType)
-$pour=[Activator]::CreateInstance($pourType,$true)
-$pour.Id=1
-$pour.Net='TEST_NET'
-$pour.Layer='Top'
-$pour.Priority='100'
-$pour.HasNet=$true
-$rows.Add($pour)
-$plan.Pours=$rows
-$reviews=New-Object 'System.Collections.Generic.Dictionary[int,string]'
-$script:applied=0
-$apply=[Action]{$script:applied++}
-foreach ($decision in @('CancelImport','ApplyToBoard')) {
-  $dialog=[Activator]::CreateInstance($reviewType,[object[]]@($plan,$reviews,(Join-Path ([IO.Path]::GetTempPath()) 'plugin-review-smoke.log'),$apply))
-  try {
-    $commit=$dialog.Controls.Find('ApplyToBoard',$true)
-    $cancel=$dialog.Controls.Find('CancelImport',$true)
-    if ($commit.Count -ne 1 -or $cancel.Count -ne 1 -or $commit[0].Text -ne 'Apply to active PCB' -or $dialog.CancelButton -ne $cancel[0]) {
-      throw 'Final review action controls are incorrect.'
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+Add-Type -ReferencedAssemblies @('System.dll','System.Core.dll','System.Windows.Forms.dll','System.Drawing.dll') -TypeDefinition @'
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Windows.Forms;
+
+public static class PluginReviewSmoke
+{
+    public static void Run(string executable)
+    {
+        Application.EnableVisualStyles();
+        var assembly = Assembly.LoadFrom(executable);
+        var planType = assembly.GetType("CopperPourImporter.ImportPlan", true);
+        var pourType = assembly.GetType("CopperPourImporter.NewPour", true);
+        var reviewType = assembly.GetType("CopperPourImporter.ReviewForm", true);
+        var plan = Activator.CreateInstance(planType, true);
+        var pour = Activator.CreateInstance(pourType, true);
+        pourType.GetProperty("Id").SetValue(pour, 1, null);
+        pourType.GetProperty("Net").SetValue(pour, "TEST_NET", null);
+        pourType.GetProperty("Layer").SetValue(pour, "Top", null);
+        pourType.GetProperty("Priority").SetValue(pour, "100", null);
+        pourType.GetProperty("HasNet").SetValue(pour, true, null);
+        var rows = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(pourType));
+        rows.Add(pour);
+        planType.GetProperty("Pours").SetValue(plan, rows, null);
+        var constructor = reviewType.GetConstructor(
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+            null, new[] { planType, typeof(Dictionary<int, string>), typeof(string), typeof(Action) }, null);
+        if (constructor == null) throw new InvalidOperationException("Review constructor not found.");
+        int applied = 0;
+        Action apply = () => { applied++; };
+        foreach (bool accept in new[] { false, true })
+        {
+            using (var dialog = (Form)constructor.Invoke(new object[] {
+                plan, new Dictionary<int, string>(), Path.Combine(Path.GetTempPath(), "plugin-review-smoke.log"), apply
+            }))
+            {
+                var commit = (Button)dialog.Controls.Find("ApplyToBoard", true)[0];
+                var cancel = (Button)dialog.Controls.Find("CancelImport", true)[0];
+                if (commit.Text != "Apply to active PCB" || dialog.CancelButton != cancel ||
+                    cancel.DialogResult != DialogResult.Cancel || applied != 0)
+                    throw new InvalidOperationException("Final review action controls are incorrect.");
+                Exception clickError = null;
+                dialog.Shown += delegate {
+                    dialog.BeginInvoke(new Action(delegate {
+                        try {
+                            if (applied != 0) throw new InvalidOperationException("Review changed the PCB before Apply.");
+                            (accept ? commit : cancel).PerformClick();
+                        } catch (Exception error) {
+                            clickError = error;
+                        } finally {
+                            if (dialog.DialogResult == DialogResult.None) dialog.Close();
+                        }
+                    }));
+                };
+                DialogResult result = dialog.ShowDialog();
+                if (clickError != null) throw clickError;
+                if (accept ? (applied != 1 || result != DialogResult.OK) :
+                             (applied != 0 || result != DialogResult.Cancel))
+                    throw new InvalidOperationException("Unexpected final review callback or dialog result.");
+            }
+        }
     }
-    $dialog.Show()
-    [Windows.Forms.Application]::DoEvents()
-    if ($script:applied -ne 0) {throw 'Review changed the PCB before explicit Apply.'}
-    $clicked=$dialog.Controls.Find($decision,$true)
-    $clicked[0].PerformClick()
-    if ($decision -eq 'CancelImport' -and $script:applied -ne 0) {throw 'Cancel invoked the apply callback.'}
-    if ($decision -eq 'ApplyToBoard' -and ($script:applied -ne 1 -or $dialog.DialogResult -ne [Windows.Forms.DialogResult]::OK)) {
-      throw 'Apply did not invoke the callback exactly once.'
-    }
-  } finally {$dialog.Dispose()}
 }
+'@
+[PluginReviewSmoke]::Run((Resolve-Path -LiteralPath $PluginExe).ProviderPath)
 Write-Output 'PASS: final review is non-mutating until explicit Apply to active PCB'
