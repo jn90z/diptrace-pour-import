@@ -1,6 +1,6 @@
 # DipTrace PCB Layout plugin
 
-Copper Pour Importer adds pours from a native ASCII DXF drawing or DipTrace PCB XML source to the active PCB. The plugin uses the stable v1.5.0 importer engine (plugin development build 1.5.0.2), including the shared geometry and priority inspectors, two-sided net assignment and native DXF import, weighted GENA v2, coordinate alignment, duplicate handling and sequential priorities. GENA and priority ordering start enabled.
+Copper Pour Importer adds pours from a native ASCII DXF drawing or DipTrace PCB XML source to the active PCB. The plugin uses the stable v1.5.0 importer engine (plugin development build 1.5.0.3), including the shared geometry and priority inspectors, two-sided net assignment and native DXF import, weighted GENA v2, coordinate alignment, duplicate handling and sequential priorities. GENA and priority ordering start enabled.
 
 ## Install
 
@@ -26,9 +26,13 @@ If you cannot install the plugin, extract the standalone importer to a folder yo
 
 Cancel or close before Apply to leave the live board as it was. Reopen the plugin to revise options after reviewing a batch. Detailed engine logs are local under `%LOCALAPPDATA%\DipTrace\PluginLogs`, with a temporary-folder fallback. Logs can contain design identifiers and coordinates. Existing XML import settings and geometry limitations are described in the [standalone README](https://github.com/jn90z/diptrace-pour-import/blob/main/README.md).
 
-## Scope and remaining work
+## Update existing pours (development)
 
-This development build deliberately permits only new pour imports in the live exchange. Existing-pour updates are available in the standalone GUI but require separate host Edit semantics and acceptance tests before they can be enabled in the plugin. Experimental automatic copper generation is not included. No installation or actual DipTrace host application has been verified by CI; use a disposable board for the first test.
+Choose **Update existing pours** in the active PCB action selector. No source file is required. Select sequential priority assignment and/or automatic net assignment. By default, existing valid net assignments are retained; enable Replace existing nets only when intended. Preview ordering and confirm the final review before Apply. The review shows old → new priorities and nets and any additional records requiring repour.
+
+The adapter independently verifies every original pour ID, unchanged outlines and layers, and unchanged non-pour board data. It returns only affected existing pours with their original IDs and Selected flags. An unchanged plan does not write the host exchange. The update fails closed if it would modify a locked/disabled pour, clear a net, change another object, or require removing an undocumented PCB-wide compressed fill cache. For the latter, unpour the copper in DipTrace and reopen the plugin. Repour affected layers and run DRC before saving.
+
+These are development capabilities: actual DipTrace host acceptance, including Undo and selection/fill behavior, remains unverified. Experimental automatic copper generation is not included. Test on a disposable board first.
 
 ## Build and verify
 
@@ -41,10 +45,10 @@ dotnet run --configuration Release --project .\plugin\tests\ExchangeTests.csproj
 
 The build verifies the archive contents and writes the ZIP and SHA-256 file to `plugin\dist`. The Windows plugin workflow builds and uploads the installable archive after running the exchange tests.
 
-DipTrace creates its exchange automatically; the launcher uses the SDK's complete-export and Edit-import contract. All intermediate PCB XML, repaired contours, pad preferences, and priority plans are kept in a private temporary workspace and removed when the launcher exits normally. The user can still explicitly save a repaired source DXF or a reusable arrangement if desired. It reads a private snapshot, reuses the standalone engine and checks both the existing pours and the rest of the merged board. The return payload contains only the new selected pours with host-allocated IDs. Apply verifies a staged sibling XML file before replacing the host exchange, and a no-op leaves the original content and timestamp intact. [DipTrace plugin specification](https://www.diptrace.com/books/DipTrace_Plugins.pdf) · [Official SDK context pack](https://www.diptrace.com/docs/plugin_sdk.zip)
+DipTrace creates its exchange automatically; the launcher uses the SDK's complete-export and Edit-import contract. All intermediate PCB XML, repaired contours, pad preferences, and priority plans are kept in a private temporary workspace and removed when the launcher exits normally. The user can still explicitly save a repaired source DXF or a reusable arrangement if desired. It reads a private snapshot, reuses the standalone engine and checks both the existing pours and the rest of the merged board. The return payload contains only selected new pours with no IDs, or verified affected existing pours with original IDs. The [PCB XML specification](https://www.diptrace.com/support/tutorials/xml_specs_PCB_html/) documents Edit and Selected semantics. Apply verifies a staged sibling XML file before replacing the host exchange, and a no-op leaves the original content and timestamp intact. [DipTrace plugin specification](https://www.diptrace.com/books/DipTrace_Plugins.pdf) · [Official SDK context pack](https://www.diptrace.com/docs/plugin_sdk.zip)
 
 ## DipTrace host acceptance
 
-Use a disposable copy of a DipTrace 5.3 project with an existing filled pour and routed nets. Confirm menu registration, window visibility, successful Analyze and Cancel, and repeated launch. Apply a batch with a net-assigned outline and an unresolved outline. Check new IDs, layer and net identity, and preservation of board routing and existing pours. Repour, run DRC/connectivity, then verify Undo and reopen. Repeat with a path containing spaces, a native DXF on Top and Bottom, deliberately unitless DXF, and cancel from both inspectors. Verify the engine's staged export does not write to the exchange before the final Apply. The automated exchange tests cover the adapter and engine. The host acceptance check verifies DipTrace's actual Edit import behavior.
+Use a disposable copy of a DipTrace 5.3 project with an existing filled pour and routed nets. Confirm menu registration, window visibility, successful Analyze and Cancel, and repeated launch. Apply a batch with a net-assigned outline and an unresolved outline. Check new IDs, layer and net identity, and preservation of board routing and existing pours. Repour, run DRC/connectivity, then verify Undo and reopen. For existing-pour updates, test a known priority change, valid-net preservation, no-op, protected locked pours, and an unpoured board; check unchanged outline, net and route data, then repour and Undo. Repeat with a path containing spaces, a native DXF on Top and Bottom, deliberately unitless DXF, and cancel from both inspectors. Verify the engine's staged export does not write to the exchange before the final Apply. The automated exchange tests cover the adapter and engine. The host acceptance check verifies DipTrace's actual Edit import behavior.
 
 To uninstall, close PCB Layout, remove the `CopperPourImporter` directory from `Plugins\PCB`, and restart PCB Layout.

@@ -10,7 +10,7 @@ namespace CopperPourImporter
     {
         public ReviewForm(ImportPlan plan, Dictionary<int, string> reviews, string log, Action apply)
         {
-            Text = "Review additions to active PCB";
+            Text = plan.IsUpdate ? "Review existing copper pour updates" : "Review additions to active PCB";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(780, 410);
             MinimumSize = new Size(620, 310);
@@ -27,8 +27,10 @@ namespace CopperPourImporter
             var summary = new Label
             {
                 AutoSize = true,
-                Text = string.Format("{0} new pours   |   {1} need review or have no net",
-                    plan.Pours.Count, plan.Pours.Count(pour => !pour.HasNet || reviews.ContainsKey(pour.Id)))
+                Text = string.Format("{0} {1}   |   {2} need review or have no net",
+                    plan.Pours.Count, plan.IsUpdate ? "existing pours affected" : "new pours",
+                    plan.Pours.Count(pour => !pour.HasNet || reviews.ContainsKey(pour.Id))) +
+                    (reviews.Keys.Any(id => !plan.Pours.Any(pour => pour.Id == id)) ? "   |   See log for unchanged flagged pours." : "")
             };
             layout.Controls.Add(summary, 0, 0);
 
@@ -40,10 +42,10 @@ namespace CopperPourImporter
                 rows.Add(new ReviewRow
                 {
                     Pour = pour.Id,
-                    Net = pour.Net,
+                    Net = plan.IsUpdate && pour.PreviousNet != pour.Net ? pour.PreviousNet + " → " + pour.Net : pour.Net,
                     Layer = pour.Layer,
-                    Priority = pour.Priority,
-                    Status = !pour.HasNet ? "Unresolved" : needsReview ? "Needs review" : "Assigned",
+                    Priority = plan.IsUpdate && pour.PreviousPriority != pour.Priority ? pour.PreviousPriority + " → " + pour.Priority : pour.Priority,
+                    Status = !pour.HasNet ? "Unresolved" : needsReview ? "Needs review" : plan.IsUpdate ? (pour.FillOnly ? "Repour only" : "Update") : "Assigned",
                     Reason = reason ?? (pour.HasNet ? "" : "No net was selected.")
                 });
             }
@@ -65,7 +67,8 @@ namespace CopperPourImporter
             var note = new Label
             {
                 AutoSize = true,
-                Text = "Apply adds these outlines to the active PCB. Repour, run DRC and save the project normally."
+                Text = plan.IsUpdate ? "Apply changes the listed existing pours. Repour affected layers, run DRC and save normally." :
+                    "Apply adds these outlines to the active PCB. Repour, run DRC and save the project normally."
             };
             layout.Controls.Add(note, 0, 2);
             var buttons = new FlowLayoutPanel

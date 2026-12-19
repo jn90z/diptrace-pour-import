@@ -125,6 +125,7 @@ internal static class ExchangeTests
 
             File.WriteAllText(edited, "<!DOCTYPE Source [<!ENTITY a 'blocked'>]><Source Type='DipTrace-PCB'><Board/></Source>");
             AssertThrows(() => exchange.Prepare(edited), "DTD is prohibited");
+            TestExistingUpdate(engine, workspace);
             Console.WriteLine("PASS: engine preview, contract, preservation, stale exchange and atomic Apply");
             return 0;
         }
@@ -132,6 +133,86 @@ internal static class ExchangeTests
         {
             Directory.Delete(workspace, true);
         }
+    }
+
+    private static void TestExistingUpdate(string engine, string workspace)
+    {
+        string host = Path.Combine(workspace, "update-exchange.xml");
+        string snapshot = Path.Combine(workspace, "update-target.dipxml");
+        string result = Path.Combine(workspace, "update-result.dipxml");
+        string tampered = Path.Combine(workspace, "update-tampered.dipxml");
+        var board = XDocument.Parse(Board);
+        board.Root.Element("Board").Element("Nets").Add(new XElement("Net", new XAttribute("Id", 1), new XElement("Name", "OTHER_NET")));
+        var pours = board.Root.Element("Board").Element("CopperPours");
+        XElement first = pours.Elements().Single();
+        var second = new XElement(first);
+        second.SetAttributeValue("Id", "5");
+        second.SetAttributeValue("Priority", "101");
+        var third = new XElement(first);
+        third.SetAttributeValue("Id", "9");
+        third.SetAttributeValue("Lay", "1");
+        third.SetAttributeValue("Priority", "102");
+        pours.Add(second, third);
+        board.Save(host);
+        byte[] original = File.ReadAllBytes(host);
+        DateTime timestamp = File.GetLastWriteTimeUtc(host);
+        var exchange = new Exchange(host, snapshot);
+        RunEngine(engine, snapshot, null, result, "-UpdateExistingPours", "-DisableAutoAssignNet", "-PriorityStart", "100");
+        ImportPlan plan = exchange.PrepareUpdate(result);
+        Assert(plan.IsUpdate && plan.Pours.Select(p => p.Id).SequenceEqual(new[] { 0, 5 }), "Only affected layer records returned");
+        Assert(plan.Pours[0].PreviousPriority == "7" && plan.Pours[0].Priority == "100" && plan.Pours[1].FillOnly, "Priority and fill-only changes distinguished");
+        var patch = plan.Patch.Root.Element("Board").Element("CopperPours").Elements().ToArray();
+        Assert(patch.All(p => (string)p.Attribute("Selected") == "Y" && p.Attribute("Poured") == null &&
+            (string)p.Attribute("RegionsDone") == "N"), "Updates retain IDs and invalidate affected cached fills");
+        Assert((string)patch[0].Attribute("Id") == "0" && (string)patch[1].Attribute("Id") == "5", "Sparse existing IDs preserved");
+        Assert(XNode.DeepEquals(first.Element("Points"), patch[0].Element("Points")), "Outline unchanged");
+        var netResult = XDocument.Load(result);
+        netResult.Root.Element("Board").Element("CopperPours").Elements().First().SetAttributeValue("NetId", "1");
+        netResult.Save(tampered);
+        ImportPlan netPlan = exchange.PrepareUpdate(tampered);
+        Assert(netPlan.Pours[0].PreviousNet == "TEST_NET" && netPlan.Pours[0].Net == "OTHER_NET", "Valid existing net change reviewed");
+        ImportPlan noOp = exchange.PrepareUpdate(snapshot);
+        Assert(noOp.Pours.Count == 0, "Unchanged update is a no-op");
+        exchange.Apply(noOp);
+        Assert(File.ReadAllBytes(host).SequenceEqual(original) && File.GetLastWriteTimeUtc(host) == timestamp, "Preview and no-op preserve exchange");
+
+        Action<Action<XElement>> reject = change =>
+        {
+            var document = XDocument.Load(result);
+            change(document.Root.Element("Board"));
+            document.Save(tampered);
+            AssertThrows(() => exchange.PrepareUpdate(tampered), "Unsafe existing-pour update rejected");
+        };
+        reject(b => b.Element("CopperPours").Elements().First().Element("Points").Elements().First().SetAttributeValue("X", "99"));
+        reject(b => b.Element("CopperPours").Elements().First().SetAttributeValue("Lay", "1"));
+        reject(b => b.Element("CopperPours").Elements().First().SetAttributeValue("NetId", "999"));
+        reject(b => b.Element("CopperPours").Elements().First().SetAttributeValue("Enabled", "N"));
+        reject(b => b.Element("CopperPours").Elements().First().SetAttributeValue("Id", "5"));
+        reject(b => b.Element("CopperPours").Elements().Last().Remove());
+        reject(b => b.Element("CopperPours").Elements().Last().SetAttributeValue("Poured", null));
+        reject(b => b.Element("Nets").Elements().First().Element("Name").Value = "MODIFIED");
+
+        string lockedHost = Path.Combine(workspace, "locked-update.xml");
+        first.SetAttributeValue("Locked", "Y");
+        board.Save(lockedHost);
+        var lockedExchange = new Exchange(lockedHost, Path.Combine(workspace, "locked-snapshot.xml"));
+        var lockedResult = XDocument.Load(result);
+        lockedResult.Root.Element("Board").Element("CopperPours").Elements().First().SetAttributeValue("Locked", "Y");
+        lockedResult.Save(tampered);
+        AssertThrows(() => lockedExchange.PrepareUpdate(tampered), "Locked pour changes rejected");
+        first.SetAttributeValue("Locked", null);
+
+        string packedHost = Path.Combine(workspace, "packed-update.xml");
+        board.Root.Element("Board").Add(new XElement("CopperPourFillsZ", "opaque"));
+        board.Save(packedHost);
+        var packedExchange = new Exchange(packedHost, Path.Combine(workspace, "packed-snapshot.xml"));
+        AssertThrows(() => packedExchange.PrepareUpdate(result), "Unverified packed cache removal rejected");
+        Assert(File.ReadAllBytes(host).SequenceEqual(original) && File.GetLastWriteTimeUtc(host) == timestamp, "Rejected plans preserve exchange");
+        exchange.Apply(plan);
+        var updated = XDocument.Load(host).Root.Element("Board");
+        Assert(updated.Elements().Count() == 1 && updated.Element("CopperPours").Elements().Count() == 2,
+            "Update sends only selected existing pours");
+        Console.WriteLine("PASS: existing-pour update, sparse IDs, affected-layer fills, locked and packed-cache rejection, no-op");
     }
 
     private static void RunEngine(string engine, string target, string source, string merged, params string[] options)
@@ -143,8 +224,10 @@ internal static class ExchangeTests
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        foreach (string arg in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", engine,
-            "-TargetPath", target, "-SourcePath", source, "-OutputPath", merged }.Concat(options))
+        var baseArgs = new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", engine,
+            "-TargetPath", target, "-OutputPath", merged };
+        if (source != null) baseArgs = baseArgs.Concat(new[] { "-SourcePath", source }).ToArray();
+        foreach (string arg in baseArgs.Concat(options))
             start.ArgumentList.Add(arg);
         using (var process = Process.Start(start))
         {

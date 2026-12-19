@@ -10,14 +10,15 @@ using System.Windows.Forms;
 using Microsoft.VisualBasic.FileIO;
 
 [assembly: AssemblyTitle("DipTrace Copper Pour Importer")]
-[assembly: AssemblyVersion("1.5.0.2")]
-[assembly: AssemblyFileVersion("1.5.0.2")]
+[assembly: AssemblyVersion("1.5.0.3")]
+[assembly: AssemblyFileVersion("1.5.0.3")]
 
 namespace CopperPourImporter
 {
     internal static class Program
     {
         private const string Name = "Copper Pour Importer";
+        private enum ImporterOutcome { Cancelled = 0, Import = 10, Update = 11 }
 
         [STAThread]
         private static int Main(string[] args)
@@ -40,16 +41,22 @@ namespace CopperPourImporter
                 var exchange = new Exchange(args[0], Path.Combine(workspace, "target.dipxml"));
                 string merged = Path.Combine(workspace, "merged.dipxml");
 
-                bool prepared;
-                try { prepared = RunImporter(workspace); }
+                ImporterOutcome outcome;
+                try { outcome = RunImporter(workspace); }
                 finally { TryAppendEngineLogs(workspace, log); }
-                if (!prepared)
+                if (outcome == ImporterOutcome.Cancelled)
                 {
                     File.AppendAllText(log, "No import prepared." + Environment.NewLine);
                     return 0;
                 }
 
-                ImportPlan plan = exchange.Prepare(merged);
+                ImportPlan plan = outcome == ImporterOutcome.Update ? exchange.PrepareUpdate(merged) : exchange.Prepare(merged);
+                if (plan.Pours.Count == 0)
+                {
+                    TryAppendLog(log, "No existing pour changes; exchange untouched.");
+                    MessageBox.Show("No existing copper pours need to change. See the log for any unresolved assignments.", Name);
+                    return 0;
+                }
                 var reviews = ReadReviews(merged + ".review.csv");
                 using (var review = new ReviewForm(plan, reviews, log, () => exchange.Apply(plan)))
                 {
@@ -60,7 +67,7 @@ namespace CopperPourImporter
                     }
                 }
 
-                TryAppendLog(log, "Applied " + plan.Pours.Count + " copper pours to the exchange.");
+                TryAppendLog(log, "Applied " + plan.Pours.Count + (plan.IsUpdate ? " existing pour updates" : " new copper pours") + " to the exchange.");
                 return 0;
             }
             catch (Exception error)
@@ -84,7 +91,7 @@ namespace CopperPourImporter
             }
         }
 
-        private static bool RunImporter(string workspace)
+        private static ImporterOutcome RunImporter(string workspace)
         {
             string directory = AppDomain.CurrentDomain.BaseDirectory;
             string script = Path.Combine(directory, "Start-PourImporter.ps1");
@@ -108,10 +115,10 @@ namespace CopperPourImporter
                 job.Add(process);
                 string errors = process.StandardError.ReadToEnd();
                 process.WaitForExit();
-                if (process.ExitCode == 10)
-                    return true;
+                if (process.ExitCode == (int)ImporterOutcome.Import || process.ExitCode == (int)ImporterOutcome.Update)
+                    return (ImporterOutcome)process.ExitCode;
                 if (process.ExitCode == 0 && string.IsNullOrWhiteSpace(errors))
-                    return false;
+                    return ImporterOutcome.Cancelled;
                 throw new InvalidOperationException("The importer exited before preparing the patch. " + errors.Trim());
             }
         }

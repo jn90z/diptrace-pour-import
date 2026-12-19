@@ -16,7 +16,7 @@ Import DXF-derived copper shapes or existing copper pour outlines into a DipTrac
 
 ## DipTrace plugin development
 
-This branch integrates the stable v1.5.0 importer with the PCB Layout plugin. Launch from DipTrace to import native DXF or PCB XML into the active board through a reviewed, add-only exchange. Only the source is selected; temporary PCB XML is internal to the plugin. After Apply, repour, check DRC and save normally in DipTrace. Existing-pour editing remains standalone until its host edit contract is validated. This is a development build, not a stable plugin release. See [plugin installation, build and acceptance testing](plugin/README.md).
+This branch integrates the stable v1.5.0 importer with the PCB Layout plugin. Launch from DipTrace to import native DXF or PCB XML into the active board through a reviewed, copper-pour-only exchange. Only the source is selected; temporary PCB XML is internal to the plugin. After Apply, repour, check DRC and save normally in DipTrace. Existing-pour priority and net updates are available as a development capability with strict exchange validation; actual DipTrace host behavior remains to be tested. This is a development build, not a stable plugin release. See [plugin installation, build and acceptance testing](plugin/README.md).
 
 ## Pour Priority Inspector
 
@@ -325,7 +325,7 @@ The Windows workflow also includes a priority-viewer rendering smoke test and ch
 - Imported overlapping pours remain separate; exact Boolean union is not implemented.
 - GENA uses outer-layer evidence. It omits pads with blind or blocked layers and uses only center evidence for unsupported pad surfaces.
 - Absolute geometric tolerances remain document-unit dependent.
-- GENA v3 is a separate development effort. Live plugin imports are in development; existing-pour updates remain standalone.
+- GENA v3 is a separate development effort. Live plugin imports and existing-pour net/priority updates are in development.
 - Automated checks do not certify every DipTrace XML representation or electrical design.
 
 **Always inspect imported geometry and net assignments, repour and run DRC in DipTrace before manufacturing.**

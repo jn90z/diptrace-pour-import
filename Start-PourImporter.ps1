@@ -20,6 +20,7 @@ param([string]$PluginWorkspace, [switch]$PluginSmokeTest)
 
 $pluginMode=-not [string]::IsNullOrWhiteSpace($PluginWorkspace)
 $script:pluginPrepared=$false
+$script:pluginExistingUpdate=$false
 if ($PluginSmokeTest -and -not $pluginMode) {throw 'PluginSmokeTest requires PluginWorkspace.'}
 if ($pluginMode) {
   $PluginWorkspace=[IO.Path]::GetFullPath($PluginWorkspace)
@@ -42,17 +43,17 @@ $form.Font=$formFont
 $fields=@{}
 $fileRows=@{}
 $operationLabel=New-Object Windows.Forms.Label
-$operationLabel.Text=if ($pluginMode) {'Destination: active DipTrace PCB'} else {'Action'}
+$operationLabel.Text=if ($pluginMode) {'Active PCB action'} else {'Action'}
 $operationLabel.Location=New-Object Drawing.Point(18,15)
 $operationLabel.AutoSize=$true
 $form.Controls.Add($operationLabel)
 $operation=New-Object Windows.Forms.ComboBox
 $operation.DropDownStyle='DropDownList'
-if ($pluginMode) {[void]$operation.Items.Add('Import new pours')} else {[void]$operation.Items.AddRange(@('Import new pours','Update existing pours'))}
+[void]$operation.Items.AddRange(@('Import new pours','Update existing pours'))
 $operation.SelectedIndex=0
-$operation.Location=New-Object Drawing.Point(92,12)
+$operation.Location=New-Object Drawing.Point($(if ($pluginMode) {165} else {92}),12)
 $operation.Width=240
-if (-not $pluginMode) {$form.Controls.Add($operation)} else {$operation.Enabled=$false}
+$form.Controls.Add($operation)
 <#
 .SYNOPSIS
     Create a labeled path field and browse button. Capture row-specific values in the click closure and dispose each dialog after use.
@@ -299,6 +300,7 @@ if (-not $pluginMode) {
   $optionHelp.SetToolTip($fields['Target'],'Select the complete destination PCB exported as DipTrace PCB Layout XML.')
   $optionHelp.SetToolTip($fields['Output'],'Choose a fresh PCB XML filename. Analyze only uses it for the log location.')
 }
+if ($pluginMode) {$optionHelp.SetToolTip($operation,'Import source geometry or update priorities and net assignments of existing pours on the active PCB.')}
 $optionHelp.SetToolTip($fields['Source'],'Select a native DXF drawing or a DipTrace PCB Layout XML with native pours or signal-plane shapes.')
 $optionHelp.SetToolTip($mode,'Auto uses native pours when present and otherwise uses shapes. Pours and Shapes explicitly select one source type.')
 $optionHelp.SetToolTip($dup,'Skip matching outlines on the same destination layer. Clear to allow duplicate pours.')
@@ -335,7 +337,7 @@ $operation.Add_SelectedIndexChanged({
   $replaceNets.Visible=$script:editingExisting
   $replaceNets.Enabled=$script:editingExisting -and $auto.Checked
   $settingsLabel.Text=if ($script:editingExisting) {'Existing pour settings'} else {'Import settings'}
-  $run.Text=if ($pluginMode) {'Prepare import'} else {'Start'}
+  $run.Text=if ($pluginMode -and $script:editingExisting) {'Prepare update'} elseif ($pluginMode) {'Prepare import'} else {'Start'}
 })
 <#
 .SYNOPSIS
@@ -1133,10 +1135,9 @@ $run.Add_Click({
     }
     $update=$script:editingExisting
     if ($pluginMode) {
-      if ($update) {throw 'Updating existing pours through the live exchange is not yet supported.'}
       $targetPath=Join-Path $PluginWorkspace 'target.dipxml'
       $outputPath=Join-Path $PluginWorkspace ('attempt-'+[guid]::NewGuid().ToString('N')+'.dipxml')
-      $requiredFields=@('Source')
+      $requiredFields=if ($update) {@()} else {@('Source')}
     } else {
       $targetPath=$fields['Target'].Text
       $outputPath=$fields['Output'].Text
@@ -2472,6 +2473,7 @@ public sealed class DxfInspectorDialog : Form {
         [IO.File]::Move(($attemptPath+'.review.csv'),($preparedPath+'.review.csv'))
       }
       [IO.File]::Move($attemptPath,$preparedPath)
+      $script:pluginExistingUpdate=$update
       $script:pluginPrepared=$true
       return
     }
@@ -2504,16 +2506,20 @@ public sealed class DxfInspectorDialog : Form {
 # separately after the modal window closes.
 try {
   if ($PluginSmokeTest) {
-    if ($operation.Items.Count -ne 1 -or $operation.Enabled -or $form.Controls.Contains($operation) -or
+    if ($operation.Items.Count -ne 2 -or -not $operation.Enabled -or -not $form.Controls.Contains($operation) -or
         $fields.ContainsKey('Target') -or $fields.ContainsKey('Output') -or $fields.Count -ne 1 -or
         $fileRows['Source'][0].Top -ne 50 -or $settingsLabel.Top -ne 133 -or
         $temporaryDirectory -ne $PluginWorkspace -or
-        $operationLabel.Text -ne 'Destination: active DipTrace PCB' -or
+        $operationLabel.Text -ne 'Active PCB action' -or
         $preview.Text -ne 'Preview only (no board changes)' -or
         $run.Text -ne 'Prepare import' -or $fields['Source'].Text -ne '') {
       throw 'Plugin-mode controls did not enforce the active-board import contract.'
     }
+    $operation.SelectedIndex=1
+    if (-not $script:editingExisting -or $fields['Source'].Enabled -or $run.Text -ne 'Prepare update') {throw 'Update mode did not disable the source selector.'}
+    $operation.SelectedIndex=0
+    if ($script:editingExisting -or -not $fields['Source'].Enabled -or $run.Text -ne 'Prepare import') {throw 'Import mode was not restored.'}
     Write-Output 'PASS: plugin GUI construction and locked exchange paths'
   } else { [void]$form.ShowDialog() }
-} finally { $optionHelp.Dispose();$form.Dispose();if ($pluginMode) {$operation.Dispose()};$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }
-if ($script:pluginPrepared) {exit 10}
+} finally { $optionHelp.Dispose();$form.Dispose();$logFont.Dispose();$headingFont.Dispose();$formFont.Dispose() }
+if ($script:pluginPrepared) {if ($script:pluginExistingUpdate) {exit 11};exit 10}
