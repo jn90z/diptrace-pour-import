@@ -22,6 +22,18 @@ jobs:
       - name: Exercise engine and DipTrace exchange adapter
         shell: powershell
         run: dotnet run --configuration Release --project .\plugin\tests\ExchangeTests.csproj -- "$PWD"
+      - name: Construct plugin GUI in a private workspace
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $workspace = Join-Path $env:RUNNER_TEMP 'plugin gui smoke'
+          New-Item -ItemType Directory -Path $workspace -Force | Out-Null
+          try {
+            '<Source Type="DipTrace-PCB"><Board/></Source>' | Set-Content -LiteralPath (Join-Path $workspace 'target.dipxml')
+            & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\Start-PourImporter.ps1 -PluginWorkspace $workspace -PluginSmokeTest
+            if ($LASTEXITCODE -ne 0) {throw 'Plugin GUI construction failed.'}
+            if (Test-Path -LiteralPath (Join-Path $workspace 'merged.dipxml')) {throw 'GUI smoke wrote an output.'}
+          } finally {Remove-Item -LiteralPath $workspace -Recurse -Force}
       - name: Build and verify the plugin archive
         shell: powershell
         run: .\plugin\Build-Plugin.ps1

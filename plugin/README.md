@@ -1,6 +1,6 @@
 # DipTrace PCB Layout plugin
 
-Copper Pour Importer adds pours from a DipTrace PCB XML source to the active PCB. The plugin uses the v1.3.1 importer engine, including weighted GENA v2, coordinate alignment, duplicate handling and sequential priorities. GENA and priority ordering start enabled.
+Copper Pour Importer adds pours from a native ASCII DXF drawing or DipTrace PCB XML source to the active PCB. The plugin uses the stable v1.5.0 importer engine (plugin development build 1.5.0.1), including the shared geometry and priority inspectors, two-sided net assignment and native DXF import, weighted GENA v2, coordinate alignment, duplicate handling and sequential priorities. GENA and priority ordering start enabled.
 
 ## Install
 
@@ -14,17 +14,21 @@ The folder must contain `settings.xml`, `CopperPourImporter.exe`, `Start-PourImp
 
 You need write access to the DipTrace installation's `Plugins\PCB` folder to install the plugin. If Windows protects that folder under `Program Files`, ask IT or an administrator to copy the plugin folder once. Then start DipTrace under your regular Windows account and launch the plugin from **Tools → Plugins**. [DipTrace plugin specification](https://www.diptrace.com/books/DipTrace_Plugins.pdf)
 
-If you cannot install the plugin, extract the standalone importer to a folder you own. It merges exported PCB XML files into a separate output file that you can open in DipTrace. This workflow is subject to your PC's PowerShell policy. [Standalone v1.3.1 release](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.3.1)
+If you cannot install the plugin, extract the standalone importer to a folder you own. It merges exported PCB XML files into a separate output file that you can open in DipTrace. This workflow is subject to your PC's PowerShell policy. [Standalone v1.5.0 release](https://github.com/jn90z/diptrace-pour-import/releases/tag/v1.5.0)
 
 ## Import
 
-1. Create a source XML by exporting either existing source pours or filled shapes converted from DXF. The active project supplies the destination.
+1. Select a native DXF drawing or source PCB XML containing existing pours or filled shapes. The active project supplies the destination; no manual target export is required.
 2. Select the source. Adjust alignment, dimensions, priorities, and automatic assignment as needed.
-3. Use **Analyze only** to inspect diagnostics, or choose **Prepare import** to see the proposed net, layer, priority and review status for each new pour.
-4. Inspect the proposed assignments, then choose **Apply** or **Cancel**. Apply returns that batch of outlines to DipTrace.
+3. Choose **Prepare import**. For DXF, confirm the drawing layer, units and copper side, then inspect or repair the contours. When sequential priorities are enabled, approve their ordering in the Priority Inspector. **Analyze only** is read-only.
+4. Inspect the final proposed assignments, then choose **Apply** or **Cancel**. Only Apply returns that batch of outlines to DipTrace.
 5. Check the additions and their intended connections, repour, run DRC and the connectivity check, and save the board.
 
 Cancel or close before Apply to leave the live board as it was. Reopen the plugin to revise options after reviewing a batch. Detailed engine logs are local under `%LOCALAPPDATA%\DipTrace\PluginLogs`, with a temporary-folder fallback. Logs can contain design identifiers and coordinates. Existing XML import settings and geometry limitations are described in the [standalone README](https://github.com/jn90z/diptrace-pour-import/blob/main/README.md).
+
+## Scope and remaining work
+
+This development build deliberately permits only new pour imports in the live exchange. Existing-pour updates are available in the standalone GUI but require separate host Edit semantics and acceptance tests before they can be enabled in the plugin. Experimental automatic copper generation is not included. No installation or actual DipTrace host application has been verified by CI; use a disposable board for the first test.
 
 ## Build and verify
 
@@ -41,6 +45,6 @@ The launcher uses the official SDK's complete-export and Edit-import contract. I
 
 ## DipTrace host acceptance
 
-Use a disposable copy of a DipTrace 5.3 project with an existing filled pour and routed nets. Confirm menu registration, window visibility, successful Analyze and Cancel, and repeated launch. Apply a batch with a net-assigned outline and an unresolved outline. Check new IDs, layer and net identity, and preservation of board routing and existing pours. Repour, run DRC/connectivity, then verify Undo and reopen. Repeat with a path containing spaces. The automated exchange tests cover the adapter and engine. The host acceptance check verifies DipTrace's actual Edit import behavior.
+Use a disposable copy of a DipTrace 5.3 project with an existing filled pour and routed nets. Confirm menu registration, window visibility, successful Analyze and Cancel, and repeated launch. Apply a batch with a net-assigned outline and an unresolved outline. Check new IDs, layer and net identity, and preservation of board routing and existing pours. Repour, run DRC/connectivity, then verify Undo and reopen. Repeat with a path containing spaces, a native DXF on Top and Bottom, deliberately unitless DXF, and cancel from both inspectors. Verify the engine's staged export does not write to the exchange before the final Apply. The automated exchange tests cover the adapter and engine. The host acceptance check verifies DipTrace's actual Edit import behavior.
 
 To uninstall, close PCB Layout, remove the `CopperPourImporter` directory from `Plugins\PCB`, and restart PCB Layout.

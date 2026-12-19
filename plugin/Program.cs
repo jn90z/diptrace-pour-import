@@ -10,8 +10,8 @@ using System.Windows.Forms;
 using Microsoft.VisualBasic.FileIO;
 
 [assembly: AssemblyTitle("DipTrace Copper Pour Importer")]
-[assembly: AssemblyVersion("1.3.1.1")]
-[assembly: AssemblyFileVersion("1.3.1.1")]
+[assembly: AssemblyVersion("1.5.0.1")]
+[assembly: AssemblyFileVersion("1.5.0.1")]
 
 namespace CopperPourImporter
 {

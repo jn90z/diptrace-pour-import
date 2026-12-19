@@ -1,5 +1,35 @@
 # Changelog
 
+## v1.5.0
+
+### Added
+- Native ASCII DXF import with automatic layer suggestions, explicit unit selection for unitless drawings and independent destination copper side.
+- Interactive DXF Geometry Inspector with overlay, zoom, pan, contour diagnostics, selected/bulk repair, reset and repaired DXF export.
+- Integrated Pour Priority Inspector with board, pours, eligible pads, component origins, layer filtering, manual ordering and approved export.
+- Custom radial center, Clock and Cartesian angle conventions, arbitrary start angles, directed sweeps, angular sectors, observed rings, fixed radial spacing and configurable priority increments.
+- Existing-pour angular/radius filters and geometry-fingerprint-protected arrangement replay.
+- Bounded concurrent DXF and GENA evidence analysis with ordered XML mutation.
+
+### Improved
+- Legacy DXF compatibility: recognize copper-layer aliases, require explicit units when unspecified, and ignore known drawing annotations without accepting unsupported copper geometry.
+- Simplified main Start workflow; sequential priorities automatically open the Priority Inspector.
+- Dedicated navigation rows, default GUI allowance for intersecting outlines, and visible +10/+20 point preference labels.
+- Conservative contour repair, adaptive bulge tessellation and verified export, with unchanged invalid-ring and nesting safeguards.
+- Regression coverage for priority ordering, filtering, stale arrangements, canvas compilation/rendering and packaging.
+
+### Validation
+- Representative real-board exports tested; final release requires successful CI at the promoted revision.
+- Inspect flagged nets, repour and run DipTrace DRC before manufacturing. Proprietary test files are not distributed.
+
+## v1.4.0
+
+- Document GUI options, defaults and mode-specific behavior in the README. Add hover help for the operator controls.
+- Show completion, warnings and errors in the main window so they no longer trigger Windows message-box sounds.
+- Choose optional per-part pad preferences for geometric net assignment from the import dialog.
+- Import Top and Bottom copper pours and signal-plane shapes into their corresponding destination layers.
+- Update pour priorities on both sides of a two-layer PCB. Preserve valid existing net assignments by default and provide an explicit option to replace them.
+- Verify that existing board data survives import and update. Invalidate stale fill data when an update changes priorities or nets.
+
 ## v1.3.1
 - Enable automatic net assignment and sequential priorities by default in the CLI, matching the GUI.
 - Preserve explicit opt-outs in both interfaces.

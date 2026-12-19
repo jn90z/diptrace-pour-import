@@ -29,6 +29,33 @@ try {
   [void]$new.ParentNode.RemoveChild($new)
   if ($before.DocumentElement.OuterXml -cne $after.DocumentElement.OuterXml) {throw 'Non-pour XML changed'}
   Write-Host 'PASS: full synthetic merge and input immutability'
+  # Native DXF: physically identical inch and millimeter fixtures, both faces.
+  foreach ($case in @(@{Unit=1;Lo='1';Hi='2';Side='Top';Lay='0'},@{Unit=4;Lo='25.4';Hi='50.8';Side='Bottom';Lay='1'})) {
+    $dxf=Join-Path $dir ('native-'+$case.Unit+'.dxf')
+    $dest=Join-Path $dir ('native-'+$case.Unit+'.dipxml')
+    $lo=$case.Lo; $hi=$case.Hi
+    [IO.File]::WriteAllLines($dxf,[string[]]@('0','SECTION','2','HEADER','9','$INSUNITS','70',[string]$case.Unit,'0','ENDSEC','0','SECTION','2','ENTITIES','0','LWPOLYLINE','5','A1','8','POURS','90','4','70','1','10',$lo,'20',$lo,'10',$hi,'20',$lo,'10',$hi,'20',$hi,'10',$lo,'20',$hi,'0','ENDSEC','0','EOF'))
+    $hash=(Get-FileHash $dxf).Hash
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $dxf -OutputPath $dest -DxfLayer POURS -DxfSide $case.Side -DxfWorkers 2
+    if ($LASTEXITCODE -ne 0) {throw 'Native DXF import failed'}
+    [xml]$result=Get-Content -LiteralPath $dest -Raw
+    $p=$result.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="1"]')
+    if (!$p -or $p.GetAttribute('Lay') -ne $case.Lay) {throw 'Incorrect DXF destination side'}
+    $pts=@($p.SelectNodes('Points/Point'))
+    if ($pts.Count -ne 4 -or [Math]::Abs([double]$pts[0].GetAttribute('X')-1) -gt 1e-8 -or [Math]::Abs([double]$pts[2].GetAttribute('X')-2) -gt 1e-8) {throw 'Incorrect DXF coordinates'}
+    if ((Get-FileHash $dxf).Hash -ne $hash -or (Get-FileHash $target).Hash -ne $targetHash) {throw 'DXF import changed input'}
+  }
+  # Compare the automatic policy with the sequential reference on identical input.
+  $dxf=Join-Path $dir 'native-1.dxf'
+  $reference=Join-Path $dir 'native-1.dipxml'
+  foreach ($limit in @(0,1,16)) {
+    $dest=Join-Path $dir ('native-workers-'+$limit+'.dipxml')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $dxf -OutputPath $dest -DxfLayer POURS -DxfSide Top -MaxThreads $limit
+    if ($LASTEXITCODE -ne 0) {throw "DXF worker policy failed: $limit"}
+    if ((Get-FileHash $dest).Hash -ne (Get-FileHash $reference).Hash) {throw "DXF worker policy changed exported XML: $limit"}
+  }
+  Write-Host 'PASS: native DXF worker limits preserve identical exported XML'
+  Write-Host 'PASS: native DXF units, destination sides and input immutability'
   # A second export must never overwrite an existing verified PCB.
   $outputHash=(Get-FileHash $output).Hash
   $savedPreference=$ErrorActionPreference
@@ -57,6 +84,135 @@ try {
     if ((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $prioritySource).Hash -ne $priorityHash) {throw 'Priority fixture changed input'}
     Write-Host "PASS: priority regression $direction"
   }
+  # Unevenly spaced observed rings; 45-degree start and clockwise ordering.
+  # Centers: outer N,E,S,W and inner N,E,S,W; source order is deliberately mixed.
+  $ringSource=Join-Path $dir 'ring-source.dipxml'
+  $ringCenters=@(@(5,6),@(8,5),@(5,2),@(4,5),@(5,8),@(6,5),@(2,5),@(5,4))
+  $ringShapes=@(foreach($xy in $ringCenters){
+    '<Shape Type="Polygon" Layer="Signal/Plane"><Points><Point X="{0}" Y="{1}"/><Point X="{2}" Y="{1}"/><Point X="{2}" Y="{3}"/><Point X="{0}" Y="{3}"/></Points></Shape>' -f ($xy[0]-0.125),($xy[1]-0.125),($xy[0]+0.125),($xy[1]+0.125)
+  })
+  [IO.File]::WriteAllText($ringSource,('<Source Type="DipTrace-PCB" Units="inch"><Board><Shapes>'+($ringShapes -join '')+'</Shapes></Board></Source>'))
+  $ringHash=(Get-FileHash $ringSource).Hash
+  foreach($case in @(
+    @{Mode='OutsideIn';Rotation='Clockwise';Expected=@(2,3,7,5,6,8,4,1)},
+    @{Mode='InsideOut';Rotation='Counterclockwise';Expected=@(1,4,8,6,5,7,3,2)}
+  )){
+    $ringOutput=Join-Path $dir ('observed-'+$case.Mode+'.dipxml')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $ringSource -OutputPath $ringOutput -SourceMode Shapes -PriorityDirection $case.Mode -RadialRotation $case.Rotation -StartAngle 45 -RadialRingTolerance 0.05 -DisableAutoAssignNet
+    if($LASTEXITCODE -ne 0){throw "Observed ring import failed: $($case.Mode)"}
+    [xml]$ringResult=Get-Content -LiteralPath $ringOutput -Raw
+    $newRings=@($ringResult.SelectNodes('/Source/Board/CopperPours/CopperPour') | Where-Object {$_.GetAttribute('Id') -ne '0'})
+    $actual=@($newRings | Sort-Object {[int]$_.GetAttribute('Priority')} | ForEach-Object {[int]$_.GetAttribute('Id')})
+    if(($actual -join ',') -cne ($case.Expected -join ',')){throw "Observed ring order incorrect: $($actual -join ',')"}
+    foreach($node in $newRings){
+      $xy=$ringCenters[[int]$node.GetAttribute('Id')-1]
+      $points=$node.SelectNodes('Points/Point')
+      if($points.Count -ne 4){throw 'Ring ordering changed point count'}
+      for($v=0;$v -lt 4;$v++){
+        $ex=$xy[0]+@(-0.125,0.125,0.125,-0.125)[$v]
+        $ey=$xy[1]+@(-0.125,-0.125,0.125,0.125)[$v]
+        if([Math]::Abs([double]$points[$v].GetAttribute('X')-$ex) -gt 1e-8 -or [Math]::Abs([double]$points[$v].GetAttribute('Y')-$ey) -gt 1e-8){throw 'Ring ordering changed geometry'}
+      }
+    }
+    if((Get-FileHash $ringSource).Hash -ne $ringHash -or (Get-FileHash $target).Hash -ne $targetHash){throw 'Ring ordering modified input'}
+  }
+  Write-Host 'PASS: observed ring ordering, arbitrary start and geometry preservation'
+
+  # Explicit expected ID sequences for cardinal axes, quadrants, wrapping and center.
+  # Source IDs: E, NE, N, NW, W, SW, S, SE, center.
+  $angleCenters=@(@(7,5),@(7,7),@(5,7),@(3,7),@(3,5),@(3,3),@(5,3),@(7,3),@(5,5))
+  $angleSource=Join-Path $dir 'angle-source.dipxml'
+  $angleShapes=@(foreach($xy in $angleCenters){
+    '<Shape Type="Polygon" Layer="Signal/Plane"><Points><Point X="{0}" Y="{1}"/><Point X="{2}" Y="{1}"/><Point X="{2}" Y="{3}"/><Point X="{0}" Y="{3}"/></Points></Shape>' -f ($xy[0]-0.125),($xy[1]-0.125),($xy[0]+0.125),($xy[1]+0.125)
+  })
+  [IO.File]::WriteAllText($angleSource,('<Source Type="DipTrace-PCB" Units="inch"><Board><Shapes>'+($angleShapes -join '')+'</Shapes></Board></Source>'))
+  $angleHash=(Get-FileHash $angleSource).Hash
+  foreach($case in @(
+    @{Name='cart-zero';Convention='Cartesian';Start=0;Direction='Counterclockwise';Expected=@(9,1,2,3,4,5,6,7,8)},
+    @{Name='cart-full';Convention='Cartesian';Start=360;Direction='Counterclockwise';Expected=@(9,1,2,3,4,5,6,7,8)},
+    @{Name='cart-negative';Convention='Cartesian';Start=-90;Direction='Counterclockwise';Expected=@(9,7,8,1,2,3,4,5,6)},
+    @{Name='clock-zero';Convention='Clock';Start=0;Direction='Clockwise';Expected=@(9,3,2,1,8,7,6,5,4)},
+    @{Name='clock-negative';Convention='Clock';Start=-90;Direction='Clockwise';Expected=@(9,5,4,3,2,1,8,7,6)},
+    @{Name='clock-wrap';Convention='Clock';Start=350;Direction='Clockwise';Expected=@(9,3,2,1,8,7,6,5,4)}
+  )){
+    $angleOutput=Join-Path $dir ('angles-'+$case.Name+'.dipxml')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $angleSource -OutputPath $angleOutput -SourceMode Shapes -CircularCenter Custom -PriorityCenterX 5 -PriorityCenterY 5 -PriorityDirection $case.Direction -PriorityAngleConvention $case.Convention -StartAngle $case.Start -PriorityIncrement 10 -DisableAutoAssignNet
+    if($LASTEXITCODE -ne 0){throw "Angle import failed: $($case.Name)"}
+    [xml]$angleResult=Get-Content -LiteralPath $angleOutput -Raw
+    $orderedAngles=@($angleResult.SelectNodes('/Source/Board/CopperPours/CopperPour') | Where-Object {$_.GetAttribute('Id') -ne '0'} | Sort-Object {[int]$_.GetAttribute('Priority')})
+    $actual=@($orderedAngles | ForEach-Object {[int]$_.GetAttribute('Id')})
+    if(($actual -join ',') -cne ($case.Expected -join ',')){throw "Incorrect angle order $($case.Name): $($actual -join ',')"}
+    for($j=0;$j -lt $orderedAngles.Count;$j++){
+      $node=$orderedAngles[$j]
+      if([int]$node.GetAttribute('Priority') -ne (100+10*$j)){throw 'Incorrect priority increment'}
+      $xy=$angleCenters[[int]$node.GetAttribute('Id')-1]
+      $points=$node.SelectNodes('Points/Point')
+      if($points.Count -ne 4){throw 'Angle ordering changed point count'}
+      for($v=0;$v -lt 4;$v++){
+        $ex=$xy[0]+@(-0.125,0.125,0.125,-0.125)[$v]
+        $ey=$xy[1]+@(-0.125,-0.125,0.125,0.125)[$v]
+        if([Math]::Abs([double]$points[$v].GetAttribute('X')-$ex) -gt 1e-8 -or [Math]::Abs([double]$points[$v].GetAttribute('Y')-$ey) -gt 1e-8){throw 'Angle ordering changed geometry'}
+      }
+    }
+    if((Get-FileHash $target).Hash -ne $targetHash -or (Get-FileHash $angleSource).Hash -ne $angleHash){throw 'Angle ordering modified input'}
+    Write-Host "PASS: angle convention and geometry preservation $($case.Name)"
+  }
+
+  # Existing-pour selection and preview/approval replay.
+  $filterTarget=Join-Path $dir 'filter-target.dipxml'
+  $filterInput=Join-Path $dir 'angles-cart-zero.dipxml'
+  [xml]$filterBoard=Get-Content -LiteralPath $filterInput -Raw
+  $unrelatedPour=$filterBoard.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="0"]')
+  [void]$unrelatedPour.ParentNode.RemoveChild($unrelatedPour)
+  $filterBoard.Save($filterTarget)
+  $filterHash=(Get-FileHash $filterTarget).Hash
+  foreach($case in @(
+    @{Name='wrap';Start=315;Sweep=90;Radius=-1;Tolerance=0.01;Direction='Clockwise';Ids=@(9,4,3,2)},
+    @{Name='ccw';Start=90;Sweep=90;Radius=-1;Tolerance=0.01;Direction='Counterclockwise';Ids=@(9,1,2,3)},
+    @{Name='ring';Start=0;Sweep=360;Radius=2;Tolerance=0;Direction='Clockwise';Ids=@(3,1,7,5)},
+    @{Name='combined';Start=0;Sweep=90;Radius=2;Tolerance=0;Direction='Clockwise';Ids=@(3,1)}
+  )){
+    $filteredOutput=Join-Path $dir ('filtered-'+$case.Name+'.dipxml')
+    $snapshotPath=Join-Path $dir ('snapshot-'+$case.Name+'.json')
+    $approvedPath=Join-Path $dir ('approved-'+$case.Name+'.json')
+    $filterArgs=@('-UpdateExistingPours','-TargetPath',$filterTarget,'-OutputPath',$filteredOutput,'-CircularCenter','Custom','-PriorityCenterX','5','-PriorityCenterY','5','-PriorityDirection',$case.Direction,'-StartAngle',[string]$case.Start,'-PrioritySweep',[string]$case.Sweep,'-ReferenceRadius',[string]$case.Radius,'-ReferenceRadiusTolerance',[string]$case.Tolerance,'-PriorityStart','1000','-PriorityIncrement','5','-DisableAutoAssignNet')
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine @filterArgs -AnalyzeOnly -PriorityPreviewPath $snapshotPath
+    if($LASTEXITCODE -ne 0 -or (Test-Path $filteredOutput) -or !(Test-Path $snapshotPath)){throw "Filter preview failed: $($case.Name)"}
+    $snapshot=Get-Content -LiteralPath $snapshotPath -Raw | ConvertFrom-Json
+    $selected=@($snapshot.Pours | Where-Object {$_.Candidate} | Sort-Object {[int]$_.ProposedPriority})
+    $selectedIds=@($selected | ForEach-Object {[int]$_.Id})
+    if(($selectedIds -join ',') -cne ($case.Ids -join ',')){throw "Filter order incorrect $($case.Name): $($selectedIds -join ',')"}
+    if($snapshot.GeometryFingerprint -notmatch '^[a-f0-9]{64}$'){throw 'Missing preview fingerprint'}
+    [array]::Reverse($selectedIds)
+    $plan=@{SchemaVersion=2;GeometryFingerprint=$snapshot.GeometryFingerprint;PourIds=@($selectedIds | ForEach-Object {[string]$_})}
+    [IO.File]::WriteAllText($approvedPath,(ConvertTo-Json -InputObject $plan -Depth 4))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine @filterArgs -PriorityArrangementPath $approvedPath
+    if($LASTEXITCODE -ne 0 -or !(Test-Path $filteredOutput)){throw "Approved export failed: $($case.Name)"}
+    [xml]$original=Get-Content -LiteralPath $filterTarget -Raw
+    [xml]$updated=Get-Content -LiteralPath $filteredOutput -Raw
+    foreach($node in $original.SelectNodes('/Source/Board/CopperPours/CopperPour')){
+      $id=[int]$node.GetAttribute('Id')
+      $actualNode=$updated.SelectSingleNode("/Source/Board/CopperPours/CopperPour[@Id='$id']")
+      if($actualNode.SelectSingleNode('Points').OuterXml -cne $node.SelectSingleNode('Points').OuterXml){throw 'Filtered update changed geometry'}
+      $idx=[array]::IndexOf($selectedIds,$id)
+      $expected=if($idx -ge 0){1000+5*$idx}else{[int]$node.GetAttribute('Priority')}
+      if([int]$actualNode.GetAttribute('Priority') -ne $expected){throw "Incorrect filtered priority: $id"}
+    }
+    if((Get-FileHash $filterTarget).Hash -ne $filterHash){throw 'Filtered update modified input'}
+    Write-Host "PASS: filtered preview and approved replay $($case.Name)"
+    if($case.Name -eq 'combined'){
+      $staleTarget=Join-Path $dir 'stale-filter-target.dipxml'
+      $staleOutput=Join-Path $dir 'stale-filter-output.dipxml'
+      $original.SelectSingleNode('/Source/Board/CopperPours/CopperPour[@Id="3"]/Points/Point').SetAttribute('X','4.8')
+      $original.Save($staleTarget)
+      $staleArgs=@($filterArgs)
+      $staleArgs[2]=$staleTarget;$staleArgs[4]=$staleOutput
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine @staleArgs -PriorityArrangementPath $approvedPath
+      if($LASTEXITCODE -eq 0 -or (Test-Path $staleOutput)){throw 'Stale arrangement was accepted'}
+      Write-Host 'PASS: stale arrangement rejected'
+    }
+  }
+
   # Coordinate regression: scale about a nonzero source origin, then align and offset.
   $ct=Join-Path $dir 'coordinate-target.dipxml'
   $cs=Join-Path $dir 'coordinate-source.dipxml'
@@ -376,4 +532,33 @@ try {
   }
   if ($ratFixture.DocumentElement.OuterXml -cne $ratResult.DocumentElement.OuterXml) {throw 'Ratline merge changed existing geometry'}
   Write-Host 'PASS: ratline-only connectivity and PCB preservation'
+  # Regression: coordinate translation must never overwrite the source cursor.
+  [IO.File]::WriteAllText($target,$targetXml)
+  [xml]$cursorSource=$sourceXml
+  $shapeParent=$cursorSource.SelectSingleNode('/Source/Board/Shapes')
+  $shape=$shapeParent.SelectSingleNode('Shape')
+  [void]$shapeParent.AppendChild($shape.CloneNode($true))
+  $distinct=$shape.CloneNode($true)
+  foreach($point in $distinct.SelectNodes('Points/Point')){
+    $point.SetAttribute('X',([double]::Parse($point.GetAttribute('X'),[Globalization.CultureInfo]::InvariantCulture)+2).ToString([Globalization.CultureInfo]::InvariantCulture))
+  }
+  [void]$shapeParent.AppendChild($distinct)
+  $cursorPath=Join-Path $dir 'cursor-source.dipxml'
+  $cursorSource.Save($cursorPath)
+  $cursorTargetHash=(Get-FileHash $target).Hash
+  $cursorSourceHash=(Get-FileHash $cursorPath).Hash
+  foreach($workers in @(1,4)){
+    foreach($translation in @(-1,0,1)){
+      $dest=Join-Path $dir "cursor-$workers-$translation.dipxml"
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $engine -TargetPath $target -SourcePath $cursorPath -OutputPath $dest -SourceMode Shapes -CoordinateAlignment Manual -OffsetX 0.25 -OffsetY $translation -MaxThreads $workers
+      if($LASTEXITCODE -ne 0){throw "Cursor regression failed: workers=$workers, Y=$translation"}
+      [xml]$cursorResult=Get-Content -LiteralPath $dest -Raw
+      if($cursorResult.SelectNodes('/Source/Board/CopperPours/CopperPour').Count -ne 3){throw 'Expected two unique imports plus one existing pour'}
+      $cursorLog=Get-ChildItem -LiteralPath $dir -Filter ([IO.Path]::GetFileName($dest)+'.*.log') | Get-Content -Raw
+      if($cursorLog -notmatch 'PROGRESS 3/3' -or $cursorLog -notmatch 'SUMMARY detected=3;[^\r\n]*duplicates=1; invalid=0; plannedMerge=2'){throw 'Incorrect traversal or duplicate count'}
+      if((Get-FileHash $target).Hash -ne $cursorTargetHash -or (Get-FileHash $cursorPath).Hash -ne $cursorSourceHash){throw 'Cursor regression modified inputs'}
+    }
+  }
+  Write-Host 'PASS: transformed import cursor, duplicate handling and exact source traversal'
+
 } finally {Remove-Item -LiteralPath $dir -Recurse -Force}

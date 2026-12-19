@@ -1,7 +1,7 @@
 name: Geometry and XML regression
 on:
   push:
-    branches: [main, fix/default-export-settings]
+    branches: [main, diptrace-plugin, fix/default-export-settings, gui-features, feature/concurrent-geometry-engine, feature/geometry-inspector, feature/radial-priority-assignment]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -15,12 +15,68 @@ jobs:
       - name: Geometry compilation and regression
         shell: powershell
         run: .\tests\Test-Geometry.ps1
+      - name: Concurrent scheduler regression
+        shell: powershell
+        run: .\tests\Test-ConcurrentPourScheduler.ps1
+      - name: DXF layer discovery regression
+        shell: powershell
+        run: .\tests\Test-DxfLayerReader.ps1
+      - name: DXF curve regression
+        shell: powershell
+        run: .\tests\Test-DxfArcGeometry.ps1
+      - name: DXF contour builder regression
+        shell: powershell
+        run: .\tests\Test-DxfContourBuilder.ps1
+      - name: DXF topology and repair regression
+        shell: powershell
+        run: .\tests\Test-DxfRingRepair.ps1
+      - name: DXF concurrent analysis regression
+        shell: powershell
+        run: .\tests\Test-DxfContourAnalysis.ps1
+      - name: DXF inspector session regression
+        shell: powershell
+        run: .\tests\Test-DxfInspectorSession.ps1
       - name: XML helper regression
         shell: powershell
         run: .\tests\Test-XmlHelpers.ps1
+      - name: Priority viewer compilation and rendering smoke test
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'Start-PourImporter.ps1'),[ref]$tokens,[ref]$errors)
+          if($errors.Count){throw ($errors | Out-String)}
+          $source=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -match 'public sealed class PriorityPreviewCanvas : Control'},$true))
+          if($source.Count -ne 1){throw 'Expected exactly one priority canvas source'}
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing,System.Web.Extensions
+          Add-Type -ReferencedAssemblies @('System.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll') -TypeDefinition $source[0].Value
+          $json='{"TopLayer":"0","BottomLayer":"1","Outline":[{"X":0,"Y":0},{"X":10,"Y":0},{"X":10,"Y":10},{"X":0,"Y":10}],"Pours":[{"Id":"1","Layer":"0","Candidate":true,"OriginalPriority":"10","ProposedPriority":"100","CenterX":5,"CenterY":5,"Points":[{"X":4,"Y":4},{"X":6,"Y":4},{"X":6,"Y":6},{"X":4,"Y":6}]}],"Pads":[{"Key":"1:1","X":5,"Y":5,"CopperX":5,"CopperY":5,"Shape":"Rectangle","Width":0.5,"Height":0.5,"Layers":["0"]}],"Components":[{"Id":"1","RefDes":"U1","X":5,"Y":5,"Angle":0}]}'
+          $canvas=New-Object PriorityPreviewCanvas($json)
+          $bitmap=New-Object Drawing.Bitmap(640,480)
+          try {
+            $canvas.Size=New-Object Drawing.Size(640,480)
+            if($canvas.PourCount -ne 1 -or $canvas.PadCount -ne 1 -or $canvas.ComponentCount -ne 1){throw 'Preview geometry counts incorrect'}
+            $canvas.CreateControl()
+            $canvas.FitBoard()
+            $canvas.SetProposedPriority('1','123')
+            foreach($layer in @('Both','Top','Bottom')){
+              $canvas.Layer=$layer
+              $canvas.DrawToBitmap($bitmap,(New-Object Drawing.Rectangle(0,0,640,480)))
+            }
+            Write-Host 'PASS: C# priority canvas compiled and rendered all layer modes'
+          } finally {$bitmap.Dispose();$canvas.Dispose()}
       - name: End-to-end merge and input immutability
         shell: powershell
         run: .\tests\Test-MergeIntegration.ps1
+      - name: Existing copper pour updates
+        shell: powershell
+        run: .\tests\Test-ExistingPourUpdate.ps1
+      - name: Two-layer copper pours
+        shell: powershell
+        run: .\tests\Test-TwoLayerPours.ps1
+      - name: Pad preferences
+        shell: powershell
+        run: .\tests\Test-PadPreferences.ps1
       - name: Function documentation coverage
         shell: powershell
         run: |
@@ -37,46 +93,120 @@ jobs:
               }
             }
           }
+      - name: Cache pinned PowerShell analyzer
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ps-analyzer
+          key: windows-powershell51-psscriptanalyzer-1.24.0-v1
       - name: PowerShell static analysis
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force -Repository PSGallery
-          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
+          $moduleRoot = Join-Path $env:RUNNER_TEMP 'ps-analyzer'
+          $manifest = Join-Path $moduleRoot 'PSScriptAnalyzer/1.24.0/PSScriptAnalyzer.psd1'
+          $setup = [Diagnostics.Stopwatch]::StartNew()
+          if (!(Test-Path -LiteralPath $manifest)) {
+            New-Item -ItemType Directory -Path $moduleRoot -Force | Out-Null
+            Save-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Path $moduleRoot -Force -Repository PSGallery
+          }
+          Import-Module -Name $manifest -ErrorAction Stop
+          Write-Host "Analyzer setup seconds: $($setup.Elapsed.TotalSeconds)"
+          $analysisTimer = [Diagnostics.Stopwatch]::StartNew()
+          # Keep every analyzer finding visible. Review exceptions by exact rule,
+          # source file and enclosing function, never by global rule exclusion.
+          $reviewed = @{
+            'Merge-DipTracePours.ps1' = @{
+              'Set-SequentialPourPriority' = 'In-memory candidate priority mutation'
+              'Update-PolygonCache' = 'In-memory geometry cache'
+              'New-EvidenceIndex' = 'In-memory evidence index'
+              'New-LayerEvidenceIndex' = 'In-memory layer index'
+              'New-PourEvidenceContext' = 'In-memory evidence context'
+              'New-PourNumericJob' = 'In-memory numeric job'
+              'New-PourPriorityCandidate' = 'In-memory priority candidate'
+              'Update-BoardCopperPourSet' = 'Explicit update mode; AnalyzeOnly and verified new-file export already control publication'
+            }
+            'Start-PourImporter.ps1' = @{
+              'Update-PriorityControlState' = 'GUI control refresh'
+              'Update-LogView' = 'GUI log refresh'
+              'New-PadPreferenceDialog' = 'In-memory dialog construction'
+            }
+          }
           $findings = @(foreach ($path in @('Merge-DipTracePours.ps1','Start-PourImporter.ps1')) {
             $tokens = $null
             $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path), [ref]$tokens, [ref]$errors)
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path), [ref]$tokens, [ref]$errors)
             if ($errors.Count) { throw ($errors | Out-String) }
-            Invoke-ScriptAnalyzer -Path $path
+            $functions = @($ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst]}, $true))
+            foreach ($finding in (Invoke-ScriptAnalyzer -Path $path)) {
+              $owner = $functions | Where-Object {$_.Extent.StartLineNumber -le $finding.Line -and $_.Extent.EndLineNumber -ge $finding.Line} | Sort-Object {$_.Extent.EndOffset - $_.Extent.StartOffset} | Select-Object -First 1
+              $reason = $null
+              if ($owner -and $finding.Severity -eq 'Warning') {
+                if ($finding.RuleName -eq 'PSUseShouldProcessForStateChangingFunctions' -and $reviewed[$path].ContainsKey($owner.Name)) {
+                  $reason = $reviewed[$path][$owner.Name]
+                } elseif ($path -eq 'Merge-DipTracePours.ps1' -and $owner.Name -eq 'Update-BoardCopperPourSet' -and $finding.RuleName -eq 'PSReviewUnusedParameter' -and $finding.Message -match 'BaselineFingerprint') {
+                  $reason = 'Parameter is consumed by the synchronous staged-export verification scriptblock'
+                } elseif ($path -eq 'Merge-DipTracePours.ps1' -and $owner.Name -eq 'Report' -and $finding.RuleName -eq 'PSAvoidUsingWriteHost') {
+                  $reason = 'PowerShell 5.1 host logging avoids contaminating function return values and feeds GUI diagnostics'
+                }
+              }
+              [pscustomobject]@{
+                Severity=$finding.Severity; RuleName=$finding.RuleName; ScriptName=$finding.ScriptName; Line=$finding.Line
+                Message=$finding.Message; ReviewedReason=$reason
+              }
+            }
           })
-          $findings | Format-Table Severity, RuleName, ScriptName, Line, Message -Wrap
+          $findings | Format-Table Severity, RuleName, ScriptName, Line, Message, ReviewedReason -Wrap
+          $reviewedWarnings = @($findings | Where-Object {$_.Severity -eq 'Warning' -and $_.ReviewedReason})
+          $unreviewedWarnings = @($findings | Where-Object {$_.Severity -eq 'Warning' -and -not $_.ReviewedReason})
+          Write-Host "Analyzer scan seconds: $($analysisTimer.Elapsed.TotalSeconds)"
           Write-Host "Static analysis findings: $($findings.Count)"
+          Write-Host "Reviewed warnings: $($reviewedWarnings.Count); unreviewed warnings: $($unreviewedWarnings.Count)"
           if (@($findings | Where-Object Severity -eq 'Error').Count) { throw 'Static analysis reported errors.' }
+          if ($unreviewedWarnings.Count) { throw 'Static analysis reported unreviewed warnings.' }
       - name: Assemble release candidate ZIP
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/radial-priority-assignment'
+        id: package
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $files = @('Merge-DipTracePours.ps1','Start-PourImporter.ps1','README.md','CHANGELOG.md','LICENSE','NOTICE.md','NET-ASSIGNMENT.md')
+          # Main and the authoritative release branch use the same version validation.
+            $versionEntry = Select-String -Path CHANGELOG.md -Pattern '^## (v\d+\.\d+\.\d+)(?:\s|$)' | Select-Object -First 1
+            if (-not $versionEntry) { throw 'Missing release version in CHANGELOG.md.' }
+            $version = $versionEntry.Matches[0].Groups[1].Value
+            $readmeVersion = [regex]::Escape($version.Substring(1))
+            if (-not (Select-String -Path README.md -Pattern "^\*\*Version $readmeVersion \|" -Quiet)) {
+              throw "README.md version must match $version in CHANGELOG.md."
+            }
+            $artifact = "DipTrace-PourImporter-$version"
+            if ($env:GITHUB_REF -ne 'refs/heads/main') {$artifact += "-candidate-" + $env:GITHUB_SHA.Substring(0,12)}
+          $zipName = "$artifact.zip"
+          $files = @('Merge-DipTracePours.ps1','Start-PourImporter.ps1','README.md','CHANGELOG.md','LICENSE','NOTICE.md','NET-ASSIGNMENT.md','docs/DXF-IMPORT-DESIGN.md','docs/GEOMETRY-INSPECTOR.md')
           $stage = Join-Path $env:RUNNER_TEMP 'PourImporter'
           New-Item -ItemType Directory -Path $stage | Out-Null
-          foreach ($file in $files) { Copy-Item -LiteralPath $file -Destination $stage }
-          $zip = Join-Path $env:RUNNER_TEMP 'DipTrace-PourImporter-v1.3.1.zip'
+          foreach ($file in $files) {
+            $destination = Join-Path $stage $file
+            $parent = Split-Path $destination -Parent
+            if (!(Test-Path -LiteralPath $parent)) {New-Item -ItemType Directory -Path $parent | Out-Null}
+            Copy-Item -LiteralPath $file -Destination $destination
+          }
+          $zip = Join-Path $env:RUNNER_TEMP $zipName
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
           $verify = Join-Path $env:RUNNER_TEMP 'PourImporter-verify'
           Expand-Archive -LiteralPath $zip -DestinationPath $verify
-          $actual = @(Get-ChildItem -LiteralPath $verify -Force)
+          $actual = @(Get-ChildItem -LiteralPath $verify -Recurse -File -Force)
           if ($actual.Count -ne $files.Count) { throw 'Unexpected package contents' }
           foreach ($file in $files) {
             if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath (Join-Path $verify $file)).Hash) { throw "Package mismatch: $file" }
           }
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          "$hash  DipTrace-PourImporter-v1.3.1.zip" | Set-Content -Encoding Ascii "$zip.sha256"
+          "$hash  $zipName" | Set-Content -Encoding Ascii "$zip.sha256"
+          @("artifact=$artifact", "archive=$zip", "checksum=$zip.sha256") | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Upload verified candidate package
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/radial-priority-assignment'
         uses: actions/upload-artifact@v4
         with:
-          name: DipTrace-PourImporter-v1.3.1
+          name: ${{ steps.package.outputs.artifact }}
           path: |
-            ${{ runner.temp }}/DipTrace-PourImporter-v1.3.1.zip
-            ${{ runner.temp }}/DipTrace-PourImporter-v1.3.1.zip.sha256
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.checksum }}
           if-no-files-found: error

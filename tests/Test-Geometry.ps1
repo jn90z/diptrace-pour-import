@@ -143,3 +143,93 @@ for ($i=2;$i -lt $arc.Length;$i+=2) {
 }
 Assert-True ([Math]::Abs($contained-$total/2) -lt 1e-12) 'Semicircle half-chain clipping'
 Write-Host 'All geometry regression checks passed.'
+
+# Route batch results must match individual production calls exactly, including
+# artificial arc endpoints, outside segments and zero-length segments.
+$polygon=[double[]]@(0,0,4,0,4,4,0,4)
+$cases=@(
+  @(1,1,3,3), @(-1,2,5,2), @(5,5,6,6), @(0,0,4,0),
+  @(2,2,2,2), @(1,1,2,2), @(-1,-1,0,0)
+)
+foreach($count in @(0,1,63,64,65,257)) {
+  $segments=New-Object 'System.Collections.Generic.List[double]'
+  $eligible=New-Object 'System.Collections.Generic.List[bool]'
+  for($i=0;$i -lt $count;$i++){
+    foreach($v in $cases[$i%$cases.Count]) {$segments.Add([double]$v)}
+    $eligible.Add(($i%3 -ne 0))
+  }
+  $coords=$segments.ToArray()
+  $flags=$eligible.ToArray()
+  foreach($workers in @(1,2,4,16)){
+    $actual=[PourGeometryV2]::RouteBatch($polygon,$coords,$flags,$workers)
+    Assert-True ($actual.Length -eq 2*$count) "Route batch size $count workers $workers"
+    for($i=0;$i -lt $count;$i++){
+      $k=4*$i
+      $length=[PourGeometryV2]::Length($polygon,$coords[$k],$coords[$k+1],$coords[$k+2],$coords[$k+3])
+      $both=$length -gt 0 -and $flags[$i] -and [PourGeometryV2]::Inside($polygon,$coords[$k],$coords[$k+1]) -and [PourGeometryV2]::Inside($polygon,$coords[$k+2],$coords[$k+3])
+      if($actual[2*$i] -ne $length -or $actual[2*$i+1] -ne [int]$both){throw "Route batch mismatch at $i workers $workers"}
+    }
+  }
+}
+Write-Host 'PASS: Route batch exact scalar equivalence'
+
+# Compare pad kernels with the original scalar functions, including unsupported
+# and disjoint sentinel results and mirrored/rotated local samples.
+$poly=[double[]]@(0,0,4,0,4,4,0,4)
+$local=[PourGeometryV2]::LocalSamples(2,1,'Rectangle',0.1)
+$world=[PourGeometryV2]::TransformSamples($local,1,2,0.3)
+foreach($count in @(0,1,63,64,65,257)){
+  $centers=New-Object 'double[]' (2*$count)
+  $jobs=New-Object 'PourGeometryV2+CoverageJob[]' $count
+  $expected=New-Object 'double[]' $count
+  for($i=0;$i -lt $count;$i++){
+    $centers[2*$i]=($i%11)-3
+    $centers[2*$i+1]=($i%7)-1
+    switch($i%4){
+      0 {$jobs[$i]=[PourGeometryV2+CoverageJob]::new([double]-1);$expected[$i]=-1}
+      1 {$jobs[$i]=[PourGeometryV2+CoverageJob]::new([double]0);$expected[$i]=0}
+      2 {$jobs[$i]=[PourGeometryV2+CoverageJob]::new($world);$expected[$i]=[PourGeometryV2]::Coverage($poly,$world)}
+      3 {$jobs[$i]=[PourGeometryV2+CoverageJob]::new($local,$centers[2*$i],$centers[2*$i+1],0.7,$true);$expected[$i]=[PourGeometryV2]::CoverageTransformed($poly,$local,$centers[2*$i],$centers[2*$i+1],0.7,$true)}
+    }
+  }
+  foreach($workers in @(1,2,4,16)){
+    $depth=[PourGeometryV2]::DepthBatch($poly,$centers,$workers)
+    $coverage=[PourGeometryV2]::CoverageBatch($poly,$jobs,$workers)
+    if($depth.Length -ne $count -or $coverage.Length -ne $count){throw 'Pad batch size mismatch'}
+    for($i=0;$i -lt $count;$i++){
+      if($depth[$i] -ne [PourGeometryV2]::Depth($poly,$centers[2*$i],$centers[2*$i+1]) -or $coverage[$i] -ne $expected[$i]){throw "Pad batch mismatch at $i workers $workers"}
+    }
+  }
+}
+Write-Host 'PASS: Pad depth and coverage batch exact scalar equivalence'
+
+# Multiple independent pours share read-only sample arrays but have distinct
+# polygon coordinates. Compare every indexed result to scalar evaluation.
+$sample=[PourGeometryV2]::LocalSamples(2,1,'Ellipse',0)
+foreach($count in @(0,1,17,128)){
+  $jobs=New-Object 'PourGeometryV2+PourEvidenceJob[]' $count
+  for($i=0;$i -lt $count;$i++){
+    $x=[double]($i%13)
+    $polygon=[double[]]@($x,0,($x+4),0,($x+4),4,$x,4)
+    $segments=[double[]]@(0,1,20,1,1,1,2,2)
+    $flags=[bool[]]@($true,$false)
+    $centers=[double[]]@(1,1,2,2)
+    $pads=[PourGeometryV2+CoverageJob[]]@([PourGeometryV2+CoverageJob]::new($sample,1,1,0.3,$false))
+    $jobs[$i]=[PourGeometryV2+PourEvidenceJob]::new($polygon,$segments,$flags,$centers,$pads)
+  }
+  $reference=[PourGeometryV2]::EvaluatePours($jobs,1)
+  foreach($workers in @(2,4,16)){
+    $actual=[PourGeometryV2]::EvaluatePours($jobs,$workers)
+    if($actual.Length -ne $count){throw 'Pour scheduler count mismatch'}
+    for($i=0;$i -lt $count;$i++){
+      foreach($field in @('Routes','Depths','Coverages')){
+        $a=$actual[$i].$field; $b=$reference[$i].$field
+        if($a.Length -ne $b.Length){throw 'Pour evidence length mismatch'}
+        for($j=0;$j -lt $a.Length;$j++){
+          if($a[$j] -ne $b[$j]){throw "Pour scheduler mismatch: $i $field $j workers $workers"}
+        }
+      }
+    }
+  }
+}
+Write-Host 'PASS: Concurrent pour scheduler preserves indexed evidence'

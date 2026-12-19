@@ -14,7 +14,7 @@ internal static class ExchangeTests
     private const string Board = "<Source Type='DipTrace-PCB' Version='5.3.5.1' Units='mm'>" +
         "<Library><PadStyle Name='S'><MainStack Shape='Rectangle' Width='0.2' Height='0.2'/></PadStyle>" +
         "<Pattern PatternStyle='P'><Pads><Pad Id='1' Side='Top' Style='S' X='0' Y='0'/></Pads></Pattern></Library>" +
-        "<Board><CopperLayers><Lay Id='0'><Name>Top</Name></Lay></CopperLayers>" +
+        "<Board><CopperLayers><Lay Id='0'><Name>Top</Name></Lay><Lay Id='1'><Name>Bottom</Name></Lay></CopperLayers>" +
         "<BoardOutline><Points><Point X='0' Y='0'/><Point X='10' Y='0'/><Point X='10' Y='10'/><Point X='0' Y='10'/></Points></BoardOutline>" +
         "<Components><Component Id='0' PatternStyle='P' Side='Top' X='1.2' Y='1.5'><RefDes>D1</RefDes><Pads><Pad Id='1' NetId='0'/></Pads></Component>" +
         "<Component Id='1' PatternStyle='P' Side='Top' X='1.8' Y='1.5'><RefDes>D2</RefDes><Pads><Pad Id='1' NetId='0'/></Pads></Component></Components>" +
@@ -48,7 +48,25 @@ internal static class ExchangeTests
             Assert(!File.Exists(merged), "Analyze Only must not stage an output");
             AssertUnchanged(host, timestamp);
 
-            RunEngine(engine, target, source, merged, "-WriteReviewCsv");
+            // Exercise the stable GUI's priority preview / approved replay contract.
+            string preview = Path.Combine(workspace, "priority.json");
+            string arrangement = Path.Combine(workspace, "approved.json");
+            RunEngine(engine, target, source, merged, "-AnalyzeOnly", "-PriorityPreviewPath", preview);
+            using (var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(preview)))
+            {
+                var data = json.RootElement;
+                var ids = data.GetProperty("Pours").EnumerateArray()
+                    .Where(p => p.GetProperty("Candidate").GetBoolean())
+                    .Select(p => p.GetProperty("Id").GetString()).ToArray();
+                Assert(ids.SequenceEqual(new[] { "1", "2" }), "Only appended pours in priority preview");
+                File.WriteAllText(arrangement, System.Text.Json.JsonSerializer.Serialize(new {
+                    SchemaVersion = 2, GeometryFingerprint = data.GetProperty("GeometryFingerprint").GetString(),
+                    PourIds = ids
+                }));
+            }
+            Assert(!File.Exists(merged), "Priority preview did not export");
+            AssertUnchanged(host, timestamp);
+            RunEngine(engine, target, source, merged, "-WriteReviewCsv", "-PriorityArrangementPath", arrangement);
             ImportPlan plan = exchange.Prepare(merged);
             Assert(plan.Pours.Select(pour => pour.Id).SequenceEqual(new[] { 1, 2 }), "Only appended pours were staged");
             Assert(plan.Pours[0].Layer == "Top" && plan.Pours[0].Priority == "100", "Layer and default priority");
@@ -67,6 +85,20 @@ internal static class ExchangeTests
             RejectEdit(exchange, merged, edited, board => LastPour(board).SetAttributeValue("Lay", "999"));
             RejectEdit(exchange, merged, edited, board => LastPour(board).Element("Points").Element("Point").SetAttributeValue("X", "NaN"));
             AssertUnchanged(host, timestamp);
+
+            // Native AutoCAD 2000 ASCII DXF on both outer copper faces.
+            string dxf = Path.Combine(workspace, "source.dxf");
+            File.WriteAllLines(dxf, new[] {"0","SECTION","2","HEADER","9","$ACADVER","1","AC1015","9","$INSUNITS","70","4",
+                "0","ENDSEC","0","SECTION","2","ENTITIES","0","LWPOLYLINE","5","A1","8","POURS","90","4","70","1",
+                "10","1","20","1","10","2","20","1","10","2","20","2","10","1","20","2","0","ENDSEC","0","EOF"});
+            foreach (string side in new[] {"Top", "Bottom"})
+            {
+                string dxfOutput = Path.Combine(workspace, side + ".dipxml");
+                RunEngine(engine, target, dxf, dxfOutput, "-DxfLayer", "POURS", "-DxfSide", side);
+                ImportPlan dxfPlan = exchange.Prepare(dxfOutput);
+                Assert(dxfPlan.Pours.Count == 1 && dxfPlan.Pours[0].Layer == side, "DXF import selected outer face");
+                AssertUnchanged(host, timestamp);
+            }
 
             // A competing edit with the same timestamp must be detected by its fingerprint.
             File.AppendAllText(host, " ");
